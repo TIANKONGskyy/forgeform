@@ -122,10 +122,46 @@ def main():
         if n_img > baseline or done:
             break
     c.shot(r"cdp_step2.png")
+    # ── 建模 ──
+    print("  点生成 3D:", c.js("""(() => {
+      const b = document.querySelector('#btn_model button, #btn_model');
+      if (!b) return 'no model button';
+      b.click(); return 'clicked';
+    })()"""))
+    glb_ok = False
+    for i in range(24):                     # 最多 4 分钟（2mini 实测 69–109s）
+        time.sleep(10)
+        has_viewer = c.js("!!(document.querySelector('#glb_viewer canvas') || document.querySelector('model-viewer') || document.querySelector('.glb-viewer') || (document.querySelector('#glb_viewer') && document.querySelector('#glb_viewer').offsetHeight > 40))")
+        txt = c.js("document.querySelector('#chatbox').innerText") or ""
+        print(f"   {i*10+10}s 查看器={has_viewer} 建模文案={'建模完成' in txt or 'STL' in txt}")
+        if has_viewer and ("建模完成" in txt or "STL" in txt or "stl" in txt):
+            glb_ok = True
+            break
+    c.shot(r"cdp_step3.png")
+
+    # ── 导出 STL ──
+    stl_ok = False
+    if glb_ok:
+        print("  点导出 STL:", c.js("""(() => {
+          const b = document.querySelector('#btn_stl button, #btn_stl');
+          if (!b) return 'no stl button';
+          b.click(); return 'clicked';
+        })()"""))
+        for i in range(18):                 # 最多 3 分钟
+            time.sleep(10)
+            has_file = c.js("!!document.querySelector('#stl_file')")
+            txt = c.js("document.querySelector('#chatbox').innerText") or ""
+            print(f"   {i*10+10}s STL卡片={has_file} 文案={'.stl' in txt.lower()}")
+            if has_file or ".stl" in txt.lower():
+                stl_ok = True
+                break
+    c.shot(r"cdp_step4.png")
+    print("  建模:", "PASS" if glb_ok else "FAIL", "| STL:", "PASS" if stl_ok else "FAIL")
+
     n = int(c.js("document.querySelectorAll('#chatbox img').length") or 0)
     ok = n > baseline
     print("  截图2 完成 | 新增图片:", n - baseline, "| 判定:", "PASS" if ok else "FAIL")
-    return (n - baseline)
+    return (n - baseline) + (1 if glb_ok else 0) + (1 if stl_ok else 0)
 
 
 if __name__ == "__main__":
