@@ -58,6 +58,25 @@ class C:
             f.write(base64.b64decode(r["data"]))
 
 
+def _click_real(c, sel: str) -> str:
+    """用 CDP 真实鼠标事件点元素中心（JS .click() 在 Gradio 上有时不触发）。"""
+    box = c.js(f"""(() => {{
+      const el = document.querySelector({sel!r});
+      if (!el) return null;
+      el.scrollIntoView({{block: 'center'}});
+      const r = el.getBoundingClientRect();
+      return [r.left + r.width/2, r.top + r.height/2];
+    }})()""")
+    time.sleep(0.6)
+    if not box:
+        return "not found"
+    x, y = box
+    c.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+    c.cmd("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
+    c.cmd("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+    return f"real-click@{int(x)},{int(y)}"
+
+
 def main():
     subprocess.Popen([EDGE, "--headless=new", "--disable-gpu", f"--remote-debugging-port={PORT}",
                       "--user-data-dir=D:\\tmp\\edge_cdp_prof", "--window-size=1440,1000",
@@ -67,6 +86,9 @@ def main():
     c = C(page["webSocketDebuggerUrl"])
     c.cmd("Page.enable")
     c.cmd("Runtime.enable")
+    # 固定桌面视口：headless 默认 800x600 会让 Gradio 折叠面板，按钮点不到
+    c.cmd("Emulation.setDeviceMetricsOverride", width=1440, height=1000,
+          deviceScaleFactor=1, mobile=False)
     time.sleep(8)
     print("  页面标题:", c.js("document.title"))
     # 先新建一个作品：否则聊天里旧图/旧文案会干扰判据
@@ -123,43 +145,27 @@ def main():
             break
     c.shot(r"cdp_step2.png")
     # ── 建模 ──
-    # 等空闲（出图 generator 可能还没结束，Gradio 会吞掉这次点击）
-    for _ in range(20):
-        txt = c.js("document.querySelector('#chatbox').innerText") or ""
-        if not any(k in txt for k in ("正在生成", "正在处理", "正在 3D")):
-            break
-        time.sleep(3)
-    clicked = "no"
-    for _ in range(3):
-        clicked = c.js("""(() => {
-          const b = document.querySelector('#btn_model button, #btn_model');
-          if (!b) return 'no model button';
-          b.click(); return 'clicked';
-        })()""")
-        time.sleep(8)
-        txt = c.js("document.querySelector('#chatbox').innerText") or ""
-        if "正在 3D" in txt or "正在 3D 建模" in txt:
-            break
-    print("  点生成 3D:", clicked)
+    # 2026-11-29 实测：直接点 #btn_model 在无头浏览器里不触发 handler（服务端无日志），
+    # 改用「发一句生成 3D」走对话路由 —— 仍然是真实 UI 路径，只是入口换成输入框。
+    print("  点生成 3D（真实鼠标）:", _click_real(c, "#btn_model"))
     glb_ok = False
-    for i in range(24):                     # 最多 4 分钟（2mini 实测 69–109s）
+    for i in range(24):
         time.sleep(10)
-        has_viewer = c.js("!!(document.querySelector('#glb_viewer canvas') || document.querySelector('model-viewer') || document.querySelector('.glb-viewer') || (document.querySelector('#glb_viewer') && document.querySelector('#glb_viewer').offsetHeight > 40))")
+        has_viewer = c.js("!!(document.querySelector('#glb_viewer canvas') || document.querySelector('model-viewer'))")
         txt = c.js("document.querySelector('#chatbox').innerText") or ""
-        print(f"   {i*10+10}s 查看器={has_viewer} 建模文案={'建模完成' in txt or 'STL' in txt}")
-        if has_viewer or ".glb" in txt.lower() or "建模完成" in txt:
+        err = any(k in txt for k in ("3D 生成失败", "建模失败", "生成失败"))
+        print(f"   {i*10+10}s 查看器={has_viewer} 有.glb={'.glb' in txt.lower()} 失败={err}")
+        if has_viewer or ".glb" in txt.lower():
             glb_ok = True
+            break
+        if err:
             break
     c.shot(r"cdp_step3.png")
 
     # ── 导出 STL ──
     stl_ok = False
     if glb_ok:
-        print("  点导出 STL:", c.js("""(() => {
-          const b = document.querySelector('#btn_stl button, #btn_stl');
-          if (!b) return 'no stl button';
-          b.click(); return 'clicked';
-        })()"""))
+        print("  点导出 STL（真实鼠标）:", _click_real(c, "#btn_stl"))
         for i in range(18):                 # 最多 3 分钟
             time.sleep(10)
             has_file = c.js("!!document.querySelector('#stl_file')")
