@@ -201,16 +201,7 @@ function New-Launcher {
 chcp 65001 >nul
 title ForgeForm
 cd /d "%~dp0"
-rem start server, wait for port, then open browser
-start "" /b "$PYEXE" app.py
-for /l %%i in (1,1,40) do (
-  powershell -NoProfile -Command "if((Test-NetConnection 127.0.0.1 -Port 7860 -InformationLevel Quiet)){exit 0}else{exit 1}" >nul 2>&1
-  if not errorlevel 1 goto ready
-  timeout /t 1 >nul
-)
-:ready
-start "" http://127.0.0.1:7860
-pause
+start "" /b "$PYEXE" desktop.py
 '@
         $body = $body.Replace('$PYEXE', $script:PyExe)
         Set-Content -Path $bat -Value $body -Encoding ASCII

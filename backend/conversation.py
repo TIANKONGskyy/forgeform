@@ -195,18 +195,34 @@ MODEL_HINTS = {
 }
 
 
+def _ff_pick_usable(kind: str, wanted: str) -> str:
+    """想要的模型权重不在时，换一个能用的（避免"生成完成但没图"）。"""
+    try:
+        from . import model_manager as _mm
+        if wanted:
+            rows = {r["key"]: r for r in _mm.list_models() if r["kind"] == kind}
+            if rows.get(wanted, {}).get("installed"):
+                return wanted
+        alt = _mm.usable(kind)
+        if alt and alt != wanted:
+            print(f"[DSH] ⚠ {kind} 模型 {wanted or '默认'} 权重不可用 → 改用 {alt}")
+        return alt or wanted
+    except Exception:
+        return wanted
+
+
 def _pick_image_model(state: dict | None = None) -> str:
     """出图模型：优先 state["image_model"]（UI 下拉选的），否则读 config。"""
     if state:
         _m = (state.get("image_model") or "").strip()
         if _m:
-            return _m
+            return _ff_pick_usable("image", _m)
     try:
         cfg_path = Path(__file__).resolve().parent.parent / "config.json"
         cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
         m = cfg.get("stages", {}).get("image", {}).get("default_model")
         if m:
-            return m
+                return _ff_pick_usable("image", m)
     except Exception:
         pass
     return "z_image"

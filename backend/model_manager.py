@@ -212,6 +212,23 @@ def delete(kind: str, key: str) -> dict:
     return {"ok": True, "freed_gb": round(freed, 2), "removed": removed}
 
 
+def usable(kind: str) -> str:
+    """第一个权重真的就位的模型键；没有就返回空串。"""
+    cfg = _cfg()
+    for key in (((cfg.get("models") or {}).get(kind)) or {}):
+        good, _partial = _complete_files(_weight_files(cfg, kind, key))
+        if good:
+            # 3D 还要看目录里有没有真正的模型文件（避免只剩 config.yaml 的残目录）
+            if kind == "3d":
+                ok = any(any(q.name.endswith((".safetensors", ".ckpt", ".bin"))
+                             for q in (Path(x).rglob("*") if Path(x).is_dir() else [Path(x)]))
+                         for x in good)
+                if not ok:
+                    continue
+            return key
+    return ""
+
+
 def usage() -> dict:
     rows = list_models()
     installed = [r for r in rows if r["installed"]]

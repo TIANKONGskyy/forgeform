@@ -780,7 +780,19 @@ def _default_3d_model() -> str:
     照 backend/conversation.agent_enabled() 的读法直接读文件）。"""
     try:
         cfg = json.loads((Path(__file__).parent / "config.json").read_text(encoding="utf-8-sig"))
-        return cfg.get("stages", {}).get("3d", {}).get("default_model") or "hunyuan21"
+        wanted = (cfg.get("stages", {}).get("3d", {}).get("default_model")
+                  or ((cfg.get("models") or {}).get("active") or {}).get("3d")
+                  or "hunyuan21")
+        # 2026-11-29：默认模型权重不可用时换成能用的（否则点建模只会弹失败）
+        try:
+            from backend import model_manager as _mm
+            rows = {r["key"]: r for r in _mm.list_models() if r["kind"] == "3d"}
+            if rows.get(wanted, {}).get("installed"):
+                return wanted
+            alt = _mm.usable("3d")
+            return alt or wanted
+        except Exception:
+            return wanted
     except Exception:
         return "hunyuan21"
 
