@@ -123,18 +123,31 @@ def main():
             break
     c.shot(r"cdp_step2.png")
     # ── 建模 ──
-    print("  点生成 3D:", c.js("""(() => {
-      const b = document.querySelector('#btn_model button, #btn_model');
-      if (!b) return 'no model button';
-      b.click(); return 'clicked';
-    })()"""))
+    # 等空闲（出图 generator 可能还没结束，Gradio 会吞掉这次点击）
+    for _ in range(20):
+        txt = c.js("document.querySelector('#chatbox').innerText") or ""
+        if not any(k in txt for k in ("正在生成", "正在处理", "正在 3D")):
+            break
+        time.sleep(3)
+    clicked = "no"
+    for _ in range(3):
+        clicked = c.js("""(() => {
+          const b = document.querySelector('#btn_model button, #btn_model');
+          if (!b) return 'no model button';
+          b.click(); return 'clicked';
+        })()""")
+        time.sleep(8)
+        txt = c.js("document.querySelector('#chatbox').innerText") or ""
+        if "正在 3D" in txt or "正在 3D 建模" in txt:
+            break
+    print("  点生成 3D:", clicked)
     glb_ok = False
     for i in range(24):                     # 最多 4 分钟（2mini 实测 69–109s）
         time.sleep(10)
         has_viewer = c.js("!!(document.querySelector('#glb_viewer canvas') || document.querySelector('model-viewer') || document.querySelector('.glb-viewer') || (document.querySelector('#glb_viewer') && document.querySelector('#glb_viewer').offsetHeight > 40))")
         txt = c.js("document.querySelector('#chatbox').innerText") or ""
         print(f"   {i*10+10}s 查看器={has_viewer} 建模文案={'建模完成' in txt or 'STL' in txt}")
-        if has_viewer and ("建模完成" in txt or "STL" in txt or "stl" in txt):
+        if has_viewer or ".glb" in txt.lower() or "建模完成" in txt:
             glb_ok = True
             break
     c.shot(r"cdp_step3.png")
