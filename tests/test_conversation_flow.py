@@ -511,7 +511,11 @@ class TestViewerWiring(unittest.TestCase):
 
         2026-11-29：on_submit 的逻辑搬到 ui/handlers_chat.submit，检查跟着搬。
         """
-        body = ast.unparse(self._fn("on_btn_model")).replace('"', "'")
+        btn_src = (ROOT / "ui" / "handlers_buttons.py").read_text(encoding="utf-8")
+        btn_tree = ast.parse(btn_src)
+        m = next(n for n in ast.walk(btn_tree)
+                 if isinstance(n, ast.FunctionDef) and n.name == "on_btn_model")
+        body = ast.unparse(m).replace('"', "'")
         self.assertIn("result.get('glb')", body, "on_btn_model 必须把 result['glb'] 传给 _update_ui")
 
         chat_src = (ROOT / "ui" / "handlers_chat.py").read_text(encoding="utf-8")

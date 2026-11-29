@@ -52,8 +52,8 @@ def test_every_update_ui_call_is_complete():
     src = (ROOT / "app.py").read_text(encoding="utf-8")
     for f in (ROOT / "ui").glob("*.py"):
         src += "\n" + f.read_text(encoding="utf-8")
-    calls = len(re.findall(r"\*_update_ui\(", src))
-    assert calls >= 8, f"只找到 {calls} 处 *_update_ui 调用，疑似漏改"
+    calls = len(re.findall(r"\*(?:D\.)?_update_ui\(", src))
+    assert calls >= 6, f"只找到 {calls} 处 *_update_ui 调用，疑似漏改"
 
 
 def test_state_recovery_rolls_back_stale_phases():

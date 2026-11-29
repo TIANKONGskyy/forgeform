@@ -156,6 +156,11 @@ def monitor_html() -> str:
 # 侧边栏
 # ══════════════════════════════════════════════════════════════════
 from ui.sidebar import build_sidebar  # noqa: E402  # 2026-11-29 拆出
+from ui.handlers_buttons import (
+    on_btn_edit as _btn_edit, on_btn_export_stl as _btn_export_stl,
+    on_btn_generate as _btn_generate, on_btn_model as _btn_model,
+    on_btn_new as _btn_new, on_btn_refine as _btn_refine,
+)  # noqa: E402
 from ui.handlers_chat import submit as _chat_submit  # noqa: E402
 from ui.pure import HERO_HTML, _buttons_for_phase, _chat_value, ring_html  # noqa: E402  # 2026-11-29 拆出
 
@@ -293,15 +298,6 @@ def on_submit(user_input: str, state: dict):
         describer=describer, ic=ic, _update_ui=_update_ui,
         _update_ui_with_note=_update_ui_with_note, _run_capability=_run_capability,
     ))
-
-
-def on_btn_refine(state: dict):
-    """继续细化要求（2026-09-25 修：同步函数 → generator，否则 Gradio 不响应）"""
-    if state is None:
-        state = {}
-    result = conv.handle_user_input("继续细化要求")
-    state = result.get("project", state)
-    yield state, *_update_ui(state)
 
 
 def _default_3d_model() -> str:
@@ -461,80 +457,6 @@ def on_adopt_as_reference(state: dict):
     yield state, *_update_ui_with_note(state, "✅ 已采纳为参考图 → 点「生成 3D」按它建模")
 
 
-def on_btn_generate(state: dict):
-    """生图（流式 generator：先显示进度，再显示结果）。
-
-    文案与进度环的数字都来自 backend/timings 的**实测中位**（不再是拍脑袋的"20-40 秒"）。
-    """
-    import backend.timings as T
-    state["phase"] = "generating"
-    conv._append_conversation(state, "assistant", "",
-                              f"🎨 正在生成图片（512 预览）…实测通常 {T.human(T.estimate('image_512')[0])}")
-    t0 = time.time()
-    yield state, *_update_ui(state, ring=ring_html("image_512"))
-
-    # 真正生成（阻塞十几秒）
-    result = conv._do_generate_images(state)
-    el = time.time() - t0
-    yield result["project"], *_update_ui(result["project"], ring=ring_html("image_512", el, done=True))
-
-
-def on_btn_model(state: dict):
-    """生成建模（流式 generator：先显示进度，再显示结果）"""
-    # 用户自己按了建模 → 撤掉「自动继续」布防，否则心跳到点会再跑一次（双跑 = 白烧 GPU）
-    conv.cancel_autopilot(state, "用户手动点了生成建模")
-    import backend.timings as T
-    state["phase"] = "3d"
-    _td_key = state.get("model_3d") or _default_3d_model()
-    _q = (state.get("auto_params") or {}).get("quality_3d") or "高质量"
-    _stage = T.stage_for_3d(_td_key or "hunyuan21", _q)
-    conv._append_conversation(state, "assistant", "",
-                              f"🧊 正在 3D 建模（{_td_key}，{_q}）…历史实测通常 {T.human(T.estimate(_stage)[0])}")
-    t0 = time.time()
-    yield state, *_update_ui(state, ring=ring_html(_stage))
-
-    result = conv._do_generate_3d(state)
-    el = time.time() - t0
-    # 建模后 state 仍留在**本组**（轮转推迟到下一条消息，见 rotate_if_finished），
-    # 用 result["glb"] 把刚建好的模型交给查看器
-    yield result["project"], *_update_ui(result["project"], result.get("glb"),
-                                        ring=ring_html(_stage, el, done=True))
-
-
-def on_btn_export_stl(state: dict):
-    """导出 STL（generator）：把当前 GLB 转成可打印的 STL。
-
-    2026-09-23 用户反馈"缺少 glb 转 stl 这一步"：以前只有两个入口 ——
-    建模成功后自动导一次、或让 agent 从对话里判断 export_stl。
-    两者都不成时（自动那步失败 / 改了尺寸想重导），界面上没有任何地方能点。
-
-    2026-09-23 二次反馈"点了没转"：其实**每次都在 0.25 秒内转好了**（日志实证），
-    但界面只回一句"已导出"、**不给文件在哪、也不给下载** ✗ → 用户拿不到东西 = 等于没转。
-    所以这次：实测估算（2s，不再是乱写的"20-40 秒"）+ 进度环 + 文件路径 + **下载卡片**。
-    """
-    import backend.timings as T
-    if not (state or {}).get("glb_path"):
-        yield state, *_update_ui_with_note(state, "还没有 3D 模型，先生成建模再导 STL。")
-        return
-    t0 = time.time()
-    med, hi = T.estimate("stl")
-    yield (state, *_update_ui_with_note(
-        state,
-        f"📦 正在把 GLB 转成 STL（水密化 + 按尺寸缩放）…实测通常 {T.human(med)}，"
-        f"超大件最长见过 {T.human(hi)}",
-        ring=ring_html("stl")))
-    result = conv._do_export_stl(state)
-    prj = result["project"]
-    el = time.time() - t0
-    stl = result.get("stl_path") or prj.get("stl_path") or ""
-    # 注意按钮类的 yield 形状是 (state, chat, hero, …) —— state **在最前**（接线是
-    # outputs=[state] + ui_outputs）。on_submit 那种 ("", state, …) 的形状在这里会把 "" 写进 state。
-    reply = (result.get("reply") or "").strip() or f"STL 已导出（{T.human(el)}）"
-    # 文件卡片不用在这里单独返回：state["stl_path"] 已写好，_update_ui 会按它显示卡片
-    yield (prj, *_update_ui_with_note(prj, reply, ring=ring_html("stl", el, done=True)))
-    yield (prj, *_update_ui(prj, ring=ring_html("stl", el, done=True)))
-
-
 def on_upload_and_edit(file_obj, prompt: str, state: dict):
     """一次事件完成「上传参考图 + 按提示词改图」。
 
@@ -589,34 +511,54 @@ def on_edit_with_prompt(prompt: str, state: dict):
         yield state, *_update_ui_with_note(state, f"改图失败：{e}")
 
 
-def on_btn_edit(state: dict):
-    """修改图片（2026-09-25 修：同步函数 → generator，否则 Gradio 不响应）"""
-    if state is None:
-        state = {}
-    result = conv.handle_user_input("修改图片")
-    state = result.get("project", state)
-    yield state, *_update_ui(state)
+def on_btn_refine(state: dict):
+    """薄封装 → ui/handlers_buttons.on_btn_refine（2026-11-29 拆出）。"""
+    from types import SimpleNamespace
+    yield from _btn_refine(state, SimpleNamespace(
+        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        _default_3d_model=_default_3d_model,
+    ))
 
+def on_btn_generate(state: dict):
+    """薄封装 → ui/handlers_buttons.on_btn_generate（2026-11-29 拆出）。"""
+    from types import SimpleNamespace
+    yield from _btn_generate(state, SimpleNamespace(
+        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        _default_3d_model=_default_3d_model,
+    ))
+
+def on_btn_model(state: dict):
+    """薄封装 → ui/handlers_buttons.on_btn_model（2026-11-29 拆出）。"""
+    from types import SimpleNamespace
+    yield from _btn_model(state, SimpleNamespace(
+        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        _default_3d_model=_default_3d_model,
+    ))
+
+def on_btn_export_stl(state: dict):
+    """薄封装 → ui/handlers_buttons.on_btn_export_stl（2026-11-29 拆出）。"""
+    from types import SimpleNamespace
+    yield from _btn_export_stl(state, SimpleNamespace(
+        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        _default_3d_model=_default_3d_model,
+    ))
+
+def on_btn_edit(state: dict):
+    """薄封装 → ui/handlers_buttons.on_btn_edit（2026-11-29 拆出）。"""
+    from types import SimpleNamespace
+    yield from _btn_edit(state, SimpleNamespace(
+        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        _default_3d_model=_default_3d_model,
+    ))
 
 def on_btn_new(state: dict):
-    """新建对话组（generator：必须 yield 才能让 Gradio 拿到 state + UI 元组）。
+    """薄封装 → ui/handlers_buttons.on_btn_new（2026-11-29 拆出）。"""
+    from types import SimpleNamespace
+    yield from _btn_new(state, SimpleNamespace(
+        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        _default_3d_model=_default_3d_model,
+    ))
 
-    2026-09-25 修：之前是同步函数 `return result["project"]`，Gradio 看签名发现
-    无 *args **kwargs 且只 1 个 dict 参数 → 它把 inputs/outputs 都吞了 → 实际 API
-    `parameters=[] returns=[]`，点按钮什么也没发生（用户报"卡住没新建"）。
-    改成 generator yield (state, *14 UI) → outputs=[state] + ui_outputs 一次性接住。
-    """
-    if state is None:
-        state = {}
-    # 换组了 → 旧组的「自动继续」布防作废（否则心跳会在新组里替他建模）
-    conv.cancel_autopilot(state, "用户新建了对话组")
-    result = conv._do_new_project()
-    state = result["project"]
-    # 新组欢迎气泡
-    if result.get("reply"):
-        conv._append_conversation(state, "assistant", "", result["reply"])
-        pm.save_project(state)
-    yield state, *_update_ui_with_note(state, "🆕 新对话组已创建 → 输入想做什么")
 
 
 def arm_heartbeat(state: dict):

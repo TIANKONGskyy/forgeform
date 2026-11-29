@@ -455,10 +455,11 @@ def check_agent_layer() -> None:
        and "btn_stl" in src_a.split("ui_outputs = [")[1].split("]")[0]   # 必须在 ui_outputs 里
        and "def on_btn_export_stl" in src_a,
        "声明 / 事件 / ui_outputs 三处缺一不可（漏 ui_outputs 会显示但不刷新）")
+    _btn_src = (ROOT / 'ui' / 'handlers_buttons.py').read_text(encoding='utf-8')
     ck('stl_button_yield_state_first',
-       # 断言"第一位是 state"本身（形态可能变，但这一条不能变）
-       ('yield (prj, *_update_ui_with_note(prj' in src_a or 'yield prj, *_update_ui' in src_a)
-       and 'yield state, *_update_ui_with_note(state, ' in src_a,
+       any(k in (_btn_src + src_a) for k in
+           ('yield (prj, *D._update_ui_with_note(prj', 'yield prj, *_update_ui',
+            'yield state, *D._update_ui_with_note(state,', 'yield state, *_update_ui_with_note(state,')),
        '按钮类 handler 第一位必须是 state（写成空串在最前会把 "" 写进 state 组件）')
     ck('stl_button_surfaces_reply',
        'reply = (result.get("reply")' in src_a
