@@ -156,6 +156,7 @@ def monitor_html() -> str:
 # 侧边栏
 # ══════════════════════════════════════════════════════════════════
 from ui.sidebar import build_sidebar  # noqa: E402  # 2026-11-29 拆出
+from ui.handlers_chat import submit as _chat_submit  # noqa: E402
 from ui.pure import HERO_HTML, _buttons_for_phase, _chat_value, ring_html  # noqa: E402  # 2026-11-29 拆出
 
 
@@ -285,147 +286,13 @@ def _update_ui_with_note(state: dict, note: str, glb_override: str = None, ring:
 
 
 def on_submit(user_input: str, state: dict):
-    """提交输入（generator）。
-
-    2026-09-22：**agent 优先** —— 让 LLM 读对话决定这一轮要做什么动作
-    （改参数/出图/改图/建模/导 STL/打印/新建组/纯问答），后端校验并执行。
-    agent 不可用/解析失败时才回退下面的关键词+流式路径。
-    """
-    if not user_input or not user_input.strip():
-        # ★ 2026-11-18 实测：空输入原来直接 `return`，聊天框看起来"点了发送没反应"，
-        #   用户会以为卡了（实测还出现过把上一轮的回复原样留着）。
-        #   现在明确回一句提示，并把输入框清掉。
-        _hint = ("想做一个什么？一句话就行 —— 比如「一个直径 90mm 的六边形笔筒，"
-                 "壁厚 3mm」。也可以先上传一张图片，我按图改。")
-        try:
-            st = state or {}
-            # 聊天记录读的是 state["conversation"]（不是 messages）
-            # _chat_value 只认 ai_reply 字段（content 是用户侧）
-            st.setdefault("conversation", []).append({"role": "assistant",
-                                                      "ai_reply": _hint})
-        except Exception:
-            st = state
-        yield "", st, *_update_ui(st)
-        return
-
-    # Render the user's message before model warm-up or any other slow work.
-    yield "", state, *_update_ui_with_note(state, "正在处理…", pending_input=user_input)
-
-    # ★ 2026-11-27：能力路由 —— 「给它绑骨骼 / 上个色 / 精修一下 / 做个走路动画」
-    #   这类指令不需要 LLM 理解，直接调产品入口干活。识别不出来就返回 None，
-    #   照常走下面的 agent / 关键词流程（不改变原有行为）。
-    try:
-        _cap = cap_router.route(user_input, state)
-    except Exception:
-        _cap = None
-    if _cap:
-        conv._append_conversation(state, "user", user_input)
-        yield from _run_capability(_cap, state)
-        return
-
-    # ── agent 主导（流式：边推理边显示，首字不再干等）──
-    if agent_enabled():
-        # 预热的是 agent **实际要用**的模型：provider=tuned 时是微调服务，
-        # 不能去预热 Ollama —— 那会白占 12.9GB 把微调模型挤出显存（踩过）
-        if not agent.is_ready():
-            yield "", state, *_update_ui_with_note(state, "⏳ 正在加载对话模型，首次启动可能需要几分钟…", pending_input=user_input)
-            try:
-                agent.warm_up()
-            except Exception as exc:
-                yield user_input, state, *_update_ui_with_note(state, "对话模型加载失败，请检查服务后重试：" + str(exc)[:160])
-                return
-        yield "", state, *_update_ui_with_note(state, "🤔 正在分析你的意图…", pending_input=user_input)
-        res, last_emit = None, 0.0
-        try:
-            for ev in conv.handle_agent_turn_stream(user_input):
-                if "result" in ev:
-                    res = ev["result"]
-                    break
-                partial, tchars = (ev.get("reply") or "").strip(), ev.get("thinking_chars") or 0
-                now = time.time()
-                if now - last_emit < 0.25:          # 限流：别把前端刷爆
-                    continue
-                last_emit = now
-                if partial:
-                    # 正文边生成边显示（尾部 700 字，够看清在写什么）
-                    yield "", state, *_update_ui_with_note(state, "✍️ " + partial[-700:], pending_input=user_input)
-                elif tchars:
-                    yield "", state, *_update_ui_with_note(state, f"🧠 正在推理…（{tchars} 字）", pending_input=user_input)
-        except Exception as e:
-            # The agent may already have started an action. Do not replay the
-            # same request through a second execution path after an exception.
-            print(f"[DSH] ⚠️ agent 流式异常，停止本轮：{e!r}")
-            current = conv.current_project or state
-            entries = current.get("conversation") or []
-            already_saved = bool(entries and entries[-1].get("role") == "user" and entries[-1].get("content") == user_input)
-            yield "", current, *_update_ui_with_note(
-                current, "本轮处理遇到问题，请检查项目状态和已有产物：" + str(e)[:160],
-                pending_input=None if already_saved else user_input)
-            return
-        if res:
-            # 把决策过程摊开给用户看：先亮模型的真实推理结论，再亮它判断出的意图与动作
-            gist = (res.get("thinking") or "").strip()
-            if gist:
-                yield "", res["project"], *_update_ui_with_note(
-                    res["project"], f"🧠 思考：{gist[:220]}{'…' if len(gist) > 220 else ''}")
-            for s in (res.get("understanding") or [])[:3]:
-                yield "", res["project"], *_update_ui_with_note(res["project"], f"🎯 判断：{s}")
-                time.sleep(0.2)
-            act_names = [a["name"] for a in (res.get("actions") or [])]
-            if act_names:
-                yield "", res["project"], *_update_ui_with_note(
-                    res["project"], "⚙️ 执行：" + " → ".join(act_names))
-            # 把这一轮真做出来的模型交给查看器（modeling 刚完成时 res 里带 glb）
-            yield "", res["project"], *_update_ui(res["project"], res.get("glb"))
-            return
-
-    phase = (state or {}).get("phase", "empty")
-    intent, _ = ic.classify(user_input, phase)
-
-    # ── 需求聊天：流式 LLM 总结（empty/confirm/refining 都可以一直聊，累积上下文）──
-    if phase in ("empty", "confirm", "refining") and \
-            intent in (ic.Intent.DESCRIBE_OBJECT, ic.Intent.REFINE):
-        st, resolved, params = conv.prepare_describe(user_input)
-        # 模型若不在内存里，先补预热（否则首字要等 10s 冷加载）
-        if not describer.is_model_resident():
-            yield "", st, *_update_ui_with_note(st, "⏳ 首次加载对话模型，请稍候…", pending_input=user_input)
-            describer.warm_up_ollama()
-
-        # ── 理解过程：把 AI 怎么解析这条需求逐条摊开给用户看 ──
-        notes = params.get("notes") or [resolved]
-        p = params
-        size = p.get("size_mm")
-        size_txt = f"{size:g}mm" if isinstance(size, (int, float)) else "未指定"
-        steps = [
-            f"⏳ 正在理解你的需求…",
-            (f"🔍 第 {len(notes)} 轮 · 解析到：{resolved[:46]}"
-             if params.get("followup") else f"🔍 识别主体：{resolved[:46]}"),
-            ("📐 本轮实际改动：" + "；".join(params.get("changes") or []))
-            if params.get("changes") else "📐 本轮未改动颜色/尺寸/风格",
-            (f"🧠 综合 {len(notes)} 轮上下文 → 风格 {p.get('style')} ｜ 尺寸 {size_txt}"
-             f" ｜ 颜色 {p.get('color')} ｜ 模型 {p.get('model')}"),
-        ]
-        for s in steps:
-            yield "", st, *_update_ui_with_note(st, s, pending_input=user_input)
-            time.sleep(0.35)          # 留出可读时间，否则几条会瞬间闪过
-
-        yield "", st, *_update_ui_with_note(st, "✍️ 正在组织总结…", pending_input=user_input)
-        acc = ""
-        for partial in describer.generate_confirm_response_stream(user_input, resolved, params):
-            acc = partial
-            yield "", st, *_update_ui_with_note(st, acc, pending_input=user_input)
-        if not acc:
-            acc = describer._fallback_confirm_response(user_input, resolved, params)
-            yield "", st, *_update_ui_with_note(st, acc, pending_input=user_input)
-        result = conv.finish_reply(st, user_input, acc)
-        yield "", result["project"], *_update_ui(result["project"])
-        return
-
-    # ── 其它阶段：普通流程（细化/生图/选图等本身秒回）──
-    yield "", state, *_update_ui_with_note(state, "⏳ 正在处理…", pending_input=user_input)
-    result = conv.handle_user_input(user_input)
-    # 若这轮触发了 3D，result 带 glb（交给查看器；模型留在本组，轮转推迟到下一条消息）
-    yield "", result["project"], *_update_ui(result["project"], result.get("glb"))
+    """薄封装：逻辑在 ui/handlers_chat.py（2026-11-29 拆出）。"""
+    from types import SimpleNamespace
+    yield from _chat_submit(user_input, state, SimpleNamespace(
+        conv=conv, agent=agent, agent_enabled=agent_enabled, cap_router=cap_router,
+        describer=describer, ic=ic, _update_ui=_update_ui,
+        _update_ui_with_note=_update_ui_with_note, _run_capability=_run_capability,
+    ))
 
 
 def on_btn_refine(state: dict):

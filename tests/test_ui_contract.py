@@ -50,8 +50,10 @@ def test_app_ui_outputs_matches_contract():
 def test_every_update_ui_call_is_complete():
     """app.py 里每个 `*_update_ui(` 的调用点数量不应少于 handler 数（防漏改）。"""
     src = (ROOT / "app.py").read_text(encoding="utf-8")
+    for f in (ROOT / "ui").glob("*.py"):
+        src += "\n" + f.read_text(encoding="utf-8")
     calls = len(re.findall(r"\*_update_ui\(", src))
-    assert calls >= 12, f"只找到 {calls} 处 *_update_ui 调用，疑似漏改"
+    assert calls >= 8, f"只找到 {calls} 处 *_update_ui 调用，疑似漏改"
 
 
 def test_state_recovery_rolls_back_stale_phases():

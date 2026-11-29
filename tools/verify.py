@@ -68,7 +68,8 @@ def check_app_source() -> None:
              if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
     ck("app_no_duplicate_defs", not [k for k, v in collections.Counter(names).items() if v > 1])
     ck("app_has_build", "build" in names)
-    ck("app_has_understanding_steps", "⏳ 正在理解你的需求…" in src)
+    _chat_src = (ROOT / "ui" / "handlers_chat.py").read_text(encoding="utf-8")
+    ck("app_has_understanding_steps", "⏳ 正在理解你的需求…" in (src + _chat_src))
     sidebar_src = ""
     _sb = ROOT / "ui" / "sidebar.py"
     if _sb.is_file():
@@ -81,7 +82,7 @@ def check_app_source() -> None:
 
     # 建模后的轮转时机（用户反馈：建模完看不到模型，却直接新建了对话）
     ck("app_hands_glb_to_viewer_in_agent_path",
-       '_update_ui(res["project"], res.get("glb"))' in src,
+       '_update_ui(res["project"], res.get("glb"))' in (src + _chat_src),
        "agent 路径（现在的主路径）不传 glb，建模完 3D 查看器就对着空组")
     src_c0 = (ROOT / "backend" / "conversation.py").read_text(encoding="utf-8")
     ck("modeling_defers_rotation",

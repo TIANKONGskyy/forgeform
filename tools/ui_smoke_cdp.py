@@ -69,6 +69,19 @@ def main():
     c.cmd("Runtime.enable")
     time.sleep(8)
     print("  页面标题:", c.js("document.title"))
+    # 先新建一个作品：否则聊天里旧图/旧文案会干扰判据
+    for _ in range(2):
+        c.js("""(() => {
+          const b = document.querySelector('#btn_new_top') ||
+                    [...document.querySelectorAll('button')].find(x => x.innerText.includes('新建作品'));
+          if (b) b.click();
+        })()""")
+        time.sleep(6)
+        if "你好" in (c.js("document.querySelector('#chatbox').innerText") or ""):
+            break
+    time.sleep(2)
+    baseline = int(c.js("document.querySelectorAll('#chatbox img').length") or 0)
+    print("  已有图片:", baseline)
     print("  输入框数量:", c.js("document.querySelectorAll('textarea').length"))
     # 输入需求（Gradio 的 textarea 需要 input 事件）
     c.js("""(() => {
@@ -81,29 +94,38 @@ def main():
     })()""")
     time.sleep(1)
     print("  点发送:", c.js("""(() => {
-      const b = [...document.querySelectorAll('button')].find(x => x.innerText.trim() === '发送');
+      const b = document.querySelector('#send_btn') ||
+                [...document.querySelectorAll('button')].find(x => x.innerText.trim() === '发送');
       if (!b) return 'no send';
       b.click(); return 'clicked';
     })()"""))
     time.sleep(20)
     c.shot(r"cdp_step1.png")
     print("  截图1 完成")
-    # 生成图片
+    # 生成图片：先等按钮出现（确认回复 + 首轮模型热身可能需要 20–60 秒）
+    for _ in range(14):
+        if c.js("!!document.querySelector('#btn_gen')") or c.js(
+                "[...document.querySelectorAll('button')].some(x => x.innerText.includes('生成图片'))"):
+            break
+        time.sleep(5)
     print("  点生成图片:", c.js("""(() => {
-      const b = [...document.querySelectorAll('button')].find(x => x.innerText.includes('生成图片'));
+      const b = document.querySelector('#btn_gen') ||
+                [...document.querySelectorAll('button')].find(x => x.innerText.includes('生成图片'));
       if (!b) return 'no gen button';
       b.click(); return 'clicked';
     })()"""))
-    for i in range(12):
+    for i in range(15):
         time.sleep(10)
-        n_img = c.js("document.querySelectorAll('#chatbox img').length")
-        print(f"   {i*10+10}s 图片数={n_img}")
-        if n_img and int(n_img) > 0:
+        n_img = int(c.js("document.querySelectorAll('#chatbox img').length") or 0)
+        done = "图片生成完毕" in (c.js("document.querySelector('#chatbox').innerText") or "")
+        print(f"   {i*10+10}s 图片数={n_img}（新增 {n_img - baseline}）完成文案={done}")
+        if n_img > baseline or done:
             break
     c.shot(r"cdp_step2.png")
     n = int(c.js("document.querySelectorAll('#chatbox img').length") or 0)
-    print("  截图2 完成 | chat 图片数:", n)
-    return n
+    ok = n > baseline
+    print("  截图2 完成 | 新增图片:", n - baseline, "| 判定:", "PASS" if ok else "FAIL")
+    return (n - baseline)
 
 
 if __name__ == "__main__":

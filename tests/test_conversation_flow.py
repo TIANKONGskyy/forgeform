@@ -507,10 +507,19 @@ class TestViewerWiring(unittest.TestCase):
             self.assertIn("glb_override", args, f"{name} 必须支持 glb_override")
 
     def test_3d_entrypoints_pass_glb_override(self):
-        """建模完成后 state 已切到新对话组，不带 override 就看不到刚建的模型"""
-        for name in ("on_btn_model", "on_submit"):
-            body = ast.unparse(self._fn(name)).replace('"', "'")
-            self.assertIn("result.get('glb')", body, f"{name} 必须把 result['glb'] 传给 _update_ui")
+        """建模完成后 state 已切到新对话组，不带 override 就看不到刚建的模型。
+
+        2026-11-29：on_submit 的逻辑搬到 ui/handlers_chat.submit，检查跟着搬。
+        """
+        body = ast.unparse(self._fn("on_btn_model")).replace('"', "'")
+        self.assertIn("result.get('glb')", body, "on_btn_model 必须把 result['glb'] 传给 _update_ui")
+
+        chat_src = (ROOT / "ui" / "handlers_chat.py").read_text(encoding="utf-8")
+        chat_tree = ast.parse(chat_src)
+        sub = next(n for n in ast.walk(chat_tree)
+                   if isinstance(n, ast.FunctionDef) and n.name == "submit")
+        chat_body = ast.unparse(sub).replace('"', "'")
+        self.assertIn("result.get('glb')", chat_body, "submit 必须把 result['glb'] 传给 _update_ui")
 
     def _fn(self, name):
         return next(n for n in ast.walk(self.tree)
