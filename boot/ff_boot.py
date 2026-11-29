@@ -346,6 +346,24 @@ def _extract(pkg: Path, dest: Path) -> Path:
     return root
 
 
+def _flatten(root: Path, dest: Path) -> Path:
+    """如果解压出来只有一层 forgeform-vX 目录，把内容摊平到 dest。"""
+    root, dest = Path(root), Path(dest)
+    try:
+        if root.resolve() == dest.resolve():
+            return root
+        kids = [q for q in dest.iterdir() if q.name != root.name]
+        # 目标目录里已经有别的东西就不动（避免覆盖用户文件）
+        if kids:
+            return root
+        for item in list(root.iterdir()):
+            item.rename(dest / item.name)
+        root.rmdir()
+        return dest
+    except Exception:
+        return root
+
+
 def install(tag: str, dest: Path, local: str = "") -> int:
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -363,6 +381,7 @@ def install(tag: str, dest: Path, local: str = "") -> int:
             log(f"  源：{url.split('/')[2]} / tar {size/1024/1024:.1f} MB → 边下边解")
             try:
                 root = _stream_tar(url, size, dest)
+                root = _flatten(root, dest)
                 log(f"  ✓ 已解压到：{root}")
                 print("RESULT_ROOT=" + str(root), flush=True)
                 return 0
@@ -371,6 +390,7 @@ def install(tag: str, dest: Path, local: str = "") -> int:
                 break
     pkg = _pick_asset(tag, dest, local)
     root = _extract(pkg, dest)
+    root = _flatten(root, dest)
     log(f"  ✓ 已解压到：{root}")
     print("RESULT_ROOT=" + str(root), flush=True)
     return 0
