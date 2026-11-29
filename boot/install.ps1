@@ -52,14 +52,25 @@ function Find-Python {
     }
     foreach ($p in @(
         (Join-Path $Runtime 'python\python.exe'),
+        'D:\miniconda3\python.exe',
         (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'),
-        'D:\miniconda3\python.exe'
+        (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python311\python.exe')
     )) { if (Test-Path $p) { $cands += $p } }
-    foreach ($exe in $cands) {
+
+    $best = $null
+    $bestScore = -1
+    foreach ($exe in ($cands | Select-Object -Unique)) {
         $v = Test-Python $exe
-        if ($v -and $v -ge [version]'3.10') { return @{ exe = $exe; ver = "$v" } }
+        if (-not $v -or $v -lt [version]'3.10') { continue }
+        # 打分：hy3dgen=4（建模后端），gradio+torch=2（界面+推理），其它 1
+        $score = 1
+        try {
+            $probe = & $exe -c "import importlib.util as u;print(int(bool(u.find_spec('hy3dgen')))*4 + int(bool(u.find_spec('gradio')) and bool(u.find_spec('torch')))*2)" 2>$null
+            if ($probe) { $score = [int]$probe + 1 }
+        } catch { }
+        if ($score -gt $bestScore) { $bestScore = $score; $best = @{ exe = $exe; ver = "$v"; score = $score } }
     }
-    return $null
+    return $best
 }
 
 function Get-PythonRuntime {
@@ -181,7 +192,8 @@ $doctor = Join-Path $Dest 'tools\doctor.py'
 if ((Test-Path $doctor) -and (-not $NoDoctor)) { Say ''; Say '  自检：' 'White'; & $script:PyExe $doctor --fix }
 
 # ---------------------------------------------------------------- 启动器 + 桌面图标
-function New-Launcher([string]$dir) {
+function New-Launcher {
+    param([string]$dir)
     $bat = Join-Path $dir '启动铸想.bat'
     if (-not (Test-Path $bat)) {
         $body = @'
@@ -190,7 +202,7 @@ chcp 65001 >nul
 title ForgeForm
 cd /d "%~dp0"
 rem start server, wait for port, then open browser
-start "" /b python app.py
+start "" /b "$PYEXE" app.py
 for /l %%i in (1,1,40) do (
   powershell -NoProfile -Command "if((Test-NetConnection 127.0.0.1 -Port 7860 -InformationLevel Quiet)){exit 0}else{exit 1}" >nul 2>&1
   if not errorlevel 1 goto ready
@@ -200,6 +212,7 @@ for /l %%i in (1,1,40) do (
 start "" http://127.0.0.1:7860
 pause
 '@
+        $body = $body.Replace('$PYEXE', $script:PyExe)
         Set-Content -Path $bat -Value $body -Encoding ASCII
     }
     return $bat
