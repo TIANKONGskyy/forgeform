@@ -362,6 +362,10 @@ def build_sidebar(state: dict) -> str:
 # ══════════════════════════════════════════════════════════════════
 # 视觉系统 v2（2026-11-27）：creative.css 保留结构基础，forgeform.css 接管全部视觉
 CSS = (ROOT / "ui" / "creative.css").read_text(encoding="utf-8")
+# 2026-11-29：打磨样式单独一个文件，便于回滚
+_polish = ROOT / "ui" / "polish-2026-11-29.css"
+if _polish.is_file():
+    CSS += "\n" + _polish.read_text(encoding="utf-8")
 CSS += "\n\n/* ── forgeform.css (v2 design system) ── */\n"
 CSS += (ROOT / "ui" / "forgeform.css").read_text(encoding="utf-8")
 
@@ -1434,7 +1438,7 @@ def build():
                     value=_chat_value(initial.get('conversation') or []) or [[None, initial_msg]],
                     show_label=False,
                     elem_id="chatbox",
-                    height=420,
+                    height=560,
                 )
 
                 # Keep message entry directly beside the conversation, even with a 3D preview.
@@ -1455,8 +1459,10 @@ def build():
                             placeholder="可选：例如给主体加一对翅膀，保留原有姿势", lines=1,
                             scale=8, min_width=120, show_label=False, container=False,
                             elem_id="edit_prompt")
+                        # 2026-11-29：动作条里已有「✏️ 修改图片」，这里不再重复
                         btn_edit_submit = gr.Button("修改图片", variant="secondary",
-                                                    scale=0, min_width=96, elem_id="btn_edit_submit")
+                                                    scale=0, min_width=96, elem_id="btn_edit_submit",
+                                                    visible=False)
 
                 # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
                 with gr.Row(elem_classes="action-bar"):
