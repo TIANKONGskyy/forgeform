@@ -465,6 +465,8 @@ class TestViewerWiring(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.src = (ROOT / "app.py").read_text(encoding="utf-8")
+        for _f in sorted((ROOT / "ui").glob("*.py")):
+            cls.src += "\n" + _f.read_text(encoding="utf-8")
         cls.tree = ast.parse(cls.src)
 
     def test_model3d_component_exists(self):

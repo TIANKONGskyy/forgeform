@@ -75,7 +75,9 @@ def check_app_source() -> None:
         sidebar_src = _sb.read_text(encoding="utf-8")
     # 2026-11-29：build_sidebar 已搬到 ui/sidebar.py，两处任一命中即可
     ck("app_sidebar_params_block", 'sb-label">当前参数' in (src + sidebar_src))
-    ck("app_has_model3d_viewer", "gr.Model3D(" in src)
+    ui_src = "".join(f.read_text(encoding="utf-8")
+                       for f in sorted((ROOT / "ui").glob("*.py")))
+    ck("app_has_model3d_viewer", "gr.Model3D(" in (src + ui_src))
 
     # 建模后的轮转时机（用户反馈：建模完看不到模型，却直接新建了对话）
     ck("app_hands_glb_to_viewer_in_agent_path",
@@ -568,7 +570,7 @@ def check_agent_layer() -> None:
        'agent 搜索：web_ref.find_character_image + 中英名映射表（Bing 对熊大返动物，要查 Briar Bear）')
 
     # ── 端到端 bug A 修：联网找图必须用户确认才能做参考图（2026-09-24）──
-    src_app2 = (ROOT / "app.py").read_text(encoding="utf-8")
+    src_app2 = _read_app_and_ui()
     src_pm2 = (ROOT / "backend" / "project_manager.py").read_text(encoding="utf-8")
     ck("web_ref_no_auto_set_ref_upload",
        not _func_auto_sets_ref_upload(src_app2, "on_reference_search"),

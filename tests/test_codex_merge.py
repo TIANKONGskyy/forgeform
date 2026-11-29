@@ -662,7 +662,9 @@ def test_app_layout_has_asset_column_and_no_cultural_lab():
 
     import app as app_mod
 
-    src = inspect.getsource(app_mod.build)
+    # 2026-11-29：布局搬到 ui/layout.build_layout，源码检查要拼起来
+    import ui.layout as _layout_mod
+    src = inspect.getsource(app_mod.build) + inspect.getsource(_layout_mod.build_layout)
     assert "asset-col" in src, "缺左列产物库"
     assert "asset_side" in src and "asset_refresh" in src
     assert "render_cultural_lab" not in src, "文创工作台应已移出主界面"

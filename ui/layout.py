@@ -1,0 +1,235 @@
+# -*- coding: utf-8 -*-
+"""界面布局（从 app.py 的 build() 搬出，2026-11-29）。
+
+只负责「摆件」：返回 Gradio Blocks 和组件字典；不绑定任何事件。
+接线在 app.py 里做 —— 这样改版式不会碰到业务，改业务不会碰到版式。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import gradio as gr
+
+from backend import asset_ui, model_ui, setup_hint
+from backend import capability_ui
+
+from .pure import HERO_HTML, _buttons_for_phase, _chat_value, ring_html
+from .sidebar import build_sidebar
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def build_layout(initial: dict, hist_choices: list, init_btns: dict,
+                 init_glb, init_glb_ok: bool, init_stl_ok: bool, init_stl, conv, css: str,
+                 theme, js: str, wire=None):
+    """摆好所有组件，返回 (blocks, {名字: 组件})。"""
+
+    with gr.Blocks(title="铸想 ForgeForm", css=css,
+                   theme=theme, js=js) as app:
+        state = gr.State(initial)
+
+        # ── 顶部导航条 ──────────────────────────────────
+        with gr.Row(elem_classes="navbar"):
+            gr.HTML(
+                '<div class="nav-logo"><span class="dot"></span>铸想</div>'
+            )
+            history_dd = gr.Dropdown(
+                choices=hist_choices,
+                value=initial.get("folder", ""),
+                label="",
+                elem_id="history_dd",
+                show_label=False,
+                scale=2,
+                min_width=220,
+            )
+            btn_new_top = gr.Button("➕ 新建作品", variant="secondary", scale=1, min_width=96)
+
+        # ── 主体：左侧对话区（宽）+ 右侧侧边栏（窄）────
+        with gr.Row(elem_classes="main-wrap"):
+            # 对话区（宽，占主视觉）
+            # 左列：产物库（常驻）。所有能力产物自动入库，点「打开」直接进查看器
+            with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
+                asset_side = gr.HTML(asset_ui.sidebar_html(), elem_id="asset_side")
+                asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
+                                         label="", show_label=False,
+                                         container=False, elem_id="asset_pick")
+                with gr.Row(elem_classes="asset-actions"):
+                    asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
+                    asset_open = gr.Button("打开选中", size="sm", variant="secondary",
+                                           elem_id="asset_open")
+                # 产物操作（2026-11-28）：删除 / 引用 / 改一版
+                with gr.Row(elem_classes="asset-actions"):
+                    asset_del = gr.Button("删除", size="sm", variant="stop", elem_id="asset_del")
+                    asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
+                    asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
+                asset_msg = gr.Markdown("", elem_id="asset_msg")
+            with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
+                # 首屏环境提示（缺模型/缺 ComfyUI 时把"该跑哪条命令"直接写在页面上）
+                try:
+                    from backend import setup_hint as _setup_hint
+                    _hint = _setup_hint.banner_html()
+                except Exception:
+                    _hint = ""
+                setup_bar = gr.HTML(_hint, elem_id="setup_hint", visible=bool(_hint))
+
+                # 欢迎页（空对话时显示）
+                hero = gr.HTML(HERO_HTML, visible=False,
+                               elem_classes="hero-block")
+
+                chatbot = gr.Chatbot(
+                    label="",
+                    value=_chat_value(initial.get('conversation') or []) or [[None, initial_msg]],
+                    show_label=False,
+                    elem_id="chatbox",
+                    height=560,
+                )
+
+                # Keep message entry directly beside the conversation, even with a 3D preview.
+                with gr.Row(elem_classes="input-row input-row-chat"):
+                    msg = gr.Textbox(placeholder="描述你想创作的物品…", lines=1, max_lines=6,
+                                     scale=8, min_width=120, elem_id="chat_input",
+                                     show_label=False, container=False)
+                    send = gr.Button("发送", variant="primary", scale=0, min_width=76, elem_id="send_btn")
+                with gr.Group(elem_classes="reference-panel"):
+                    with gr.Row(elem_classes="reference-header"):
+                        gr.HTML('<div class="reference-title"><strong>参考图建模</strong><span>上传后自动清理背景，也可以先按提示修改。</span></div>')
+                        ref_up = gr.UploadButton("上传图片", file_types=["image"],
+                                                 size="sm", scale=0, min_width=112, elem_id="ref_up")
+                        btn_model = gr.Button("生成 3D", variant="primary", scale=0, min_width=104,
+                                              visible=init_btns["model"]["visible"], elem_id="btn_model")
+                    with gr.Row(elem_classes="input-row input-row-upload"):
+                        edit_prompt = gr.Textbox(
+                            placeholder="可选：例如给主体加一对翅膀，保留原有姿势", lines=1,
+                            scale=8, min_width=120, show_label=False, container=False,
+                            elem_id="edit_prompt")
+                        # 2026-11-29：动作条里已有「✏️ 修改图片」，这里不再重复
+                        btn_edit_submit = gr.Button("修改图片", variant="secondary",
+                                                    scale=0, min_width=96, elem_id="btn_edit_submit",
+                                                    visible=False)
+
+                # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
+                with gr.Row(elem_classes="action-bar"):
+                    btn_refine = gr.Button("✨ 继续细化", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")
+                    btn_gen = gr.Button("🎨 生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
+                    btn_edit = gr.Button("✏️ 修改图片", variant="secondary", visible=init_btns["edit"]["visible"], elem_id="btn_edit")
+                    btn_new = gr.Button("➕ 新建作品", variant="secondary", visible=init_btns["new"]["visible"], elem_id="btn_new")
+                    btn_stl = gr.Button("📦 导出 STL", variant="secondary", visible=init_btns["stl"]["visible"], elem_id="btn_stl")
+                    # 「🎯 采用为参考图」：联网找图后必须确认 → 端到端 bug A 修
+                    btn_adopt = gr.Button("🎯 采用为参考图", variant="primary",
+                                         visible=init_btns.get("adopt", {"visible": False})["visible"],
+                                         elem_id="btn_adopt")
+
+                # 3D 查看器（旧版同款 gr.Model3D，v3 改版漏移植）：
+                # 建模完成后在这里展示 GLB，可拖动旋转/缩放
+                viewer = gr.Model3D(
+                    label="🧊 3D 模型（拖动旋转 · 滚轮缩放）",
+                    value=init_glb if init_glb_ok else None,
+                    visible=init_glb_ok,
+                    height=320,
+                    elem_id="glb_viewer",
+                )
+
+                # ★ 2026-11-15：精度档一键选择。
+                #   原来只能靠对话里说"高质量"来改，用户根本不知道有这个开关。
+                #   现在四个档位直接点，写进 state.quality（生图）和
+                #   state.auto_params.quality_3d（建模）两个位置 —— 它们本来
+                #   分别被 conversation 的两条路径读。
+                with gr.Row(elem_classes="quality-bar"):
+                    quality_radio = gr.Radio(
+                        choices=["快速", "标准", "高质量", "极致"],
+                        value=initial.get("quality") or "高质量",
+                        label="",
+                        show_label=False,
+                        container=False,
+                        elem_id="quality_radio",
+                    )
+
+                # ★ 2026-11-15：模型切换。config 里有 5 个出图 + 5 个建模模型，
+                #   但之前只能改 config.json —— 界面上完全没有入口。
+                #   现在两个下拉直接从 config 拿候选，选了就写进 state，
+                #   conversation 里的 _pick_image_model / td_key 优先读 state。
+                _img_choices, _3d_choices = [], []
+                _img_def, _3d_def = "", ""
+                try:
+                    _c = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+                    for _k, _v in ((_c.get("models") or {}).get("image") or {}).items():
+                        _img_choices.append((_v.get("name") or _k, _k))
+                    for _k, _v in ((_c.get("models") or {}).get("3d") or {}).items():
+                        _3d_choices.append((_v.get("name") or _k, _k))
+                    _img_def = ((_c.get("stages") or {}).get("image") or {}).get("default_model", "")
+                    _3d_def = ((_c.get("stages") or {}).get("3d") or {}).get("default_model", "")
+                    # 2026-11-28：模型管理里"设为默认"写 models.active，启动优先用它
+                    _act = (_c.get("models") or {}).get("active") or {}
+                    if _act.get("image"):
+                        _img_def = _act["image"]
+                    if _act.get("3d"):
+                        _3d_def = _act["3d"]
+                except Exception:
+                    pass
+
+                # ★ 2026-11-15：本机实测校准按钮。
+                #   出厂包不带任何耗时样本，每台机器要跑一次自己的。
+                #   装完 setup/Studio 会自动测对话；这里的按钮是给"想重新测"用的
+                #   （换了显卡、换了权重、或觉得数字不对时点一下）。
+                with gr.Row(elem_classes="calib-bar"):
+                    btn_calib = gr.Button("📏 校准本机耗时", variant="secondary",
+                                          size="sm", elem_id="btn_calib")
+
+                with gr.Row(elem_classes="model-bar"):
+                    img_model_dd = gr.Dropdown(
+                        choices=_img_choices, value=initial.get("image_model") or _img_def or None,
+                        label="出图模型", show_label=True, container=True,
+                        elem_id="img_model_dd", scale=1)
+                    model_3d_dd = gr.Dropdown(
+                        choices=_3d_choices, value=initial.get("model_3d") or _3d_def or None,
+                        label="建模模型", show_label=True, container=True,
+                        elem_id="model_3d_dd", scale=1)
+
+                # 环形进度条（长步骤的实测估算）。空闲时是一块留白，不占视觉。
+                progress = gr.HTML(ring_html(""), elem_id="progress_ring")
+                # 导出 STL 后在这里给一个可点下载/可拖进切片软件的文件卡片
+                # 默认 hidden：gr.File 即使 value=None 也会画一个空框，用户会觉得"一直在那里" ✗
+                # 只有当前组真有 STL 时才显示（值由 _update_ui 按 state["stl_path"] 决定）
+                stl_file = gr.File(label="📦 STL 文件（下载 / 拖进 Bambu）", value=init_stl if init_stl_ok else None,
+                                   visible=init_stl_ok, elem_id="stl_file")
+
+                # 「自动继续」心跳：**默认不跳**（active=False）。
+                # 2026-09-23 踩坑：一开始写成常驻 active=True + 1 秒一跳，结果 Gradio 每秒
+                # 都在这个事件上显示"处理中"加载指示，用户在页面上看到的就是**一直在弹** ✗。
+                # 现在只有"图片就绪、布防生效"那几秒里才由布防方打开，跳完立刻自己关掉。
+                # 延时一次性心跳：value = 配置里的等待秒数（布防后跳一次就自关）。
+                # 绝不能用常驻 1 秒一跳 —— Gradio 会为每个事件显示"处理中"，界面看着一直在弹 ✗
+                auto_timer = gr.Timer(value=float(conv.autopilot_cfg()["delay_sec"]), active=False)
+
+            # 侧边栏（窄）
+            with gr.Column(scale=3, min_width=260, elem_classes="side-col"):
+                sidebar = gr.HTML(build_sidebar(initial), elem_id="sidebar")
+
+                # ── 模型管理（2026-11-28）：单独下载 / 切换默认 / 删除 ──
+                with gr.Group(elem_classes="model-mgmt"):
+                    from backend import model_ui as _model_ui
+                    _mm_choices = _model_ui.choices()
+                    model_mgmt_html = gr.HTML(_model_ui.panel_html(), elem_id="model_mgmt")
+                    model_mgmt_dd = gr.Dropdown(choices=_mm_choices, value=(_mm_choices or [None])[0],
+                                                 label="", show_label=False, container=False,
+                                                 elem_id="model_mgmt_dd")
+                    with gr.Row(elem_classes="model-mgmt-actions"):
+                        model_mgmt_use = gr.Button("设为默认", size="sm", variant="secondary")
+                        model_mgmt_dl = gr.Button("下载", size="sm", variant="secondary")
+                        model_mgmt_del = gr.Button("删除", size="sm", variant="stop")
+                    model_mgmt_msg = gr.Markdown("", elem_id="model_mgmt_msg")
+
+        # ★ 2026-11-27：五项能力工作台挪到主区下方 —— 放在对话上方会让
+        #   首屏变成"三个折叠面板 + 对话框"，而且和产物库重复（产物都进左列了）。
+        from backend.capability_ui import render as render_capabilities
+        render_capabilities()
+
+
+        components = {
+            name: val for name, val in locals().items()
+            if not name.startswith("_") and name not in ("app", "components")
+        }
+        if callable(wire):
+            wire(components)   # 必须在 with 块内绑定事件
+    return app, components
