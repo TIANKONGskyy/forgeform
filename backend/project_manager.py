@@ -138,7 +138,12 @@ def save_project(state: dict):
     folder.mkdir(parents=True, exist_ok=True)
 
     meta = state.get("meta", {})
-    meta["phase"] = state.get("phase", "confirm")
+    # 2026-11-29：phase 非法值在这里收敛（拼错不再静默导致按钮全隐藏）
+    from . import phase_machine as _pm
+    _ph = state.get("phase", "confirm")
+    if not _pm.is_valid(_ph):
+        print(f"[DSH] ⚠ 非法 phase {_ph!r} → empty（调用处需修正）")
+    meta["phase"] = _pm.normalize(_ph)
     meta["user_prompt"] = state.get("user_prompt", "")
     meta["understood"] = state.get("understood", "")
     meta["stl_size"] = state.get("stl_size", 120)

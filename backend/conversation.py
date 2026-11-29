@@ -6,6 +6,7 @@ from typing import Optional
 
 from . import project_manager as pm
 from . import model_policy as _mp
+from . import phase_machine as _phase
 from . import intent_classifier as ic
 from . import describer
 from . import agent
@@ -1700,7 +1701,7 @@ class ConversationManager:
                 img_bytes = Path(result.output_path).read_bytes()
                 glb_path = pm.save_glb(Path(state["path"]), img_bytes)
                 state["glb_path"] = glb_path
-                state["phase"] = "stl"
+                state["phase"] = _phase.next_after_3d(True)   # 2026-11-29 走阶段机
                 pm.save_project(state)
 
                 # 自动导出 STL（建模完一条龙：GLB → STL）
@@ -1824,7 +1825,7 @@ class ConversationManager:
         if not glb_path or not Path(glb_path).exists():
             return {"project": state, "reply": "没有 3D 模型，请先生成 3D。", "images": []}
 
-        state["phase"] = "stl"
+        state["phase"] = _phase.next_after_3d(True)   # 2026-11-29 走阶段机
         pm.save_project(state)
 
         from .pipeline import Pipeline

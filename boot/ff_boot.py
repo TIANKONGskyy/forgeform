@@ -346,14 +346,43 @@ def _extract(pkg: Path, dest: Path) -> Path:
     return root
 
 
+_PRESERVE = {"config.json", "outputs", "projects", "logs", "models",
+             "temp", ".venv", "node_modules", ".git"}
+
+
+def _merge_into(root: Path, dest: Path) -> Path:
+    """把 root 的内容合并进已存在的 dest；用户数据目录不动。"""
+    import shutil
+    for item in list(root.iterdir()):
+        target = dest / item.name
+        if item.name in _PRESERVE and target.exists():
+            continue
+        if item.is_dir():
+            if target.exists() and target.is_dir():
+                _merge_into(item, target)
+                continue
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+            shutil.copytree(item, target)
+        else:
+            shutil.copy2(item, target)
+    # 内容都合并过去了，剩下的空壳/副本整棵删掉
+    import shutil as _sh
+    _sh.rmtree(root, ignore_errors=True)
+    return dest
+
+
 def _flatten(root: Path, dest: Path) -> Path:
     """如果解压出来只有一层 forgeform-vX 目录，把内容摊平到 dest。"""
     root, dest = Path(root), Path(dest)
     try:
         if root.resolve() == dest.resolve():
             return root
+        # 2026-11-29：已装过 → 合并覆盖（保留用户数据），不要套一层新目录
+        if (dest / "app.py").is_file():
+            print("  覆盖安装：合并源码，保留 config/outputs/projects/logs/models")
+            return _merge_into(root, dest)
         kids = [q for q in dest.iterdir() if q.name != root.name]
-        # 目标目录里已经有别的东西就不动（避免覆盖用户文件）
         if kids:
             return root
         for item in list(root.iterdir()):
