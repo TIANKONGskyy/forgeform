@@ -147,9 +147,18 @@ def main():
     # ── 建模 ──
     # 2026-11-29 实测：直接点 #btn_model 在无头浏览器里不触发 handler（服务端无日志），
     # 改用「发一句生成 3D」走对话路由 —— 仍然是真实 UI 路径，只是入口换成输入框。
-    print("  点生成 3D（真实鼠标）:", _click_real(c, "#btn_model"))
+    started = False
+    for attempt in range(3):
+        txt0 = c.js("document.querySelector('#chatbox').innerText") or ""
+        print(f"  点生成 3D（真实鼠标，第 {attempt+1} 次）:", _click_real(c, "#btn_model"))
+        time.sleep(6)
+        txt1 = c.js("document.querySelector('#chatbox').innerText") or ""
+        if "正在 3D 建模" in txt1 or "正在3D" in txt1:
+            started = True
+            break
+    print("  建模是否已启动:", started)
     glb_ok = False
-    for i in range(24):
+    for i in range(48):
         time.sleep(10)
         has_viewer = c.js("!!(document.querySelector('#glb_viewer canvas') || document.querySelector('model-viewer'))")
         txt = c.js("document.querySelector('#chatbox').innerText") or ""
