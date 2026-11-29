@@ -5,6 +5,7 @@ from enum import Enum
 from typing import Optional
 
 from . import project_manager as pm
+from . import model_policy as _mp
 from . import intent_classifier as ic
 from . import describer
 from . import agent
@@ -196,6 +197,17 @@ MODEL_HINTS = {
 
 
 def _ff_pick_usable(kind: str, wanted: str) -> str:
+    """薄封装：真正的策略在 backend/model_policy.py（2026-11-29 收口）。"""
+    try:
+        key, note = _mp.pick(kind, wanted)
+        if note and "不可用" in note:
+            print(f"[DSH] ⚠ {kind} {note}")
+        return key
+    except Exception:
+        return wanted
+
+
+def _ff_pick_usable_legacy(kind: str, wanted: str) -> str:
     """想要的模型权重不在时，换一个能用的（避免"生成完成但没图"）。"""
     try:
         from . import model_manager as _mm

@@ -69,7 +69,12 @@ def check_app_source() -> None:
     ck("app_no_duplicate_defs", not [k for k, v in collections.Counter(names).items() if v > 1])
     ck("app_has_build", "build" in names)
     ck("app_has_understanding_steps", "⏳ 正在理解你的需求…" in src)
-    ck("app_sidebar_params_block", 'sb-label">当前参数' in src)
+    sidebar_src = ""
+    _sb = ROOT / "ui" / "sidebar.py"
+    if _sb.is_file():
+        sidebar_src = _sb.read_text(encoding="utf-8")
+    # 2026-11-29：build_sidebar 已搬到 ui/sidebar.py，两处任一命中即可
+    ck("app_sidebar_params_block", 'sb-label">当前参数' in (src + sidebar_src))
     ck("app_has_model3d_viewer", "gr.Model3D(" in src)
 
     # 建模后的轮转时机（用户反馈：建模完看不到模型，却直接新建了对话）
@@ -334,7 +339,7 @@ def check_prompt_and_preview() -> None:
     # ── 查看器只在「这一组真的产出了模型」时展示 ──
     # 2026-09-22 修：曾用 last_glb 回退，把上一组的模型带进新组 →
     # 用户一发消息（新组还没建模）就弹出展示框。这条守住回归。
-    src_app = (ROOT / "app.py").read_text(encoding="utf-8")
+    src_app = _read_app_and_ui()
     ck("viewer_does_not_fall_back_to_last_glb",
        'state.get("last_glb")' not in src_app and 'state["last_glb"]' not in src_app)
     ck("viewer_uses_override_then_own_glb",
@@ -346,6 +351,14 @@ def check_prompt_and_preview() -> None:
 
     # ── Gradio tuples 只允许一条消息一个文件（踩过的 ValidationError）──
     ck("chat_value_single_file_form", "bot_msg = (files[0], ai_reply) if files else ai_reply" in src_app)
+
+
+def _read_app_and_ui() -> str:
+    """app.py + ui/ 下所有模块（2026-11-29 拆分后，纯展示代码不在 app.py 里了）。"""
+    txt = (ROOT / "app.py").read_text(encoding="utf-8")
+    for f in sorted((ROOT / "ui").glob("*.py")):
+        txt += "\n" + f.read_text(encoding="utf-8")
+    return txt
 
 
 def check_agent_layer() -> None:
@@ -401,7 +414,7 @@ def check_agent_layer() -> None:
        "def handle_agent_turn" in src_c and "if not pl:" in src_c)
     ck("agent_reply_reports_understanding",
        '"understanding": pl["understanding"]' in src_c)
-    src_a = (ROOT / "app.py").read_text(encoding="utf-8")
+    src_a = _read_app_and_ui()
     ck("app_routes_through_agent",
        "conv.handle_agent_turn_stream(user_input)" in src_a and "正在分析你的意图" in src_a)
     # agent_enabled 是模块级函数，写成 conv.agent_enabled() 会让提交直接抛 AttributeError
@@ -477,7 +490,7 @@ def check_agent_layer() -> None:
         capture_output=True, text=True, timeout=180)
     # 自动继续（宇凯 2026-09-23）：图片就绪后 N 秒无修改需求就自动建模
     src_conv = (ROOT / "backend" / "conversation.py").read_text(encoding="utf-8")
-    src_app = (ROOT / "app.py").read_text(encoding="utf-8")
+    src_app = _read_app_and_ui()
     src_pm = (ROOT / "backend" / "project_manager.py").read_text(encoding="utf-8")
     src_ag = (ROOT / "backend" / "agent.py").read_text(encoding="utf-8")
     # 耗时估算必须来自实测表（用户报"估算不准"：界面写 STL 20-40 秒，实测中位 2 秒 ✗）
