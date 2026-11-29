@@ -690,6 +690,20 @@ def _update_ui(state: dict, glb_override: str = None, ring: str = None):
 # ══════════════════════════════════════════════════════════════════
 # 布局
 # ══════════════════════════════════════════════════════════════════
+def _heal_config() -> None:
+    """启动时把「默认模型没装」这种配置修掉（2026-11-30）。"""
+    try:
+        from backend import config_heal
+        changed = config_heal.heal(ROOT / "config.json")
+        for c in changed:
+            print(f"[DSH] 🔧 配置自愈：{c}")
+    except Exception as e:
+        print(f"[DSH] 配置自愈跳过：{e!r}")
+
+
+_heal_config()
+
+
 def build():
     initial = conv.current_project
     initial_msg = conv.get_initial_message()

@@ -147,6 +147,15 @@ def main():
     # ── 建模 ──
     # 2026-11-29 实测：直接点 #btn_model 在无头浏览器里不触发 handler（服务端无日志），
     # 改用「发一句生成 3D」走对话路由 —— 仍然是真实 UI 路径，只是入口换成输入框。
+    # 选「快速」档：高质量(octree 512) 实测要 5–10 分钟，冒烟用快速(256) ~70–110s
+    print("  选快速档:", c.js("""(() => {
+      const l = [...document.querySelectorAll('#quality_radio label, #quality_radio input')]
+                  .find(x => ((x.innerText || x.value || '') + '').includes('快速'));
+      if (!l) return 'no 快速';
+      (l.tagName === 'INPUT' ? l : (l.querySelector('input') || l)).click();
+      return 'clicked';
+    })()"""))
+    time.sleep(2)
     started = False
     for attempt in range(3):
         txt0 = c.js("document.querySelector('#chatbox').innerText") or ""

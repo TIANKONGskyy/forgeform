@@ -55,3 +55,11 @@ def pick_3d(state: dict | None = None) -> str:
 
 def available(kind: str) -> list[str]:
     return [k for k, v in _installed(kind).items() if v.get("installed")]
+
+
+def usable_key(kind: str) -> str:
+    """本机可用的第一个模型键（没有就返回空串）。"""
+    try:
+        return _mm.usable(kind)
+    except Exception:
+        return ""
