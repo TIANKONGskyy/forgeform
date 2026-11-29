@@ -479,11 +479,24 @@ class TestViewerWiring(unittest.TestCase):
         self.assertEqual(i, names.index("hero") + 1, "viewer 紧跟 hero（顺序须与 _update_ui 一致）")
 
     def test_update_ui_arity_matches_ui_outputs(self):
+        """2026-11-29：_update_ui 改成先构造 _vals 再 return，
+        元数由 backend/ui_contract.py 统一声明并断言；这里校验接线没被绕过。"""
+        from backend import ui_contract as UC
+
         fn = self._fn("_update_ui")
-        cnt = lambda n: len(n.elts) if isinstance(n, (ast.Tuple, ast.List)) else 1
-        n_upd = cnt(next(n for n in ast.walk(fn) if isinstance(n, ast.Return)).value)
-        n_out = cnt(self._assign("ui_outputs").value)
-        self.assertEqual(n_upd, n_out, f"_update_ui 返回 {n_upd} 个，ui_outputs 要 {n_out} 个")
+        returns = [n for n in ast.walk(fn) if isinstance(n, ast.Return)]
+        # 返回值要么是 _vals（契约构造），要么是字面量元组；两条都必须对齐契约
+        last = returns[-1]
+        if isinstance(last.value, ast.Name) and last.value.id == "_vals":
+            self.assertIn("assert_len", self.src, "_update_ui 必须调用契约断言")
+        else:
+            n_upd = len(last.value.elts) if isinstance(last.value, (ast.Tuple, ast.List)) else 1
+            self.assertEqual(n_upd, UC.ui_count())
+
+        outs = self._assign("ui_outputs").value
+        names = [t.id for t in outs.elts if isinstance(t, ast.Name)]
+        self.assertEqual(names, list(UC.OUTPUT_FIELDS),
+                         "ui_outputs 顺序必须和 backend/ui_contract.py 完全一致")
 
     def test_update_ui_accepts_glb_override(self):
         for name in ("_update_ui", "_update_ui_with_note"):

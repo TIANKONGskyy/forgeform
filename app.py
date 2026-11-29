@@ -24,6 +24,7 @@ from backend import bambu_print  # noqa: E402
 from backend import monitor  # noqa: E402
 from backend.startup import StartupChecker  # noqa: E402
 from backend import describer  # noqa: E402
+from backend import ui_contract as _uic
 from backend import project_manager as pm  # noqa: E402  # 参考图上传要用（save_selected_image / save_project）
 from backend import intent_classifier as ic  # noqa: E402
 from backend import asset_ui  # 产物库（左列）
@@ -1194,7 +1195,7 @@ def _update_ui(state: dict, glb_override: str = None, ring: str = None):
     # 2026-09-22：去掉候选图 gallery（图已在对话气泡里内嵌显示，gallery 是重复的）
     stl_path = state.get("stl_path") or ""
     stl_ok = bool(stl_path) and Path(stl_path).exists()
-    return (
+    _vals = (
         chat,
         hero,
         viewer,
@@ -1206,6 +1207,8 @@ def _update_ui(state: dict, glb_override: str = None, ring: str = None):
         # （gr.File 即使 value=None 也会画空框，用户会觉得"这东西一直在那里" ✗）
         gr.update(value=stl_path if stl_ok else None, visible=stl_ok),
     )
+    _uic.assert_len((None, None) + _vals, with_msg=True)   # 契约：14 个 UI 值
+    return _vals
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1380,6 +1383,19 @@ def build():
     _init_glb_ok = bool(_init_glb) and Path(_init_glb).exists()
     _init_stl = initial.get('stl_path') or ''
     _init_stl_ok = bool(_init_stl) and Path(_init_stl).is_file()
+
+    # 2026-11-29：服务重启后，卡在 generating/3d 的项目要能重试
+    _recovered_init = ""
+    try:
+        from backend.state_recovery import recover_stale_phase
+        _fixed, _note = recover_stale_phase(initial)
+        if _note:
+            initial = _fixed
+            pm.save_project(initial)
+            _recovered_init = _note
+            print(f"[DSH] ♻️ {_note}（phase -> {initial.get('phase')}）")
+    except Exception as _e:
+        print(f"[DSH] 状态恢复跳过：{_e!r}")
 
     with gr.Blocks(title="铸想 ForgeForm", css=CSS,
                    theme=THEME, js=THEME_JS) as app:
