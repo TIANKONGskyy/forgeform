@@ -171,10 +171,6 @@ from ui.pure import HERO_HTML, _buttons_for_phase, _chat_value, ring_html  # noq
 # ══════════════════════════════════════════════════════════════════
 # 视觉系统 v2（2026-11-27）：creative.css 保留结构基础，forgeform.css 接管全部视觉
 CSS = (ROOT / "ui" / "creative.css").read_text(encoding="utf-8")
-# 2026-11-29：打磨样式单独一个文件，便于回滚
-_polish = ROOT / "ui" / "polish-2026-11-29.css"
-if _polish.is_file():
-    CSS += "\n" + _polish.read_text(encoding="utf-8")
 CSS += "\n\n/* ── forgeform.css (v2 design system) ── */\n"
 CSS += (ROOT / "ui" / "forgeform.css").read_text(encoding="utf-8")
 
@@ -1198,6 +1194,7 @@ if __name__ == "__main__":
         if _port != _want:
             print(f"[port] {_want} 已被占用，改用 {_port}", flush=True)
 
+
     app.launch(
         server_name=os.environ.get("FOUNDRY_HOST", "127.0.0.1"),
         server_port=_port,
@@ -1212,6 +1209,13 @@ if __name__ == "__main__":
         prevent_thread_lock=True,
     )
     _sa = app.server_app
+    # 2026-11-30：/healthz —— 部署体检接口（和 __forgeform_id 用同一个 server_app）
+    try:
+        from backend import health as _health
+        _health.register(_sa)
+        print('[health] /healthz 已注册', flush=True)
+    except Exception as _e:
+        print(f'[health] /healthz 注册失败: {_e!r}', flush=True)
     # ★ 2026-11-17 身份：launch() 之后 add_middleware 不生效（FastAPI 已启动），
     #   所以用一个**自定义路由**暴露"我是哪份安装"。ports.who_is 会先探这个。
     try:

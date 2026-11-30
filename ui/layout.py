@@ -82,7 +82,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     value=_chat_value(initial.get('conversation') or []) or [[None, initial_msg]],
                     show_label=False,
                     elem_id="chatbox",
-                    height=560,
+                    height=420,
                 )
 
                 # Keep message entry directly beside the conversation, even with a 3D preview.
@@ -105,8 +105,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                             elem_id="edit_prompt")
                         # 2026-11-29：动作条里已有「✏️ 修改图片」，这里不再重复
                         btn_edit_submit = gr.Button("修改图片", variant="secondary",
-                                                    scale=0, min_width=96, elem_id="btn_edit_submit",
-                                                    visible=False)
+                                                    scale=0, min_width=96, elem_id="btn_edit_submit")
 
                 # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
                 with gr.Row(elem_classes="action-bar"):

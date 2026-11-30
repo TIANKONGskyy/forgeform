@@ -55,7 +55,7 @@ def _start_server(port: int) -> subprocess.Popen:
     log = ROOT / "logs"
     log.mkdir(exist_ok=True)
     out = open(log / "desktop-server.log", "ab")
-    return subprocess.Popen([sys.executable, "app.py"], cwd=str(ROOT),
+    return subprocess.Popen([sys.executable, "-u", "app.py"], cwd=str(ROOT),
                             env=env, stdout=out, stderr=subprocess.STDOUT)
 
 
