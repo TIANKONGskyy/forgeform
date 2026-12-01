@@ -408,3 +408,29 @@ body[data-ff-theme="light"] .ast-card{background:#fff!important;border-color:#d7
   #history_dd { flex: 1 1 160px !important; }
   .navbar { flex-wrap: wrap !important; }
 }
+
+/* Desktop-style creation workspace. Keep all controls available at smaller widths. */
+.gradio-container { max-width:none!important; padding:14px 18px 28px!important; }
+.navbar { padding:6px 0 13px!important; gap:12px!important; }
+.nav-logo { font-size:18px!important; letter-spacing:.04em!important; }
+.main-wrap { gap:14px!important; }
+.asset-col,.side-col { border:1px solid var(--ff-line)!important; border-radius:12px!important; background:var(--ff-panel)!important; padding:14px!important; }
+.asset-col { min-width:190px!important; }
+.side-col { min-width:220px!important; padding:14px!important; }
+.chat-col { gap:10px!important; }
+#chatbox { border-radius:12px!important; height:clamp(320px,52vh,660px)!important; }
+.input-row-chat,.reference-panel { border-radius:12px!important; }
+.reference-title strong { font-size:13px!important; }
+.action-bar button,.asset-actions button { white-space:nowrap!important; }
+@media(min-width:1051px) {
+ .main-wrap { flex-wrap:nowrap!important; }
+ .asset-col { order:0!important; flex:2 1 190px!important; max-width:245px!important; }
+ .chat-col { order:0!important; flex:7 1 430px!important; }
+ .side-col { order:0!important; flex:3 1 220px!important; max-width:310px!important; }
+}
+@media(max-width:1050px) {
+ .asset-col { position:static!important; }
+}
+@media(max-width:850px) {
+ .main-wrap>.asset-col,.main-wrap>.side-col,.main-wrap>.chat-col { width:100%!important; max-width:none!important; }
+}

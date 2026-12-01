@@ -190,3 +190,43 @@ button{transition:background .16s,border-color .16s,transform .16s,box-shadow .1
 .desktop-mode #overview>.section-title{margin-top:26px}
 .desktop-mode .create-page{padding:12px}
 .desktop-mode #workspace{height:calc(100dvh - 86px)}
+
+/* Desktop workspace: compact navigation and working surfaces. */
+.desktop-mode { --bg:#0d111a; --panel:#171d28; --input:#101620; --line:#303b4b; --accent:#82d5ca; font-size:14px; }
+.desktop-mode.light { --bg:#f1f4f7; --panel:#fff; --input:#f6f8fa; --line:#dce3e9; --accent:#287e78; }
+.desktop-mode .rail { width:198px; padding:22px 14px; }
+.desktop-mode .brand { font-size:19px; letter-spacing:.04em; gap:9px; }
+.desktop-mode .mark { width:36px; height:36px; border-radius:10px; }
+.desktop-mode .new { margin:28px 0 15px; }
+.desktop-mode nav { gap:4px; }
+.desktop-mode nav button { border-radius:9px; padding:11px 12px; }
+.desktop-mode main { margin-left:198px; }
+.desktop-mode header { height:58px; padding:0 28px; background:var(--bg); }
+.desktop-mode #breadcrumb { color:var(--text); font-weight:600; font-size:14px; }
+.desktop-mode .page { padding:28px; }
+.desktop-mode #overview .intro { min-height:180px; padding:20px 24px; border:1px solid var(--line); border-radius:14px; background:var(--panel); }
+.desktop-mode #overview .intro h1 { font-size:30px; line-height:1.3; letter-spacing:0; margin:0 0 10px; }
+.desktop-mode #overview .intro p { margin:0 0 16px; line-height:1.6; }
+.desktop-mode #overview .sculpture { height:160px; transform:scale(.65); }
+.desktop-mode #overview .flow article { padding:16px 18px; border-radius:12px; }
+.desktop-mode #overview .flow h3 { margin:5px 0; font-size:14px; }
+.desktop-mode .section-title { margin:26px 0 12px; }
+.desktop-mode .panel,.desktop-mode .plan,.desktop-mode .hw-card,.desktop-mode .net-card { border-radius:12px; }
+.desktop-mode .create-page { padding:8px; }
+.desktop-mode #workspace { height:calc(100dvh - 74px); border-radius:8px; }
+.desktop-mode footer { margin:20px 28px; }
+@media(max-width:850px) {
+  .desktop-mode .rail { width:158px; padding:18px 10px; }
+  .desktop-mode main { margin-left:158px; }
+  .desktop-mode .brand { font-size:16px; }
+  .desktop-mode .brand small { font-size:7px; letter-spacing:0; }
+  .desktop-mode .page { padding:20px; }
+  .desktop-mode .create-page { padding:6px; }
+  .desktop-mode #overview .intro { grid-template-columns:1fr; }
+  .desktop-mode #overview .sculpture { display:none; }
+}
+@media(max-width:700px) {
+  .desktop-mode .rail { position:static; width:100%; height:auto; padding:10px 14px; }
+  .desktop-mode main { margin-left:0; }
+  .desktop-mode #workspace { height:calc(100dvh - 122px); }
+}

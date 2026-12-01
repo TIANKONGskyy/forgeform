@@ -511,8 +511,10 @@ ping(); setInterval(ping, 5000);
     if(timer) clearTimeout(timer);
     timer = setTimeout(()=>{
       if(!box.hidden){
-        hint.textContent = '加载比平时慢（这机器首次启动会读模型）。可以直接在新窗口打开。';
-        open.hidden = false;
+        hint.textContent = desktopMode
+          ? '加载比平时慢，请稍候；也可以返回工作台检查环境。'
+          : '加载比平时慢（这机器首次启动会读模型）。可以直接在新窗口打开。';
+        open.hidden = desktopMode;
       }
     }, 40000);
   };
