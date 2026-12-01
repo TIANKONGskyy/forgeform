@@ -375,6 +375,10 @@ def on_reference_uploaded(file_obj, state: dict):
         if not state or not state.get("path"):
             state = pm.create_project()
         preview = _select_prepared_reference(state, src)
+        state["_ref_upload_source"] = str(Path(src).resolve())
+        state.pop("_asset_reference", None)
+        from backend.asset_ops import register_image
+        register_image(src, source="image_upload", params={"project": state.get("folder", "")})
         conv._append_conversation(state, "user", "（上传了一张参考图）", "", images=[preview])
         conv._append_conversation(state, "assistant", "",
             "已清理参考图。可直接点 **生成 3D**，也可以在下方输入修改要求。", images=[preview])
@@ -467,11 +471,17 @@ def on_upload_and_edit(file_obj, prompt: str, state: dict):
     站内 React 端不像 Gradio 页面那样有持久 gr.State，
     upload 和 edit 分成两个事件会丢 ref_upload；合并成一个事件最稳。
     """
-    if file_obj is not None and not (state or {}).get("ref_upload"):
+    source = getattr(file_obj, "name", None) or (file_obj if isinstance(file_obj, str) else None)
+    if not source or not Path(source).is_file():
+        source = getattr(file_obj, "path", None)
+    source = str(Path(source).resolve()) if source else ""
+    if file_obj is not None and not (state or {}).get("_asset_reference") and (not (state or {}).get("ref_upload") or
+                                 source != (state or {}).get("_ref_upload_source")):
+        previous = (state or {}).get("ref_upload")
         for out in on_reference_uploaded(file_obj, state):
             state = out[0]
             yield out
-        if not (state or {}).get("ref_upload"):
+        if not (state or {}).get("ref_upload") or state.get("ref_upload") == previous:
             return
     yield from on_edit_with_prompt(prompt, state)
 
@@ -505,14 +515,59 @@ def on_edit_with_prompt(prompt: str, state: dict):
                                       reference_image=src, skip_cache=True)
         if not results or not results[0].success:
             raise RuntimeError(results[0].error if results else "未返回修改后的图片")
+        mode = (getattr(results[0], "metadata", None) or {}).get("edit_mode")
+        edit_notice = ("本次使用 SDXL 图生图近似重绘，未指定细节可能变化，请检查预览。"
+                       if mode == "sdxl_img2img" else "已按提示修改并清理图片。确认预览后可生成 3D。")
         preview = _select_prepared_reference(state, results[0].output_path)
+        from backend.asset_ops import register_image
+        register_image(results[0].output_path, source="image_edit",
+                       params={"project": state.get("folder", ""), "instruction": text})
         conv._append_conversation(state, "user", text, "")
         conv._append_conversation(state, "assistant", "",
-            "已按提示修改并清理图片。确认预览后可生成 3D。", images=[preview])
+            edit_notice, images=[preview])
         pm.save_project(state)
         yield state, *_update_ui(state, ring=ring_html("image_512", time.time() - t0, done=True))
     except Exception as e:
         yield state, *_update_ui_with_note(state, f"改图失败：{e}")
+
+
+def on_asset_revise(asset_id: str, prompt: str, state: dict):
+    """按用户说明生成资产的新版本，并将结果放回当前对话。"""
+    from backend import asset_ops
+
+    state = dict(state or {})
+    text = (prompt or "").strip()
+    row = asset_store.get(asset_id) if asset_id else None
+    if not row or not text:
+        message = "请先选择产物。" if not row else "请先在图片修改框写明要改什么。"
+        yield state, message, *_update_ui(state)
+        return
+    if not state.get("path"):
+        state = pm.create_project()
+    conv.cancel_autopilot(state, "用户修改资产")
+    yield state, "正在按要求生成新版本，请稍候。", *_update_ui(state, ring=ring_html("image_512"))
+    try:
+        ok, result = asset_ops.revise(asset_id, text, model=state.get("model_3d") or "",
+                                      quality=state.get("quality") or "快速")
+    except Exception as exc:
+        ok, result = False, str(exc)
+    if not ok:
+        yield state, f"✗ 修改失败：{result}", *_update_ui(state)
+        return
+    try:
+        if row.get("kind") == "image":
+            preview = _select_prepared_reference(state, result)
+            state["_asset_reference"] = True
+            conv._append_conversation(state, "user", text, "")
+            conv._append_conversation(state, "assistant", "", "已生成图片新版本。", images=[preview])
+        else:
+            state.update(glb_path=result, phase="3d", stl_path="")
+            conv._append_conversation(state, "user", text, "")
+            conv._append_conversation(state, "assistant", "", "已生成模型新版本，可在查看器中检查。")
+        pm.save_project(state)
+        yield state, "✓ 新版本已生成并显示在当前对话；请检查未指定的细节。", *_update_ui(state)
+    except Exception as exc:
+        yield state, f"新版本已生成但无法载入对话：{exc}", *_update_ui(state)
 
 
 def on_btn_refine(state: dict):
@@ -726,6 +781,9 @@ def build():
     except Exception as _e:
         print(f"[DSH] 状态恢复跳过：{_e!r}")
 
+    # 状态恢复可能改变阶段，按钮应以恢复后的状态为准。
+    _init_btns = _buttons_for_phase(initial.get("phase", "empty"), initial)
+
     # 2026-11-29：布局在 ui/layout.py，接线作为回调传进去（必须在 Blocks 上下文内）
     from ui.layout import build_layout
 
@@ -735,12 +793,14 @@ def build():
         btn_new_top = C["btn_new_top"]
         asset_side = C["asset_side"]
         asset_pick = C["asset_pick"]
+        asset_preview = C["asset_preview"]
         asset_refresh = C["asset_refresh"]
         asset_open = C["asset_open"]
         asset_del = C["asset_del"]
         asset_ref = C["asset_ref"]
         asset_rev = C["asset_rev"]
         asset_msg = C["asset_msg"]
+        asset_confirm = C["asset_confirm"]
         setup_bar = C["setup_bar"]
         hero = C["hero"]
         chatbot = C["chatbot"]
@@ -771,6 +831,7 @@ def build():
         model_mgmt_dl = C["model_mgmt_dl"]
         model_mgmt_del = C["model_mgmt_del"]
         model_mgmt_msg = C["model_mgmt_msg"]
+        model_confirm = C["model_confirm"]
 
         # ── 事件绑定 ──────────────────────────────────────
         # 12 个：chat, hero, viewer, 6 按钮, sidebar, history, **进度环**
@@ -836,20 +897,92 @@ def build():
             return asset_ui.sidebar_html(), gr.update(choices=asset_ui.choices())
 
         def _asset_open(path):
-            if not path:
-                return gr.update()
-            return gr.update(value=path, visible=True)
+            if not path or not Path(path).is_file():
+                return gr.update(), gr.update(), "请先选择存在的产物。"
+            suffix = Path(path).suffix.lower()
+            if suffix in (".png", ".jpg", ".jpeg", ".webp"):
+                return gr.update(), gr.update(value=path, visible=True), "图片已打开。"
+            if suffix == ".glb":
+                return gr.update(value=path, visible=True), gr.update(value=None, visible=False), "模型已打开。"
+            return gr.update(), gr.update(), "当前界面不能预览此文件类型。"
 
         asset_refresh.click(_asset_refresh, outputs=[asset_side, asset_pick],
                             api_name="asset_refresh")
-        asset_open.click(_asset_open, inputs=[asset_pick], outputs=[viewer],
+        asset_open.click(_asset_open, inputs=[asset_pick], outputs=[viewer, asset_preview, asset_msg],
                          api_name="asset_open")
+
+
+        # Keep management events inside the Blocks context so controls really work.
+        from backend import model_ui as _mu, asset_ops as _aops
+
+        def _asset_id(path):
+            if not path:
+                return ""
+            target = Path(path).resolve()
+            for row in asset_store.list_assets(limit=500):
+                if asset_store.absolute(row).resolve() == target:
+                    return row["id"]
+            return ""
+
+        def _delete_asset(path, confirmed):
+            if not confirmed:
+                return "请先勾选确认，删除会移除文件。", gr.update(), gr.update(), False
+            aid = _asset_id(path)
+            ok, message = _aops.delete(aid) if aid else (False, "请先选择产物")
+            return ("✓ " if ok else "✗ ") + message, asset_ui.sidebar_html(), gr.update(choices=asset_ui.choices(), value=None), False
+
+        def _reference_asset(path, state):
+            aid = _asset_id(path)
+            ok, result = _aops.reference(aid) if aid else (False, "请先选择产物")
+            if not ok:
+                return state, "✗ " + result, *[gr.update() for _ in ui_outputs]
+            if Path(result).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                try:
+                    state = dict(state or {})
+                    if not state.get("path"):
+                        state = pm.create_project()
+                    preview = _select_prepared_reference(state, result)
+                    state["_asset_reference"] = True
+                    conv._append_conversation(state, "assistant", "", "已引用图片。", images=[preview])
+                    pm.save_project(state)
+                    return state, "✓ 已作为参考图，可继续输入修改要求或生成 3D。", *_update_ui(state)
+                except Exception as exc:
+                    return state, f"✗ 参考图处理失败：{exc}", *[gr.update() for _ in ui_outputs]
+            if Path(result).suffix.lower() != ".glb":
+                return state, "当前对话只支持引用 GLB 模型；请先将该模型转换为 GLB。", *[gr.update() for _ in ui_outputs]
+            state = dict(state or {})
+            state.update(glb_path=result, phase="3d", stl_path="")
+            pm.save_project(state)
+            return state, "✓ 已作为当前模型，可继续导出 STL 或在对话中使用能力工作台。", *_update_ui(state)
+
+        def _revise_asset(path, prompt, state):
+            yield from on_asset_revise(_asset_id(path), prompt, state)
+
+        asset_del.click(_delete_asset, inputs=[asset_pick, asset_confirm],
+                        outputs=[asset_msg, asset_side, asset_pick, asset_confirm])
+        asset_ref.click(_reference_asset, inputs=[asset_pick, state],
+                        outputs=[state, asset_msg] + ui_outputs)
+        asset_rev.click(_revise_asset, inputs=[asset_pick, edit_prompt, state],
+                        outputs=[state, asset_msg] + ui_outputs).then(
+                            _asset_refresh, outputs=[asset_side, asset_pick])
+
+        model_mgmt_dd.change(_mu.panel_html, inputs=[model_mgmt_dd], outputs=[model_mgmt_html])
+        def _model_action(choice, action, confirmed=False):
+            if action == "delete" and not confirmed:
+                return "请先勾选确认，删除会移除模型文件。", _mu.panel_html(choice), gr.update(), False
+            fn = {"use": _mu.do_switch, "download": _mu.do_download, "delete": _mu.do_delete}[action]
+            result = fn(choice)
+            return result, _mu.panel_html(choice), gr.update(choices=_mu.choices()), False
+        for button, action in ((model_mgmt_use, "use"), (model_mgmt_dl, "download"), (model_mgmt_del, "delete")):
+            button.click(lambda choice, confirmed, action=action: _model_action(choice, action, confirmed),
+                         inputs=[model_mgmt_dd, model_confirm],
+                         outputs=[model_mgmt_msg, model_mgmt_html, model_mgmt_dd, model_confirm])
 
 
         history_dd.input(fn=on_switch_project, inputs=[history_dd], outputs=[state]).then(
             fn=_update_ui, inputs=[state], outputs=ui_outputs).then(
-            fn=lambda s: (s.get("quality") or "高质量", s.get("image_model") or _img_def or None,
-                          s.get("model_3d") or _3d_def or None),
+            fn=lambda s: (s.get("quality") or "高质量", s.get("image_model") or img_model_dd.value or None,
+                          s.get("model_3d") or model_3d_dd.value or None),
             inputs=[state], outputs=[quality_radio, img_model_dd, model_3d_dd])
 
 
@@ -904,11 +1037,13 @@ def register_model_manager(sa) -> None:
         import subprocess
         import sys
         kind, key = str(payload.get("kind")), str(payload.get("key"))
-        suite = {"image": "image", "3d": "direct"}.get(kind)
-        if suite is None:
-            raise HTTPException(status_code=400, detail=f"不支持的 kind: {kind}")
+        try:
+            suite = mm.download_suite(kind, key)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         proc = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "tools" / "bootstrap_models.py"),
-                               "--only", suite], capture_output=True, text=True, timeout=7200)
+                               "--only", suite], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=7200)
         return {"ok": proc.returncode == 0, "suite": suite,
                 "tail": (proc.stdout or "")[-800:]}
 
@@ -1229,75 +1364,6 @@ if __name__ == "__main__":
         print(f"[port] 身份路由没加上（不影响使用）: {_e}", flush=True)
     from backend.viewer_compat import register_viewer_compat
     register_viewer_compat(_sa)
-    # 模型管理按钮（2026-11-28）：不参与主 outputs，避免动 11 个返回值的契约
-    try:
-        from backend import model_ui as _mu
-
-        for _btn, _fn in ((model_mgmt_use, _mu.do_switch),
-                          (model_mgmt_dl, _mu.do_download),
-                          (model_mgmt_del, _mu.do_delete)):
-            _btn.click(_fn, inputs=[model_mgmt_dd], outputs=[model_mgmt_msg]).then(
-                lambda c: _mu.panel_html(c), inputs=[model_mgmt_dd], outputs=[model_mgmt_html])
-    except Exception:
-        pass
-
-    # 产物操作（2026-11-28）：删除 / 引用 / 改一版
-    try:
-        from backend import asset_ops as _aops
-
-        def _asset_selected(choice):
-            """下拉值可能是 '标题 (id)'，也可能是产物路径（asset_ui.choices 给的是路径）。"""
-            s = str(choice or "").strip()
-            if not s:
-                return ""
-            if "(" in s and s.rstrip().endswith(")"):
-                cand = s[s.rfind("(") + 1: -1].strip()
-                if cand:
-                    return cand
-            # 路径 → 用资产库反查 id
-            try:
-                from backend import assets as _A
-                from pathlib import Path as _P
-                target = _P(s)
-                for row in _A.list_assets(limit=500):
-                    try:
-                        if _A.absolute(row) == target:
-                            return row["id"]
-                    except Exception:
-                        continue
-            except Exception:
-                pass
-            return ""
-
-        def _on_del(choice):
-            aid = _asset_selected(choice)
-            if not aid:
-                return "先在上面选一个产物"
-            ok, msg = _aops.delete(aid)
-            return ("✓ " if ok else "✗ ") + msg
-
-        def _on_ref(choice):
-            aid = _asset_selected(choice)
-            if not aid:
-                return "先在上面选一个产物"
-            ok, msg = _aops.reference(aid)
-            return ("✓ 已引用：" if ok else "✗ ") + str(msg)
-
-        def _on_rev(choice):
-            aid = _asset_selected(choice)
-            if not aid:
-                return "先在上面选一个产物"
-            d = _aops.describe(aid)
-            if not d.get("ok"):
-                return "✗ " + str(d.get("error"))
-            return f"已选中「{d['title']}」，在对话框说一句要怎么改（例如「把手加粗」），我再出一版"
-
-        asset_del.click(_on_del, inputs=[asset_pick], outputs=[asset_msg])
-        asset_ref.click(_on_ref, inputs=[asset_pick], outputs=[asset_msg])
-        asset_rev.click(_on_rev, inputs=[asset_pick], outputs=[asset_msg])
-    except Exception:
-        pass
-
     register_model_library(_sa)
     try:
         register_model_manager(_sa)

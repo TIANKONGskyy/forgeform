@@ -617,11 +617,18 @@ class ComfyUIClient:
                               "clip": ["1", 1]}}
         wf["4"] = {"class_type": "EmptyLatentImage",
                    "inputs": {"width": width, "height": height, "batch_size": 1}}
+        if params.get("init_image"):
+            wf["8"] = {"class_type": "LoadImage", "inputs": {"image": params["init_image"]}}
+            wf["9"] = {"class_type": "ImageScale", "inputs": {"image": ["8", 0],
+                        "upscale_method": "lanczos", "width": width, "height": height,
+                        "crop": "disabled"}}
+            wf["4"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["9", 0], "vae": ["1", 2]}}
         wf["5"] = {"class_type": "KSampler",
                    "inputs": {"model": ["1", 0], "positive": ["2", 0], "negative": ["3", 0],
                               "latent_image": ["4", 0], "seed": seed, "steps": steps,
                               "cfg": cfg, "sampler_name": model.get("sampler", "dpmpp_2m"),
-                              "scheduler": model.get("scheduler", "karras"), "denoise": 1.0}}
+                              "scheduler": model.get("scheduler", "karras"),
+                              "denoise": float(params.get("denoise", 1.0)) if params.get("init_image") else 1.0}}
         wf["6"] = {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}}
         wf["7"] = {"class_type": "SaveImage",
                    "inputs": {"images": ["6", 0], "filename_prefix": "ff_sdxl"}}

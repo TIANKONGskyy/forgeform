@@ -27,14 +27,14 @@ _MOTION_WORDS = {
     "走": "02_01.bvh", "走路": "02_01.bvh", "步行": "02_01.bvh", "散步": "02_01.bvh",
     "跑": "09_01_run.bvh", "跑步": "09_01_run.bvh", "奔跑": "09_01_run.bvh",
     "挥手": "141_16_wave_hello.bvh", "招手": "141_16_wave_hello.bvh", "打招呼": "141_16_wave_hello.bvh",
-    "鞠躬": "111_02_bow.bvh", "点个头": "111_02_bow.bvh",
+    "鞠躬": "111_02_bow.bvh",
     "站": "77_02_standing.bvh", "待机": "77_02_standing.bvh", "站立": "77_02_standing.bvh",
 }
 
 RIG_WORDS = ("绑骨骼", "绑定骨骼", "加骨骼", "骨骼", "骨架", "绑骨", "rig")
 PAINT_WORDS = ("上色", "上个色", "上颜色", "涂个色", "贴图", "材质", "涂装", "pbr", "喷漆", "换皮")
 REFINE_WORDS = ("精修", "提精度", "提高精度", "精度不够", "更精细", "细化模型", "加细节")
-MOTION_WORDS = ("动画", "动作", "走一个", "让它走", "让它跑", "动起来", "做个动作")
+MOTION_WORDS = ("动画", "动作", "走一个", "让它走", "让它跑", "动起来", "做个动作", "挥手", "招手", "鞠躬")
 
 
 def _has_new_thing(text: str) -> bool:
@@ -111,9 +111,9 @@ def route(text: str, state: dict) -> dict | None:
                 bvh = name
                 break
         if not bvh:
-            bvh, note = "02_01.bvh", "默认走路（想换就说「跑步 / 挥手 / 鞠躬 / 待机」）"
+            note = "请指定走路、跑步、挥手、鞠躬或待机"
         else:
             note = bvh
-        return {"action": "motion", "input": (state or {}).get("rigged_path") or mesh,
+        return {"action": "motion", "input": mesh or (state or {}).get("rigged_path") or "",
                 "params": {"bvh": bvh}, "note": note}
     return None

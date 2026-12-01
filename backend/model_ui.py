@@ -70,7 +70,7 @@ def do_switch(choice: str) -> str:
     try:
         kind, key = parse_choice(choice)
         mm.switch(kind, key)
-        return f"✓ 默认模型已切到 {kind}/{key}"
+        return f"✓ 默认模型已设为 {kind}/{key}；当前对话中已选的模型会继续优先使用，刷新界面可更新选项。"
     except Exception as e:
         return f"✗ 切换失败：{e}"
 
@@ -87,7 +87,7 @@ def do_delete(choice: str) -> str:
 
 
 def do_download(choice: str, progress=None) -> str:
-    """下载单个模型：映射到 bootstrap 套件（image / direct）。"""
+    """下载对应的 bootstrap 套件（可能包含多个模型）。"""
     import subprocess
     import sys
     from pathlib import Path
@@ -97,14 +97,16 @@ def do_download(choice: str, progress=None) -> str:
         kind, key = parse_choice(choice)
     except Exception as e:
         return f"✗ {e}"
-    suite = {"image": "image", "3d": "direct"}.get(kind)
-    if not suite:
-        return f"✗ 不支持的模型类型：{kind}"
+    try:
+        suite = mm.download_suite(kind, key)
+    except ValueError as e:
+        return f"✗ {e}"
     if progress:
         progress(0, desc=f"下载 {key}（{suite} 套件）…")
     p = subprocess.run([sys.executable, str(root / "tools" / "bootstrap_models.py"),
-                        "--only", suite], capture_output=True, text=True, timeout=7200)
+                        "--only", suite], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=7200)
     tail = (p.stdout or "").strip().splitlines()[-1:] or [""]
     if p.returncode == 0:
-        return f"✓ {key} 就位（{suite} 套件完成）"
+        return f"✓ {suite} 套件下载完成；请查看模型状态确认 {key} 是否已安装。"
     return f"✗ 下载失败：{tail[0][:160]}"

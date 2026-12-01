@@ -37,9 +37,9 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
             history_dd = gr.Dropdown(
                 choices=hist_choices,
                 value=initial.get("folder", ""),
-                label="",
+                label="切换作品",
                 elem_id="history_dd",
-                show_label=False,
+                show_label=True,
                 scale=2,
                 min_width=220,
             )
@@ -52,17 +52,20 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
             with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
                 asset_side = gr.HTML(asset_ui.sidebar_html(), elem_id="asset_side")
                 asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
-                                         label="", show_label=False,
-                                         container=False, elem_id="asset_pick")
+                                         label="选择产物", show_label=True,
+                                         container=True, elem_id="asset_pick")
+                asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
+                                         elem_id="asset_preview")
                 with gr.Row(elem_classes="asset-actions"):
                     asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
                     asset_open = gr.Button("打开选中", size="sm", variant="secondary",
                                            elem_id="asset_open")
                 # 产物操作（2026-11-28）：删除 / 引用 / 改一版
                 with gr.Row(elem_classes="asset-actions"):
-                    asset_del = gr.Button("删除", size="sm", variant="stop", elem_id="asset_del")
+                    asset_del = gr.Button("删除产物", size="sm", variant="stop", elem_id="asset_del")
                     asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
                     asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
+                asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False)
                 asset_msg = gr.Markdown("", elem_id="asset_msg")
             with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
                 # 首屏环境提示（缺模型/缺 ComfyUI 时把"该跑哪条命令"直接写在页面上）
@@ -79,7 +82,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
 
                 chatbot = gr.Chatbot(
                     label="",
-                    value=_chat_value(initial.get('conversation') or []) or [[None, initial_msg]],
+                    value=_chat_value(initial.get('conversation') or []) or [[None, conv.get_initial_message()]],
                     show_label=False,
                     elem_id="chatbox",
                     height=420,
@@ -138,8 +141,8 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     quality_radio = gr.Radio(
                         choices=["快速", "标准", "高质量", "极致"],
                         value=initial.get("quality") or "高质量",
-                        label="",
-                        show_label=False,
+                        label="生成质量",
+                        show_label=True,
                         container=False,
                         elem_id="quality_radio",
                     )
@@ -209,14 +212,16 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 with gr.Group(elem_classes="model-mgmt"):
                     from backend import model_ui as _model_ui
                     _mm_choices = _model_ui.choices()
-                    model_mgmt_html = gr.HTML(_model_ui.panel_html(), elem_id="model_mgmt")
+                    model_mgmt_html = gr.HTML(_model_ui.panel_html((_mm_choices or [None])[0]), elem_id="model_mgmt")
                     model_mgmt_dd = gr.Dropdown(choices=_mm_choices, value=(_mm_choices or [None])[0],
                                                  label="", show_label=False, container=False,
                                                  elem_id="model_mgmt_dd")
                     with gr.Row(elem_classes="model-mgmt-actions"):
                         model_mgmt_use = gr.Button("设为默认", size="sm", variant="secondary")
-                        model_mgmt_dl = gr.Button("下载", size="sm", variant="secondary")
+                        model_mgmt_dl = gr.Button("下载模型套件", size="sm", variant="secondary")
                         model_mgmt_del = gr.Button("删除", size="sm", variant="stop")
+                    model_confirm = gr.Checkbox(label="确认删除所选模型文件", value=False)
+                    gr.Markdown("下载会安装所选类型的模型套件，可能包含多个模型。")
                     model_mgmt_msg = gr.Markdown("", elem_id="model_mgmt_msg")
 
         # ★ 2026-11-27：五项能力工作台挪到主区下方 —— 放在对话上方会让

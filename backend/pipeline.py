@@ -16,6 +16,12 @@ from .prompt_enhancer import enhance_local as llm_enhance, split_sections, is_ol
 logger = get_logger("pipeline")
 
 
+def _shared_release_allowed() -> bool:
+    """Shared services are never unloaded unless explicitly enabled by operator."""
+    from .resource_policy import allow_shared_release
+    return allow_shared_release()
+
+
 def _release_chat_gpu() -> None:
     """生成前把对话大脑让出去。
 
@@ -26,6 +32,9 @@ def _release_chat_gpu() -> None:
     """
     from backend import describer, gpu_state
     if describer._agent_cfg_light().get("provider") != "strata":
+        return
+    if not _shared_release_allowed():
+        print("[pipeline] 保留共享对话服务；若显存不足请等待或手动释放。")
         return
     if gpu_state.is_chatting():
         print("[pipeline] 对话还在回答，等它结束后再让出显存…")
@@ -306,10 +315,22 @@ class Pipeline:
 
         direct_edit = bool(reference_image and self.backend_mode == "direct")
         if reference_image and self.backend_mode == "hybrid":
-            direct_edit = self.comfy.pick("image", model_cfg).name == "direct"
+            direct_edit = getattr(self.comfy.pick("image", model_cfg), "name", "comfyui") == "direct"
+        sdxl_edit = False
+        if reference_image and not direct_edit:
+            try:
+                from . import model_manager
+                installed = {row["key"] for row in model_manager.list_models()
+                             if row.get("kind") == "image" and row.get("installed")}
+                sdxl = img_models.get("sdxl") or {}
+                if "qwen21_ref" not in installed and "sdxl" in installed and str(sdxl.get("family", "")).lower() == "sdxl":
+                    model_key, model_cfg, sdxl_edit = "sdxl", sdxl, True
+                    self._log("参考图专用模型未就绪，使用 SDXL 图生图近似重绘；未指定细节可能改变。")
+            except Exception:
+                pass
         _release_chat_gpu()
         # Qwen 图像编辑可以直接处理中文；其余模型保留原来的翻译流程。
-        if not reference_image or direct_edit:
+        if not reference_image or direct_edit or sdxl_edit:
             prompt = self._ensure_english(prompt)
         if "【IMAGE】" in prompt:
             sections = split_sections(prompt)
@@ -380,6 +401,8 @@ class Pipeline:
         ref_name = ""
         if direct_edit:
             ref_name = str(Path(reference_image).resolve())
+        elif reference_image and sdxl_edit:
+            ref_name = self._upload_image(reference_image, "image", model_cfg)
         elif reference_image:
             if not img_models.get("qwen21_ref"):
                 raise RuntimeError("config.json 里缺 models.image.qwen21_ref（参考图生图配置）")
@@ -395,7 +418,7 @@ class Pipeline:
         steps = int(base_steps * step_mult.get(quality_name, 1.0))
         if steps_override and steps_override > 0:
             steps = int(steps_override)
-        if reference_image and not direct_edit:
+        if reference_image and not direct_edit and not sdxl_edit:
             steps = int(model_cfg.get("steps", 20))       # 参考图分支固定用模型自带步数
 
         quality_guidance = {"快速": 3.0, "标准": 3.5, "高质量": 3.5, "极致": 4.0}
@@ -450,8 +473,16 @@ class Pipeline:
                 "guidance": guidance,
             }
             if ref_name:
-                params["reference_image"] = ref_name
-                params["resolution_px"] = max(width, height)   # 2.1 的 TextEncodeQwenImage21 要 INT
+                if sdxl_edit:
+                    params["init_image"] = ref_name
+                    raw_denoise = ((self.config.get("stages") or {}).get("image") or {}).get("reference_fallback_denoise", 0.8)
+                    try:
+                        params["denoise"] = max(0.1, min(1.0, float(raw_denoise)))
+                    except (TypeError, ValueError):
+                        params["denoise"] = 0.8
+                else:
+                    params["reference_image"] = ref_name
+                    params["resolution_px"] = max(width, height)   # 2.1 的 TextEncodeQwenImage21 要 INT
 
             # GPU 降温检查（每张生成前查一次）
             self._wait_gpu_cool()
@@ -485,6 +516,8 @@ class Pipeline:
                             # ★ 2026-10-15：同上面缓存分支 —— 把真实参数带回去给 UI 显示
                             "model": model_key, "steps": steps,
                             "resolution": f"{width}x{height}", "quality": quality_name,
+                            "edit_mode": "sdxl_img2img" if sdxl_edit else "",
+                            "edit_denoise": params.get("denoise") if sdxl_edit else None,
                         }))
                     else:
                         results.append(StageResult(False, error="下载图片失败"))
@@ -1413,6 +1446,9 @@ class Pipeline:
         """释放 ComfyUI 实例占用的 VRAM（单卡时 image/media 同端口，去重只调一次）"""
         if getattr(self, "backend_mode", "comfyui") == "direct":
             return
+        if not _shared_release_allowed():
+            self._log("保留共享 ComfyUI 模型；若显存不足请等待或手动释放。")
+            return
         img_port = self.config.get("comfyui_ports", {}).get("image", 8188)
         media_port = self.config.get("comfyui_ports", {}).get("media", img_port)
         ports = sorted({img_port, media_port})
@@ -1490,6 +1526,9 @@ class Pipeline:
         preset_fn = presets.get(optimize_preset, preset_standard)
         config = preset_fn()
         config.target_size_mm = target_size_mm
+        stl_options = (self.config.get("stages") or {}).get("stl") or {}
+        if isinstance(stl_options.get("add_base"), bool):
+            config.flatten_base = stl_options["add_base"]
         
         try:
             output_dir = Path(self.config["paths"]["output"]) / "stl"
@@ -1511,6 +1550,8 @@ class Pipeline:
                         "min_thickness_mm": result.min_thickness_mm,
                         "overhang_ratio": result.overhang_ratio,
                         "total_time": result.total_time,
+                        "base_added": any("已加底座" in line for line in (getattr(result, "log", None) or [])),
+                        "processing_log": list(getattr(result, "log", None) or []),
                     }
                 )
             else:

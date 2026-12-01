@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""铸想全链路实测：每个模型跑一遍 → 修改产物 → 收集数据（2026-11-28）。
+r"""铸想全链路实测：每个模型跑一遍 → 修改产物 → 收集数据（2026-11-28）。
 
 用法：
     python tools/e2e_full.py --out D:\e2e_2026-11-28 [--only image,3d,paint,...]
@@ -24,13 +24,14 @@ import sys
 import threading
 import time
 import traceback
+import uuid
 from pathlib import Path
 
-ROOT = Path(r"D:\ForgeForm-oss")
+ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 PROMPT = "一个简约的白色陶瓷马克杯，圆柱杯身，带把手，single object, pure white background"
-OUT = Path(r"D:\e2e_2026-11-28")
+OUT = ROOT / "outputs" / "e2e" / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
 RESULTS: list[dict] = []
 VRAM_PEAK = {"mb": 0}
 _STOP = threading.Event()
@@ -75,7 +76,7 @@ def mesh_info(path: str) -> dict:
         import trimesh
         m = trimesh.load(path, force="mesh")
         return {"faces": int(len(m.faces)), "watertight": bool(m.is_watertight),
-                "extents_mm": [round(float(x), 1) for x in m.extents]}
+                "extents_native": [round(float(x), 3) for x in m.extents]}
     except Exception as e:
         return {"error": f"{type(e).__name__}: {e}"}
 
@@ -89,7 +90,7 @@ def step_images(pipe, image_keys: list[str]) -> dict[str, str]:
         t0 = time.time()
         try:
             res = pipe.generate_images(PROMPT, count=1, model_key=key,
-                                       quality_name="快速", resolution="512×512", seed=42)
+                                       quality_name="快速", resolution="512×512 (快速)", seed=42)
             r = res[0] if res else None
             ok = bool(r and getattr(r, "success", False) and r.output_path)
             path = getattr(r, "output_path", "") if ok else ""
@@ -113,7 +114,7 @@ def step_3d(pipe, image_path: str, keys_3d: list[str]) -> dict[str, str]:
             continue
         t0 = time.time()
         try:
-            r = pipe.generate_3d(image_path, model_key=key, quality_name="快速",
+            r = pipe.generate_3d(image_path=image_path, model_key=key, quality_name="快速",
                                  max_facenum=200000, seed=42)
             ok = bool(getattr(r, "success", False) and r.output_path)
             info = mesh_info(r.output_path) if ok else {}
@@ -219,7 +220,7 @@ def step_modify(pipe, image_path: str, model_path: str) -> None:
 
     t0 = time.time()
     try:
-        r = pipe.generate_3d(edited, model_key="hunyuan21", quality_name="快速",
+        r = pipe.generate_3d(image_path=edited, model_key="hunyuan21", quality_name="快速",
                              max_facenum=200000, seed=43)
         ok = bool(getattr(r, "success", False) and r.output_path)
         info = mesh_info(r.output_path) if ok else {}
@@ -234,11 +235,11 @@ def step_modify(pipe, image_path: str, model_path: str) -> None:
 # ───────────────────────── main ─────────────────────────
 
 def main() -> int:
+    global OUT
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--only", default="image,3d,post,modify")
     ns = ap.parse_args()
-    global OUT
     OUT = Path(ns.out)
     for d in ("files", "logs", "rig"):
         (OUT / d).mkdir(parents=True, exist_ok=True)

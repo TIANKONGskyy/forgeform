@@ -91,6 +91,9 @@ def check_torch_cuda() -> dict:
 
 
 def check_comfy() -> dict:
+    if not (ROOT / "config.json").is_file():
+        return {"name": "ComfyUI", "ok": False, "detail": "尚未创建配置文件，无法检查",
+                "fix": "复制 config.example.json 为 config.json 并配置 ComfyUI"}
     try:
         import requests
         cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
@@ -166,8 +169,15 @@ def check_weights() -> dict:
         cfg = json.loads(cfg_p.read_text(encoding="utf-8-sig"))
         for key, m in ((cfg.get("models") or {}).get("3d") or {}).items():
             path = (m or {}).get("path") or ""
-            if path and not path.startswith(("http", "{")):
-                found.append((key, Path(path).is_dir()))
+            if path and not path.startswith(("http", "{", "${")):
+                directory = Path(os.path.expandvars(path)).expanduser()
+                if not directory.is_absolute():
+                    directory = ROOT / directory
+                files = list(directory.rglob("*")) if directory.is_dir() else []
+                complete = any(f.is_file() and f.suffix.lower() in (".safetensors", ".bin", ".ckpt", ".pt", ".pth")
+                               and f.stat().st_size > 0 for f in files)
+                incomplete = any(f.is_file() and f.name.endswith((".part", ".incomplete", ".part.json")) for f in files)
+                found.append((key, complete and not incomplete))
     except Exception:
         pass
     if not found:
@@ -194,8 +204,23 @@ def check_ports() -> dict:
             "detail": ("已占用: " + ", ".join(busy)) if busy else "都空闲", "fix": ""}
 
 
+def check_model_runtime() -> dict:
+    """Check a known DINOv2 weight/runtime mismatch without loading the model."""
+    from backend.runtime_compat import configured_dinov2_mismatches
+    if not (ROOT / "config.json").is_file():
+        return {"name": "3D 运行时", "ok": False, "detail": "尚未创建配置文件，无法检查",
+                "fix": "复制 config.example.json 为 config.json 并配置模型"}
+    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    mismatches = configured_dinov2_mismatches(cfg, ROOT)
+    if mismatches:
+        key, reason = mismatches[0]
+        return {"name": "3D 运行时", "ok": False, "detail": f"{key}: {reason}",
+                "fix": "使用经验证的独立 Python 环境；参考 docs/BACKENDS.md"}
+    return {"name": "3D 运行时", "ok": True, "detail": "未发现已知 DINOv2 命名冲突（不代表推理已验证）", "fix": ""}
+
+
 CHECKS = [check_python, check_deps, check_gpu, check_torch_cuda, check_comfy,
-          check_config, check_dirs, check_disk, check_weights, check_ports]
+          check_config, check_dirs, check_disk, check_weights, check_model_runtime, check_ports]
 
 
 def run_checks() -> list[dict]:

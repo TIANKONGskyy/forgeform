@@ -11,9 +11,9 @@
 然后界面只报一句 "CUDA out of memory"。
 
 这个模块做三件事：
-1. **同一时刻只允许一个"重活"**（hold），后来的要么排队等，要么拿到明确提示
-2. hold 前调用注册的"让出"回调（释放 ComfyUI / 卸载对话模型）
-3. 记录持有者与最近一次释放原因，供 UI/日志展示
+1. **同一进程内同一时刻只允许一个"重活"**（hold）
+2. 槽位忙时等待或明确拒绝；不自动释放其他服务的模型
+3. 记录持有者与等待数量，供 UI/日志展示
 
 不做的事：不主动杀进程、不改 ComfyUI 内部策略 —— 只做顺序与让出。
 """
@@ -27,7 +27,10 @@ from dataclasses import dataclass, field
 # 让出回调：按注册顺序调用（先释放最占显存的）
 _RELEASERS: list[tuple[str, callable]] = []
 _LOCK = threading.RLock()
+_CONDITION = threading.Condition(_LOCK)
 _STATE = {"holder": None, "since": 0.0, "waiting": 0, "last_release": ""}
+_OWNER: int | None = None
+_STACK: list[tuple[object, str, float]] = []
 
 
 def register_releaser(name: str, fn) -> None:
@@ -59,27 +62,39 @@ class Guard:
     released: list[str] = field(default_factory=list)
 
     def __enter__(self):
-        t0 = time.time()
-        with _LOCK:
-            if _STATE["holder"] and _STATE["holder"] != self.kind:
-                # 有别人占着：先让对方让出（这是"顺序"，不是并行）
-                if self.wait_s > 0:
-                    _STATE["waiting"] += 1
-                    deadline = t0 + self.wait_s
-                    while _STATE["holder"] and time.time() < deadline:
-                        time.sleep(0.2)
+        global _OWNER
+        owner = threading.get_ident()
+        deadline = time.monotonic() + max(0.0, self.wait_s)
+        with _CONDITION:
+            if _OWNER is not None and _OWNER != owner:
+                _STATE["waiting"] += 1
+                try:
+                    while _OWNER is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise RuntimeError(f"显卡正被「{_STATE['holder']}」占用，请等待当前任务结束")
+                        _CONDITION.wait(remaining)
+                finally:
                     _STATE["waiting"] -= 1
-                self.released = _release_all(keep=self.kind)
-                if self.released:
-                    _STATE["last_release"] = f"{time.time():.0f} 释放 {'/'.join(self.released)} 给 {self.kind}"
+            _OWNER = owner
+            _STACK.append((self, self.kind, time.time()))
             _STATE["holder"] = self.kind
-            _STATE["since"] = time.time()
+            _STATE["since"] = _STACK[-1][2]
         return self
 
     def __exit__(self, *exc):
-        with _LOCK:
-            if _STATE["holder"] == self.kind:
+        global _OWNER
+        with _CONDITION:
+            if not _STACK or _STACK[-1][0] is not self or _OWNER != threading.get_ident():
+                raise RuntimeError("GPU 任务槽位退出顺序错误")
+            _STACK.pop()
+            if _STACK:
+                _, _STATE["holder"], _STATE["since"] = _STACK[-1]
+            else:
                 _STATE["holder"] = None
+                _STATE["since"] = 0.0
+                _OWNER = None
+                _CONDITION.notify_all()
         return False
 
 

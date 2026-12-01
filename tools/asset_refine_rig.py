@@ -31,6 +31,7 @@ import argparse
 import json
 import os
 import subprocess
+import shutil
 import sys
 from pathlib import Path
 
@@ -38,10 +39,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tools.backends import resolve as _resolve  # noqa: E402  仓库内后端脚本优先
 RESEARCH = ROOT / "work" / "research"
-PY = os.environ.get("FORGEFORM_PYTHON", r"D:\miniconda3\python.exe")
+PY = os.environ.get("FORGEFORM_PYTHON", sys.executable)
 BLENDER = os.environ.get(
     "FORGEFORM_BLENDER",
-    r"D:\tools\blender\blender-4.2.23-windows-x64\blender.exe")
+    shutil.which("blender") or r"D:\tools\blender\blender-4.2.23-windows-x64\blender.exe")
 
 
 # ────────────────────────────── 精修 ──────────────────────────────
@@ -70,13 +71,17 @@ def refine(image: Path, mesh: Path, out: Path, *, steps: int = 4,
            "--image", str(image), "--coarse-mesh", str(mesh),
            "--steps", str(steps), "--max-tokens", str(max_tokens),
            "--seed", str(seed)]
+    output_dir = script.parent / "output"
+    before = {p: (p.stat().st_mtime_ns, p.stat().st_size)
+              for p in output_dir.glob("smoke_r*_s*.glb")}
     proc = subprocess.run(cmd, capture_output=True, env=env)
     log = (proc.stdout or b"").decode("utf-8", "replace") + \
           (proc.stderr or b"").decode("utf-8", "replace")
 
     # 研究脚本把产物写在 output/smoke_r*_s*_mt*.glb
-    produced = sorted((script.parent / "output").glob("smoke_r*_s*.glb"),
-                      key=lambda p: p.stat().st_mtime, reverse=True)
+    produced = sorted((p for p in output_dir.glob("smoke_r*_s*.glb")
+                       if p not in before or (p.stat().st_mtime_ns, p.stat().st_size) != before[p]),
+                      key=lambda p: p.stat().st_mtime_ns, reverse=True)
     ok = proc.returncode == 0 and bool(produced) and "watertight=True" in log
     if ok:
         Path(out).parent.mkdir(parents=True, exist_ok=True)

@@ -73,6 +73,9 @@ def _free_comfyui_vram() -> None:
     2026-08-18 修复：ComfyUI 常驻 13.6GB 时 llama-server 装不下 → 推理 300s 超时回退原始提示词。
     端口按 config 读（单卡时 image/media 同端口，去重只调一次；双卡两个都释放）。
     """
+    from .resource_policy import allow_shared_release, comfy_queue_idle
+    if not allow_shared_release():
+        return
     try:
         import json as _json
         from pathlib import Path as _P
@@ -83,17 +86,23 @@ def _free_comfyui_vram() -> None:
         ports = sorted({int(img), int(media)})
     except Exception:
         ports = [8188]
+    released = []
     for port in ports:
+        if not comfy_queue_idle(port):
+            logger.info(f"ComfyUI {port} 队列忙或不可确认，跳过显存释放")
+            continue
         try:
             requests.post(
                 f"http://127.0.0.1:{port}/free",
                 json={"unload_models": True, "free_memory": True},
                 timeout=10,
             )
+            released.append(port)
         except Exception:
             pass
-    time.sleep(2)
-    logger.info("已让双 ComfyUI 实例卸载模型，腾出显存")
+    if released:
+        time.sleep(2)
+        logger.info(f"已向空闲 ComfyUI {released} 请求卸载模型")
 
 
 def _llamacpp_start(timeout: int = 240) -> bool:
@@ -124,22 +133,10 @@ def _llamacpp_start(timeout: int = 240) -> bool:
 
 
 def _llamacpp_release() -> None:
-    """杀掉 llama-server 释放显存给 ComfyUI（扩写完成后调用）。失败静默"""
-    import subprocess
-    try:
-        out = subprocess.check_output(
-            ["powershell", "-NoProfile", "-Command",
-             "(Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue).OwningProcess"],
-            timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        pid = int(out.decode().strip())
-        if pid:
-            subprocess.run(["taskkill", "/PID", str(pid), "/F"],
-                           capture_output=True, timeout=10,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            logger.info(f"Qwen3-Coder-30B 服务已释放显存 (PID {pid})")
-    except Exception:
-        pass
+    """Keep listeners running unless process ownership can be established."""
+    # The listener may belong to another application. No ownership record is
+    # available, so even an unload opt-in must not kill the process by port.
+    logger.info("保留 llama-server：无法确认服务进程归属")
 
 
 # ═══ 扩写系统提示词 v7（2026-08-15：主体唯一前置 + 形状精准 + 高细节）═══
@@ -244,6 +241,9 @@ def _warmup(model: str) -> None:
 
 def _release(model: str) -> None:
     """卸载模型，释放显存给 FLUX（扩写完成后调用）"""
+    from .resource_policy import allow_shared_release
+    if not allow_shared_release():
+        return
     try:
         requests.post(
             f"{OLLAMA_URL}/api/chat",
@@ -263,6 +263,9 @@ def _release(model: str) -> None:
 
 def _unload_expert() -> None:
     """卸载本地专家模型释放显存（ComfyUI 生成前）。失败静默，不阻塞流程"""
+    from .resource_policy import allow_shared_release
+    if not allow_shared_release():
+        return
     try:
         requests.post(LOCAL_EXPERT_UNLOAD_URL, timeout=5)
     except Exception:
@@ -581,6 +584,7 @@ def translate(text: str, target: str = "zh", model: str = TRANSLATE_MODEL, timeo
     """中英互译，target: 'zh'（译成中文）或 'en'（译成英文）
     失败时返回空字符串（调用方保持原文本）
     """
+    from .resource_policy import allow_shared_release
     if not text or not text.strip():
         return ""
     if not is_ollama_running():
@@ -607,7 +611,7 @@ def translate(text: str, target: str = "zh", model: str = TRANSLATE_MODEL, timeo
                 "system": TRANSLATE_SYSTEM.format(target_lang=target_lang),
                 "stream": False,
                 "think": False,  # 2026-08-14：禁用思考模式
-                "keep_alive": 0,  # 2026-08-14：翻译完立即卸载
+                **({"keep_alive": 0} if allow_shared_release() else {}),
                 "options": {"temperature": 0.2, "num_predict": 1500},
             },
             timeout=timeout,

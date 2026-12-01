@@ -93,7 +93,8 @@ def _ensure_comfy_env(log) -> str:
     if (COMFY / "main.py").is_file() and venv_py.is_file():
         return "已存在"
     log("    调 tools/install_comfy.py 装 ComfyUI 运行环境（约 8 分钟）…")
-    _sh([sys.executable, str(ROOT / "tools" / "install_comfy.py")], timeout=3600)
+    _sh([sys.executable, str(ROOT / "tools" / "install_comfy.py"), "--minimal"], timeout=3600,
+        extra_env={"FORGEFORM_COMFY_DIR": str(COMFY), "FORGEFORM_COMFY_ENV": str(COMFY_ENV)})
     return "ok"
 
 
@@ -218,15 +219,19 @@ class Runner:
         with ThreadPoolExecutor(max_workers=8) as ex:
             while pending or running:
                 for name, fn, deps in list(pending):
-                    if all(d in done for d in deps):
+                    if any(d in failed for d in deps):
                         pending.remove((name, fn, deps))
-                        if any(d in failed for d in deps):
-                            failed.add(name)
-                            self.log(f"  ⊘ 跳过 {name}（前置失败）")
-                            continue
+                        failed.add(name)
+                        self.log(f"  ⊘ 跳过 {name}（前置失败）")
+                    elif all(d in done for d in deps):
+                        pending.remove((name, fn, deps))
                         running[ex.submit(fn)] = name
                 if not running:
-                    time.sleep(0.2)
+                    if pending:
+                        for name, _, deps in pending:
+                            failed.add(name)
+                            self.log(f"  ⊘ 跳过 {name}（前置缺失或循环：{deps}）")
+                        pending.clear()
                     continue
                 for fut in as_completed(list(running), timeout=None):
                     name = running.pop(fut)
@@ -241,8 +246,10 @@ class Runner:
         return {"done": done, "failed": failed, "results": results}
 
 
-def _sh(cmd: list[str], cwd: Path | None = None, timeout: int = 3600) -> str:
+def _sh(cmd: list[str], cwd: Path | None = None, timeout: int = 3600, extra_env: dict | None = None) -> str:
     env = dict(os.environ, PYTHONIOENCODING="utf-8", GIT_TERMINAL_PROMPT="0")
+    if extra_env:
+        env.update(extra_env)
     p = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True,
                        timeout=timeout, env=env)
     out = (p.stdout or b"").decode("utf-8", "replace") + (p.stderr or b"").decode("utf-8", "replace")
@@ -254,7 +261,10 @@ def _sh(cmd: list[str], cwd: Path | None = None, timeout: int = 3600) -> str:
 def _clone_pack(log) -> str:
     """装 ComfyUI-3D-Pack：用 zip（实测 git clone 走 gh-proxy 会卡在 0 字节）。"""
     import io
+    import stat
+    import tempfile
     import zipfile
+    from pathlib import PurePosixPath
 
     import requests
 
@@ -265,13 +275,6 @@ def _clone_pack(log) -> str:
 
     dst = COMFY / "custom_nodes"
     dst.mkdir(parents=True, exist_ok=True)
-    keep = target / "Checkpoints"
-    tmp_keep = Path(os.environ.get("TEMP", ".")) / "ff_ckpt_keep"
-    if keep.is_dir():
-        if tmp_keep.exists():
-            shutil.rmtree(tmp_keep, ignore_errors=True)
-        shutil.move(str(keep), str(tmp_keep))
-
     urls = [
         "https://gh-proxy.com/https://codeload.github.com/MrForExample/ComfyUI-3D-Pack/zip/refs/heads/main",
         "https://ghfast.top/https://codeload.github.com/MrForExample/ComfyUI-3D-Pack/zip/refs/heads/main",
@@ -283,20 +286,42 @@ def _clone_pack(log) -> str:
             r = requests.get(u, timeout=300, headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code != 200:
                 raise RuntimeError(f"HTTP {r.status_code}")
-            z = zipfile.ZipFile(io.BytesIO(r.content))
-            top = z.namelist()[0].split("/")[0]
-            z.extractall(dst)
-            ext = dst / top
-            if ext != target:
+            with zipfile.ZipFile(io.BytesIO(r.content)) as z, tempfile.TemporaryDirectory(prefix="ff-pack-") as tmp:
+                entries = z.infolist()
+                roots = set()
+                for entry in entries:
+                    name = entry.filename.replace("\\", "/")
+                    p = PurePosixPath(name)
+                    if p.is_absolute() or ".." in p.parts or not p.parts or ":" in p.parts[0]:
+                        raise ValueError("压缩包含不安全路径")
+                    if stat.S_ISLNK(entry.external_attr >> 16):
+                        raise ValueError("压缩包含符号链接")
+                    roots.add(p.parts[0])
+                if len(roots) != 1:
+                    raise ValueError("压缩包目录结构无效")
+                z.extractall(tmp)
+                ext = Path(tmp) / roots.pop()
+                if not (ext / "__init__.py").is_file() or not (ext / "nodes.py").is_file():
+                    raise ValueError("压缩包缺少 3D-Pack 入口文件")
+                # Never move or remove existing weights. Only merge package files.
+                if target.is_symlink() or getattr(target, "is_junction", lambda: False)():
+                    raise ValueError("3D-Pack 目标是链接，不自动覆盖")
+                if not target.resolve().is_relative_to(COMFY.resolve()):
+                    raise ValueError("3D-Pack 目标位于 ComfyUI 目录之外")
                 if target.exists():
-                    shutil.rmtree(target, ignore_errors=True)
-                ext.rename(target)
-            if tmp_keep.exists():
-                dest = target / "Checkpoints"
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                if dest.exists():
-                    shutil.rmtree(dest, ignore_errors=True)
-                shutil.move(str(tmp_keep), str(dest))
+                    for existing in target.rglob("*"):
+                        if "Checkpoints" in existing.relative_to(target).parts:
+                            continue
+                        if existing.is_symlink() or getattr(existing, "is_junction", lambda: False)():
+                            raise ValueError("3D-Pack 包含现有链接，不自动覆盖")
+                target.mkdir(parents=True, exist_ok=True)
+                for item in ext.iterdir():
+                    if item.name == "Checkpoints":
+                        continue
+                    if item.is_dir():
+                        shutil.copytree(item, target / item.name, dirs_exist_ok=True)
+                    else:
+                        shutil.copy2(item, target / item.name)
             return f"zip {len(r.content)//1024//1024} MB"
         except Exception as e:
             err = f"{type(e).__name__}: {e}"
@@ -379,11 +404,16 @@ def _install_pack_deps(log) -> str:
     而 Hunyuan3D 图生 3D 只用得到纯 Python 那部分，所以这里只装纯 Python 依赖，
     并把缺的编译包列出来提示用户。
     """
-    import importlib
-
     from backend import downloader as dl
 
-    if not pip_install(PACK_PIP, log=log, python=_comfy_python()):
+    python = _comfy_python()
+
+    def installed(name: str) -> bool:
+        result = subprocess.run([python, "-c", "import importlib.util,sys; sys.exit(importlib.util.find_spec(sys.argv[1]) is None)", name],
+                                capture_output=True, timeout=30)
+        return result.returncode == 0
+
+    if not pip_install(PACK_PIP, log=log, python=python):
         raise RuntimeError("3D-Pack 依赖装不上")
 
     # kiui / utils3d 只有 GitHub，走 zip
@@ -393,28 +423,24 @@ def _install_pack_deps(log) -> str:
         ("kiui", "https://gh-proxy.com/https://codeload.github.com/ashawkey/kiuikit/zip/refs/heads/main"),
         ("utils3d", "https://gh-proxy.com/https://codeload.github.com/EasternJournalist/utils3d/zip/refs/heads/main"),
     ):
-        try:
-            importlib.import_module(name)
+        if installed(name):
             continue
-        except Exception:
-            pass
         zpath = deps / f"{name}.zip"
         res = dl.download({"name": name, "url": url, "dest": str(zpath)}, dl.Meter(), conns=2)
         if not res.get("ok"):
-            log(f"    ✗ {name} 下载失败")
-            continue
+            raise RuntimeError(f"{name} 下载失败：{res.get('error') or '未知错误'}")
         import zipfile
         with zipfile.ZipFile(zpath) as z:
             z.extractall(deps / name)
         sub = next((p for p in (deps / name).iterdir() if p.is_dir()), None)
         if sub:
-            _sh([sys.executable, "-m", "pip", "install", "-q", str(sub)], timeout=1800)
+            _sh([python, "-m", "pip", "install", "-q", str(sub)], timeout=1800)
+        else:
+            raise RuntimeError(f"{name} 安装包没有源码目录")
 
     missing = []
     for m in ("spconv", "cumm", "slangtorch", "nerfacc", "torch_scatter"):
-        try:
-            importlib.import_module(m)
-        except Exception:
+        if not installed(m):
             missing.append(m)
     if missing:
         log(f"    ⚠ 缺编译型 CUDA 包：{', '.join(missing)}（Windows 上难编；缺它们只影响部分节点）")
@@ -425,7 +451,7 @@ def _extract_archive(log) -> str:
     """解压 ComfyUI 便携版（7z 用 7z.exe，zip 用 Python）。"""
     src = _comfy_portable()["dest"]
     if not Path(src).is_file():
-        return "没有下载到压缩包"
+        raise FileNotFoundError("没有下载到 ComfyUI 压缩包")
     target = COMFY
     if target.exists() and any(target.iterdir()):
         return "已存在"
@@ -457,7 +483,10 @@ def _install_hy3dgen_direct(log) -> str:
     而 hy3dgen 直连（backend.mode=direct）能稳定出模。
     """
     target = Path(os.environ.get("FORGEFORM_HY3DGEN_DIR", r"D:\models\hy3dgen")) / "hunyuan3d-2mini"
-    if (target / "model.fp16.safetensors").is_file() or (target / "config.json").is_file():
+    def has_weights() -> bool:
+        return target.is_dir() and any(p.is_file() and p.stat().st_size > 0
+            and ".cache" not in p.relative_to(target).parts for p in target.rglob("*.safetensors"))
+    if has_weights():
         return "已存在"
 
     os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
@@ -471,6 +500,8 @@ def _install_hy3dgen_direct(log) -> str:
         allow_patterns=["*.json", "*.safetensors", "*.txt", "*.yaml"],
         max_workers=8,
     )
+    if not has_weights():
+        raise RuntimeError("下载结束但未找到 2mini 权重文件，请检查下载日志并重试")
     return "ok"
 
 
@@ -526,7 +557,10 @@ def main(argv=None) -> int:
         items = items + _image_items()
     # ★ 2026-11-28 实测：ComfyUI 便携版之前只登记了 URL，压根没进下载队列，
     #   结果"解压 ComfyUI"必然失败。这里把它并进同一批（同样多线程下）。
-    if ns.comfy == "portable":
+    needs_pack = ns.only in ("core", "all")
+    needs_image = ns.only in ("image", "all")
+    needs_direct = ns.only in ("direct", "all")
+    if ns.comfy == "portable" and needs_pack:
         comfy_item = _comfy_portable()
         comfy_item.pop("kind", None)
         items = items + [comfy_item]
@@ -534,6 +568,10 @@ def main(argv=None) -> int:
     log(f"  套件 {ns.only}：{SUITES[ns.only]}")
     log(f"  权重 {len(items)} 个，约 {total_hint/1024**3:.1f} GB；"
         f"并发 {ns.workers} 文件 × {ns.conns} 连接")
+
+    if ns.only == "mv":
+        log("  多视图套件尚未提供可靠的权重下载清单，不能自动安装。请先准备 Hunyuan3D-2mv 权重及 3D-Pack。")
+        return 1
 
     if ns.dry_run:
         for i in items:
@@ -560,51 +598,54 @@ def main(argv=None) -> int:
             raise RuntimeError(f"{len(bad)} 个下载失败：{bad[0].get('error')}")
         return len(res)
 
-    def _pip_main() -> str:
-        """铸想自身依赖：和下载同时跑（互不干扰，纯并行收益）。"""
-        req = ROOT / "requirements.txt"
-        if not req.is_file():
-            return "没有 requirements.txt"
-        _sh([_comfy_python(), "-m", "pip", "install", "-q", "-r", str(req)], timeout=3600)
-        return "ok"
-
-    # 三条互不依赖的线同时推进：下载（内部再并行）、解压、clone；
-    # pip 装铸想依赖与它们并行；ComfyUI 的 pip 要等解压+clone；配置与体检最后。
-    comfy_job = (("安装 ComfyUI(源码)", lambda: _install_comfy_source(log), [])
-                 if ns.comfy == "source"
-                 else ("解压 ComfyUI", lambda: _extract_archive(log), []))
-    if ns.only == "direct":
-        items = []
-
+    # Only schedule components required by the selected suite.
     jobs = []
     if items:
         jobs.append(("下载权重", download_task, []))
-    jobs += [
-        comfy_job,
-        ("3D-Pack 仓库", lambda: _clone_pack(log), ["安装 ComfyUI(源码)"]),
-        ("3D-Pack 依赖", lambda: _install_pack_deps(log), ["3D-Pack 仓库"]),
-        ("铸想依赖(pip)", _pip_main, []),
-    ]
-    if ns.only in ("direct", "core", "all"):
-        jobs.append(("hy3dgen 直连权重", lambda: _install_hy3dgen_direct(log), []))
-    if ns.only in ("image", "all"):
+    if needs_pack:
+        comfy_job = (("安装 ComfyUI(源码)", lambda: _ensure_comfy_env(log), [])
+                     if ns.comfy == "source"
+                     else ("解压 ComfyUI", lambda: _extract_archive(log), ["下载权重"]))
+        jobs.extend([
+            comfy_job,
+            ("3D-Pack 仓库", lambda: _clone_pack(log), [comfy_job[0]]),
+            ("3D-Pack 依赖", lambda: _install_pack_deps(log), ["3D-Pack 仓库"]),
+        ])
+    elif needs_image:
+        # The image suite does not require 3D-Pack. Avoid two parallel installers
+        # touching the same ComfyUI tree and virtual environment.
         jobs.append(("ComfyUI 环境", lambda: _ensure_comfy_env(log), []))
+    if needs_direct:
+        jobs.append(("hy3dgen 直连权重", lambda: _install_hy3dgen_direct(log), []))
     out = runner.run(jobs)
+    # Do not write configuration for an incomplete installation.
+    if out["failed"]:
+        log(f"\n  安装失败：{out['failed']}；未修改配置。")
+        return 1
     # 依赖阶段：pip 要在解压 + clone 之后
     if "解压 ComfyUI" in out["done"] and "3D-Pack 仓库" in out["done"]:
         try:
             log("  → 装 ComfyUI 依赖（pip）")
             log("    " + _pip_comfy(log))
         except Exception as e:
-            log(f"  ✗ pip 失败：{e}")
+            log(f"  ✗ pip 失败：{e}；未修改配置。")
+            return 1
     try:
-        if ns.only in ("direct", "core", "all"):
+        config = ROOT / "config.json"
+        if not config.is_file():
+            example = ROOT / "config.example.json"
+            if not example.is_file():
+                raise FileNotFoundError("既没有 config.json 也没有 config.example.json")
+            shutil.copy2(example, config)
+        if needs_direct:
             log("  → 直连权重写进配置：" + patch_hy3dgen_config(log))
-        if ns.only in ("image", "all"):
+        if needs_image:
             log("  → 图像模型写进配置：" + patch_image_config(log))
-        log("  → 写配置：" + patch_config(COMFY, log))
+        if needs_pack or needs_image:
+            log("  → 写配置：" + patch_config(COMFY, log))
     except Exception as e:
         log(f"  ✗ 写配置失败：{e}")
+        return 1
 
     try:
         log("  → 体检（--fix 会补建 outputs/logs/projects/temp 与 config.json）")
@@ -612,6 +653,7 @@ def main(argv=None) -> int:
         log("    doctor 通过")
     except Exception as e:
         log(f"    doctor 有问题：{str(e)[:200]}")
+        return 1
 
     ok = not out["failed"]
     log(f"\n  {'完成' if ok else '部分失败'} · 用时 {time.time() - runner.t0:.0f}s")

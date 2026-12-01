@@ -23,6 +23,18 @@ from . import assets as A
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def register_image(path: str, *, title: str = "", source: str = "", params: dict | None = None) -> dict:
+    """登记图片副本；登记失败不应让已成功的生成任务变成失败。"""
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            image.verify()
+        return A.register(path, "image", title=title, source=source, params=params or {})
+    except Exception as exc:
+        print(f"[assets] 图片登记失败：{type(exc).__name__}: {exc}")
+        return {}
+
+
 def _fmt_size(n: float) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
@@ -80,8 +92,12 @@ def reference(asset_id: str) -> tuple[bool, str]:
     if not p.is_file():
         return False, "文件已不在磁盘上"
     kind = row.get("kind") or ""
-    if kind not in ("mesh", "multiview", "refined", "painted", "rigged", "motion"):
+    if kind not in ("image", "mesh", "multiview", "refined", "painted", "rigged", "motion"):
         return False, f"这个类型不能当输入：{kind}"
+    if kind == "image" and p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+        return False, "当前对话不支持这种图片格式"
+    if kind != "image" and p.suffix.lower() != ".glb":
+        return False, "当前对话只支持引用 GLB 模型；请先将该模型转换为 GLB。"
     return True, str(p)
 
 
@@ -113,29 +129,41 @@ def revise(asset_id: str, instruction: str, *, model: str = "", quality: str = "
     if progress:
         progress(0, desc="重新生成中…")
 
-    if kind in ("mesh", "multiview", "refined", "painted", "rigged"):
-        src = row.get("source_image") or (row.get("params") or {}).get("source_image")
+    if kind in ("image", "mesh", "multiview", "refined", "painted", "rigged"):
+        src = str(p) if kind == "image" else row.get("source_image") or (row.get("params") or {}).get("source_image")
         if not src or not Path(src).is_file():
             return False, ("这个模型没有记录来源图，没法按新要求重出。"
                            "先「引用」拿到路径，或直接重新描述一遍需求。")
 
         # 2026-11-28：真的"改一版"——按新要求重新出图，再拿新图建模。
         # （原来只拿旧图重跑一遍 3D，结构完全不变，等于什么都没改）
-        new_src = str(src)
         try:
+            instance = pipe()
+            cfg = getattr(instance, "config", {}) or {}
+            image_model = (cfg.get("stages", {}).get("image", {}).get("default_model") or "z_image")
             imgs = pipe().generate_images(
-                ins, count=1, model_key="z_image", quality_name="快速",
-                resolution="1024×1024")
-            cand = getattr(imgs[0], "success", False) and getattr(imgs[0], "output_path", "")
-            if cand and Path(cand).is_file():
-                new_src = cand
-        except Exception:
-            pass
+                ins, count=1, model_key=image_model, quality_name=quality,
+                resolution="1024×1024 (正方形)", reference_image=str(src))
+            first = imgs[0] if imgs else None
+            new_src = getattr(first, "output_path", "") if getattr(first, "success", False) else ""
+            if not new_src or not Path(new_src).is_file():
+                return False, "参考图修改失败：" + str(getattr(first, "error", "没有生成图片"))[:200]
+        except Exception as exc:
+            return False, f"参考图修改失败：{exc}"[:240]
 
-        r = pipe().generate_3d(model or "hunyuan_mini", quality, new_src,
-                             max_facenum=int((row.get("params") or {}).get("max_facenum") or 150000))
-        if getattr(r, "success", False):
-            return True, getattr(r, "output_path", "")
-        return False, str(getattr(r, "error", "生成失败"))[:200]
+        register_image(new_src, source="asset_revision", params={"source_asset": asset_id, "instruction": ins})
+        if kind == "image":
+            return True, new_src
+        try:
+            mesh_model = model or (row.get("params") or {}).get("model") or \
+                cfg.get("stages", {}).get("3d", {}).get("default_model") or "hunyuan_mini"
+            r = pipe().generate_3d(mesh_model, quality, new_src,
+                                 max_facenum=int((row.get("params") or {}).get("max_facenum") or 150000))
+            out = getattr(r, "output_path", "")
+            if getattr(r, "success", False) and out and Path(out).is_file():
+                return True, out
+            return False, str(getattr(r, "error", "未生成有效模型文件"))[:200]
+        except Exception as exc:
+            return False, f"建模失败：{exc}"[:240]
 
     return False, f"这个类型暂不支持修改：{kind}"

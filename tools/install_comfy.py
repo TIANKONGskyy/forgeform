@@ -259,6 +259,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="把 ComfyUI 装成铸想能用的样子")
     ap.add_argument("--skip-torch", action="store_true")
     ap.add_argument("--verify-only", action="store_true")
+    ap.add_argument("--minimal", action="store_true", help="只安装基础 ComfyUI，不安装 3D 节点及扩展依赖")
     ap.add_argument("--stubs", action="store_true",
                     help="给 pytorch3d/nvdiffrast 装占位包（能绕过 import，但 3D-Pack 仍会失败）")
     ns = ap.parse_args()
@@ -268,9 +269,9 @@ def main() -> int:
         ("torch", None if ns.skip_torch else step_torch),
         ("ComfyUI 源码", step_comfy_source),
         ("requirements", step_requirements),
-        ("节点包", step_node_packs),
-        ("额外依赖", step_extra_deps),
-        ("kiui/utils3d", step_kiui),
+        ("节点包", None if ns.minimal else step_node_packs),
+        ("额外依赖", None if ns.minimal else step_extra_deps),
+        ("kiui/utils3d", None if ns.minimal else step_kiui),
         ("占位包", step_stubs if ns.stubs else None),
         ("启动与验证", step_start_and_verify),
     ]
@@ -278,6 +279,7 @@ def main() -> int:
         steps = [s for s in steps if s[0] == "启动与验证"]
 
     t0 = time.time()
+    failed = []
     for name, fn in steps:
         if fn is None:
             continue
@@ -286,6 +288,8 @@ def main() -> int:
             fn()
         except Exception as e:
             log(f"  ✗ {name} 失败：{type(e).__name__}: {str(e)[:300]}")
+            failed.append(name)
+            break
     log(f"\n  用时 {time.time()-t0:.0f}s")
 
     # 最后跑能力检查
@@ -296,6 +300,9 @@ def main() -> int:
     except Exception as e:
         log(f"  能力检查失败：{e}")
 
+    if failed:
+        log("\n  安装未完成：" + "、".join(failed))
+        return 1
     log("\n  完成。下一步：")
     log("    python tools/bootstrap_models.py --only core    # 下 3D 权重（约 12 GB）")
     log("    然后 python app.py                              # 或双击 一键开始.ps1")

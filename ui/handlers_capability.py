@@ -8,6 +8,9 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from backend import assets as asset_store, project_manager as pm
+from .pure import ring_html
+
 _CAP_LABEL = {"rig": "骨骼绑定", "paint": "贴图", "refine": "精修", "motion": "动画"}
 
 
@@ -15,7 +18,7 @@ _CAP_ETA = {"rig": "约 40 秒～1 分钟", "paint": "约 8～20 分钟",
             "refine": "约 1 分钟", "motion": "约 15 秒"}
 
 
-def _cap_reply_impl(state: dict, text: str, *, ring: str = "") -> tuple:
+def _cap_reply_impl(state: dict, text: str, D, *, ring: str = "") -> tuple:
     """往对话里追加一条助手回复并返回 on_submit 需要的输出元组。"""
     try:
         D.conv._append_conversation(state, "assistant", "", ai_reply=text)
@@ -36,7 +39,7 @@ def run(cap: dict, state: dict, D):
 
     yield _cap_reply_impl(state, f"🔧 开始{label}（{cap.get('note') or ''}）—— 预计{_CAP_ETA.get(action, '一会儿')}，"
                             f"跑完我把产物放进「我的资产」并在这里给你路径。",
-                     ring=ring_html("model"))
+                     D, ring=ring_html("model"))
 
     t0 = time.time()
     path, msg = (None, "未执行")
@@ -46,34 +49,32 @@ def run(cap: dict, state: dict, D):
         elif action == "paint":
             image = params.get("image") or ""
             if not image:
-                yield _cap_reply_impl(state, "上色需要一张参考图。先上传参考图（或先生成一张图）再说「上色」。")
+                yield _cap_reply_impl(state, "上色需要一张参考图。先上传参考图（或先生成一张图）再说「上色」。", D)
                 return
             path, msg = cui.do_paint(src, image, "快速档（预览，约 8 分钟）" if params.get("fast")
                                      else "完整档（6 视角 · 约 20 分钟）")
         elif action == "refine":
             image = params.get("image") or ""
             if not image:
-                yield _cap_reply_impl(state, "精修需要一张参考图（用来对细节）。先上传或生成一张图再说「精修」。")
+                yield _cap_reply_impl(state, "精修需要一张参考图（用来对细节）。先上传或生成一张图再说「精修」。", D)
                 return
             path, msg = cui.do_refine(image, src, int(params.get("steps", 4)))
         elif action == "motion":
-            bvh = params.get("bvh") or ""
-            name = Path(bvh).name
-            path, msg = cui.do_motion(name, False)
+            path, msg = cui.do_model_motion(src, params.get("bvh") or "")
         else:
-            yield _cap_reply_impl(state, f"不认识的能力：{action}")
+            yield _cap_reply_impl(state, f"不认识的能力：{action}", D)
             return
     except Exception as exc:
         _register_report(action, state, exc)
         yield _cap_reply_impl(state, f"✗ {label}失败：{type(exc).__name__}: {str(exc)[:200]}\n"
-                                f"（想上报就跑 `python tools/report.py` 生成诊断包）")
+                                f"（想上报就跑 `python tools/report.py` 生成诊断包）", D)
         return
 
     ok = bool(path) and Path(str(path)).is_file()
     el = time.time() - t0
     if not ok:
         _register_report(action, state, msg)
-        yield _cap_reply_impl(state, f"✗ {label}没成功（{el:.0f}s）：{str(msg)[:240]}")
+        yield _cap_reply_impl(state, f"✗ {label}没成功（{el:.0f}s）：{str(msg)[:240]}", D)
         return
 
     # ── 登记资产 + 更新作品状态 ──
@@ -95,6 +96,8 @@ def run(cap: dict, state: dict, D):
             state["rigged_path"] = str(path)
         if action == "motion":
             state["motion_path"] = str(path)
+            state["glb_path"] = str(path)
+            state["phase"] = "3d"
         if action == "paint":
             state["painted_path"] = str(path)
     except Exception:
@@ -113,7 +116,7 @@ def run(cap: dict, state: dict, D):
              + (f"· 指标：{detail}\n" if detail else "")
              + (f"· 资产编号：`{entry.get('id')}`（已放进「我的资产」）" if entry.get("id") else "")
              + f"\n· {str(msg)[:160]}")
-    yield _cap_reply_impl(state, reply, ring=ring_html("model", el, done=True))
+    yield _cap_reply_impl(state, reply, D, ring=ring_html("model", el, done=True))
 
 
 def _mesh_metrics(path) -> dict:
@@ -151,11 +154,11 @@ def _register_report(action: str, state: dict, err) -> None:
     """
     try:
         import json as _json
-        p = Path(__file__).parent / "logs" / "capability-failures.jsonl"
+        p = Path(__file__).resolve().parent.parent / "logs" / "capability-failures.jsonl"
         p.parent.mkdir(parents=True, exist_ok=True)
         rec = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "action": action,
-               "error": str(err)[:600], "version": (Path(__file__).parent / "VERSION")
-               .read_text(encoding="utf-8").strip() if (Path(__file__).parent / "VERSION").is_file() else "",
+               "error": str(err)[:600], "version": (Path(__file__).resolve().parent.parent / "VERSION")
+               .read_text(encoding="utf-8").strip() if (Path(__file__).resolve().parent.parent / "VERSION").is_file() else "",
                "project": (state or {}).get("folder", "")}
         with p.open("a", encoding="utf-8") as f:
             f.write(_json.dumps(rec, ensure_ascii=False) + "\n")

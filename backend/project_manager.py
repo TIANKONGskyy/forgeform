@@ -1,5 +1,5 @@
 """项目管理器：创建/读取/存档对话组文件夹"""
-import json, shutil, time
+import filecmp, json, os, shutil, tempfile, time
 from pathlib import Path
 from datetime import datetime
 
@@ -16,12 +16,16 @@ def create_project() -> dict:
     folder = PROJECTS_DIR / folder_name
     # 目录名只到「秒」：同一秒内连建两个组会撞名，mkdir(exist_ok=True) 会**静默合并成一个组**
     # （表现为"新建了对话组但内容还在老组里"，轮转也跟着失效）。撞了就加序号，保证是新组。
+    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
     n = 2
-    while folder.exists():
-        folder = PROJECTS_DIR / f"{folder_name}_{n}"
-        n += 1
+    while True:
+        try:
+            folder.mkdir()
+            break
+        except FileExistsError:
+            folder = PROJECTS_DIR / f"{folder_name}_{n}"
+            n += 1
     folder_name = folder.name
-    folder.mkdir(parents=True, exist_ok=True)
     (folder / "candidates").mkdir(exist_ok=True)
 
     state = {
@@ -45,17 +49,35 @@ def create_project() -> dict:
     return state
 
 
+def _atomic_json(path: Path, data):
+    """Replace a complete JSON file only after the new content is written."""
+    name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as f:
+            name = f.name
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(name, path)
+    finally:
+        if name and os.path.exists(name):
+            os.unlink(name)
+
+
 def _write_meta(folder: Path, data: dict):
-    with open(folder / "meta.json", "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    _atomic_json(folder / "meta.json", data)
 
 
 def _read_meta(folder: Path) -> dict:
     try:
         with open(folder / "meta.json", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("项目元数据不是对象")
+        return data
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"项目元数据无法读取：{folder.name}；原文件已保留") from exc
 
 
 def list_projects() -> list[dict]:
@@ -65,7 +87,10 @@ def list_projects() -> list[dict]:
     projects = []
     for folder in sorted(PROJECTS_DIR.iterdir(), reverse=True):
         if folder.is_dir():
-            meta = _read_meta(folder)
+            try:
+                meta = _read_meta(folder)
+            except ValueError:
+                meta = {"phase": "error", "user_prompt": "项目元数据损坏，原文件已保留"}
             # 从 meta 或文件夹名推断状态
             phase = meta.get("phase", "unknown")
             created = meta.get("created", folder.stat().st_mtime)
@@ -93,12 +118,25 @@ def load_project(folder_name: str) -> dict:
     if not folder_name or not str(folder_name).strip():
         print("[pm] load_project 收到空 folder_name → 按新建项目处理")
         return create_project()
-    folder = PROJECTS_DIR / folder_name
+    folder = _project_folder(folder_name)
     if not folder.exists():
         # 文件夹不存在时创建一个新的（返回完整 state）
         return create_project()
     meta = _read_meta(folder)
     conversation = _load_conversation(folder)
+    candidates = _restore_candidates(folder, meta)
+    selected_idx = meta.get("selected_idx", -1)
+    selected_path = ""
+    saved_selected = meta.get("selected")
+    if saved_selected:
+        selected_name = Path(str(saved_selected).replace("\\", "/")).name
+        selected_path = next((p for p in candidates if Path(p).name == selected_name), "")
+    if not selected_path and (saved_selected or "selected" not in meta):
+        selected_path = _get_selected(folder)
+    if selected_path in candidates:
+        selected_idx = candidates.index(selected_path)
+    elif not selected_path or not isinstance(selected_idx, int) or not 0 <= selected_idx < len(candidates):
+        selected_idx = -1
     return {
         "folder": folder_name,
         "path": str(folder),
@@ -106,18 +144,19 @@ def load_project(folder_name: str) -> dict:
         "user_prompt": meta.get("user_prompt", ""),
         "understood": meta.get("understood", ""),
         "conversation": conversation,
-        "candidates": _list_candidates(folder),
-        "selected": _get_selected(folder),
+        "candidates": candidates,
+        "selected": selected_path,
+        "selected_idx": selected_idx,
         "img_stage": meta.get("img_stage", ""),
         "auto_params": meta.get("auto_params") or {},   # 2026-09-22：原先不返回此键
         "quality": meta.get("quality", "高质量"),
         "image_model": meta.get("image_model", ""),
         "model_3d": meta.get("model_3d", ""),
         "req_notes": meta.get("req_notes") or [],       # 需求聊天多轮上下文
-        "base_prompt": meta.get("base_prompt") or meta.get("user_prompt", ""),
+        "base_prompt": meta.get("base_prompt", meta.get("user_prompt", "")),
         "refinements": meta.get("refinements") or [],
-        "glb_path": _get_file(folder, "glb"),
-        "stl_path": _get_file(folder, "stl"),
+        "glb_path": _get_file(folder, "glb") if meta.get("has_glb", True) else "",
+        "stl_path": _get_file(folder, "stl") if meta.get("has_stl", True) else "",
         "stl_size": meta.get("stl_size", 120),
         "pending_rotate": bool(meta.get("pending_rotate")),
         "ref_upload_pending": bool(meta.get("ref_upload_pending")),   # 建模完待轮转（见 rotate_if_finished）
@@ -134,7 +173,7 @@ def load_project(folder_name: str) -> dict:
 
 def save_project(state: dict):
     """保存项目状态到文件夹"""
-    folder = PROJECTS_DIR / state["folder"]
+    folder = _project_folder(state["folder"])
     folder.mkdir(parents=True, exist_ok=True)
 
     meta = state.get("meta", {})
@@ -152,15 +191,12 @@ def save_project(state: dict):
             meta[key] = state[key]
     # 2026-09-22：auto_params（颜色/尺寸/风格/模型）原先不落盘，
     # 重启后丢失 → 细化/生图回退默认值。一并持久化。
-    if state.get("auto_params"):
-        meta["auto_params"] = state["auto_params"]
+    if "auto_params" in state:
+        meta["auto_params"] = state["auto_params"] or {}
     # 需求聊天记录（多轮上下文）：重启后仍能接着聊、总结不丢
-    if state.get("req_notes"):
-        meta["req_notes"] = state["req_notes"]
-    if state.get("base_prompt"):
-        meta["base_prompt"] = state["base_prompt"]
-    if state.get("refinements"):
-        meta["refinements"] = state["refinements"]
+    for key in ("req_notes", "base_prompt", "refinements"):
+        if key in state:
+            meta[key] = state[key]
     # 建模完成待轮转标记：漏了它，重启后这一组就永远不会轮转（模型会一直挂在同组）
     meta["pending_rotate"] = bool(state.get("pending_rotate"))
     meta["ref_upload_pending"] = bool(state.get("ref_upload_pending"))
@@ -180,8 +216,8 @@ def save_project(state: dict):
     #   → 用户看到图了，但模型永远不自动出来（宇凯报的"对话之后没有生成建模"）
     if state.get("candidates") is not None:
         meta["candidates"] = state.get("candidates") or []
-    if state.get("selected"):
-        meta["selected"] = state.get("selected")
+    if "selected" in state:
+        meta["selected"] = state.get("selected") or ""
     if state.get("selected_idx") is not None:
         meta["selected_idx"] = state.get("selected_idx")
 
@@ -197,18 +233,28 @@ def save_project(state: dict):
     # _get_file() 的约定。用 mtime 比对，避免每次保存都重写几 MB。
     for key, ext in (("glb_path", "glb"), ("stl_path", "stl")):
         src = str(state.get(key) or "")
+        if key in state:
+            meta[f"has_{ext}"] = bool(src)
         if not src:
             continue
         sp = Path(src)
         if not sp.is_file() or sp.stat().st_size <= 0:
+            meta[f"has_{ext}"] = False
             continue
         dst = folder / f"model.{ext}"
         try:
-            if (not dst.exists()
-                    or sp.stat().st_mtime > dst.stat().st_mtime
-                    or sp.stat().st_size != dst.stat().st_size):
-                shutil.copy2(sp, dst)
+            if sp.resolve() != dst.resolve() and (not dst.exists() or not filecmp.cmp(sp, dst, shallow=False)):
+                # Do not truncate a prior model if the copy is interrupted.
+                fd, temp_name = tempfile.mkstemp(prefix=f".model-{ext}-", suffix=".tmp", dir=folder)
+                os.close(fd)
+                try:
+                    shutil.copy2(sp, temp_name)
+                    os.replace(temp_name, dst)
+                finally:
+                    if os.path.exists(temp_name):
+                        os.unlink(temp_name)
         except Exception as exc:
+            meta[f"has_{ext}"] = False
             print(f"[pm] 复制 {ext} 到项目目录失败: {type(exc).__name__}: {exc}")
 
     _write_meta(folder, meta)
@@ -220,14 +266,18 @@ def save_project(state: dict):
 def _load_conversation(folder: Path) -> list:
     try:
         with open(folder / "conversation.json", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+            data = json.load(f)
+        if not isinstance(data, list):
+            raise ValueError("对话历史不是列表")
+        return data
+    except FileNotFoundError:
         return []
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"对话历史无法读取：{folder.name}；原文件已保留") from exc
 
 
 def _save_conversation(folder: Path, convos: list):
-    with open(folder / "conversation.json", "w", encoding="utf-8") as f:
-        json.dump(convos, f, ensure_ascii=False, indent=2)
+    _atomic_json(folder / "conversation.json", convos)
 
 
 def _list_candidates(folder: Path) -> list[str]:
@@ -236,6 +286,22 @@ def _list_candidates(folder: Path) -> list[str]:
     if not cand_dir.exists():
         return []
     return sorted([str(p) for p in cand_dir.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")])
+
+
+def _restore_candidates(folder: Path, meta: dict) -> list[str]:
+    """Restore the saved order, without resurrecting discarded candidates."""
+    if not isinstance(meta.get("candidates"), list):
+        return _list_candidates(folder)
+    candidate_dir = folder / "candidates"
+    paths = []
+    for saved in meta["candidates"]:
+        if not isinstance(saved, str) or not saved:
+            continue
+        name = Path(saved.replace("\\", "/")).name
+        candidate = candidate_dir / name
+        if candidate.is_file() and candidate.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+            paths.append(str(candidate))
+    return paths
 
 
 def _get_selected(folder: Path) -> str:
@@ -277,7 +343,18 @@ def save_stl(folder: Path, data: bytes) -> str:
 
 def archive_project(folder_name: str):
     """将项目标记为已完成（归档）"""
-    folder = PROJECTS_DIR / folder_name
+    folder = _project_folder(folder_name)
     meta = _read_meta(folder)
     meta["archived"] = True
     _write_meta(folder, meta)
+
+
+def _project_folder(folder_name: str) -> Path:
+    name = str(folder_name or "")
+    if not name or name in (".", "..") or Path(name).name != name or "/" in name or "\\" in name:
+        raise ValueError("项目名称无效")
+    root = PROJECTS_DIR.resolve()
+    folder = PROJECTS_DIR / name
+    if root not in folder.resolve().parents:
+        raise ValueError("项目目录不在项目库中")
+    return folder

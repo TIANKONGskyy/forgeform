@@ -10,7 +10,7 @@
 
     list_models()            每个模型：键、名字、类型、体积、是否就位、权重路径
     install(key) / delete(key)  单个装、单个删
-    switch(kind, key)        设置默认用的模型（写 config.models.active）
+    switch(kind, key)        设置默认用的模型（与 stages 默认值同步）
     usage()                  已占磁盘、可回收空间
 
 约定
@@ -40,6 +40,16 @@ _PATHS = {
     ("image", "qwen21_ref"): ["diffusion_models/qwen_image_fp8_hq.safetensors"],
 }
 
+# These suites install a known model and may also install shared dependencies.
+_DOWNLOAD_SUITES = {("image", "z_image"): "image", ("3d", "hunyuan_mini"): "direct"}
+
+
+def download_suite(kind: str, key: str) -> str:
+    suite = _DOWNLOAD_SUITES.get((kind, key))
+    if not suite:
+        raise ValueError(f"{kind}/{key} 暂无对应的一键下载方案，请查看 docs/MODELS.md")
+    return suite
+
 
 def _cfg() -> dict:
     return json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
@@ -54,6 +64,7 @@ def _slot(cfg: dict, kind: str, key: str) -> dict:
 
 
 _INCOMPLETE_SUFFIX = (".part", ".incomplete", ".part.json")
+_WEIGHT_SUFFIX = (".safetensors", ".ckpt", ".bin", ".pt", ".pth", ".gguf")
 
 
 def _complete_files(paths: list[Path]) -> tuple[list[Path], bool]:
@@ -64,13 +75,14 @@ def _complete_files(paths: list[Path]) -> tuple[list[Path], bool]:
         if p.is_file():
             if p.name.endswith(_INCOMPLETE_SUFFIX):
                 partial = True
-            else:
+            elif p.stat().st_size > 0:
                 good.append(p)
         elif p.is_dir():
             kids = list(p.rglob("*"))
             if any(k.is_file() and k.name.endswith((".part", ".incomplete")) for k in kids):
                 partial = True
-            real = [k for k in kids if k.is_file() and not k.name.endswith((".part", ".incomplete"))]
+            real = [k for k in kids if k.is_file() and k.name.lower().endswith(_WEIGHT_SUFFIX)
+                    and k.stat().st_size > 0]
             if real:
                 good.append(p)
     return good, partial
@@ -83,36 +95,51 @@ def _gb(p: Path) -> float:
         return 0.0
 
 
+def _comfy_root(cfg: dict) -> Path:
+    """Use the configured local installation; URLs are service endpoints, not paths."""
+    override = os.environ.get("FORGEFORM_COMFY_DIR", "").strip()
+    raw = override or str((cfg.get("paths") or {}).get("comfyui") or "").strip()
+    if raw and not raw.lower().startswith(("http://", "https://")) and "${" not in raw:
+        return Path(raw)
+    return COMFY
+
+
 def _weight_files(cfg: dict, kind: str, key: str) -> list[Path]:
     """这个模型自己占的权重文件。"""
     out: list[Path] = []
-    for rel in _PATHS.get((kind, key), []):
-        p = COMFY / "models" / rel
-        if p.is_file():
-            out.append(p)
+    comfy = _comfy_root(cfg)
+    slot0 = ((cfg.get("models") or {}).get(kind) or {}).get(key) or {}
+    ckpt = str(slot0.get("checkpoint") or "").strip() if isinstance(slot0, dict) else ""
+    # A different file with a familiar model name is not evidence that the
+    # checkpoint selected by this configuration is available to the backend.
+    known_paths = _PATHS.get((kind, key), []) if not ckpt else []
+    for rel in known_paths:
+        p = comfy / "models" / rel
+        for candidate in (p, *(Path(str(p) + suffix) for suffix in _INCOMPLETE_SUFFIX)):
+            if candidate.is_file() and candidate not in out:
+                out.append(candidate)
 
     # 配置里自带 checkpoint（用户自己加的模型、或换过文件名）也要认，
     # 否则「列表里显示已装、删除却说找不到文件」（2026-11-28 实测）
-    slot0 = ((cfg.get("models") or {}).get(kind) or {}).get(key) or {}
-    ckpt = str(slot0.get("checkpoint") or "").strip() if isinstance(slot0, dict) else ""
-    if ckpt:
+    # Checkpoints are filenames, never arbitrary paths from config.
+    if ckpt and Path(ckpt).name == ckpt and "/" not in ckpt and "\\" not in ckpt:
         for sub in ("diffusion_models", "unet", "checkpoints"):
-            cand = COMFY / "models" / sub / ckpt
-            if cand.is_file() and cand not in out:
-                out.append(cand)
+            cand = comfy / "models" / sub / ckpt
+            for candidate in (cand, *(Path(str(cand) + suffix) for suffix in _INCOMPLETE_SUFFIX)):
+                if candidate.is_file() and candidate not in out:
+                    out.append(candidate)
     if kind == "3d":
         # hy3dgen 直连权重：整个模型目录都算它的
         slot = _slot(cfg, kind, key)
         raw = slot.get("path")
         if raw:
-            d = Path(raw)
-            # 只认 hy3dgen 根下的目录，避免误删用户自己的模型
-            try:
-                if d.is_dir() and HY3DGEN in d.parents:
-                    out.append(d)
-            except Exception:
-                pass
-        if key == "hunyuan_mini":
+            d = Path(os.path.expandvars(str(raw))).expanduser()
+            if not d.is_absolute():
+                d = ROOT / d
+            # External paths are valid for discovery; delete() checks ownership.
+            if d.is_dir():
+                out.append(d)
+        if key == "hunyuan_mini" and not raw:
             d = HY3DGEN / "hunyuan3d-2mini"
             if d.is_dir() and d not in out:
                 out.append(d)
@@ -157,7 +184,8 @@ def list_models() -> list[dict]:
 
 def active(kind: str) -> str:
     cfg = _cfg()
-    return str((((cfg.get("models") or {}).get("active") or {}).get(kind)) or "")
+    stage = ((cfg.get("stages") or {}).get(kind) or {}).get("default_model")
+    return str(stage or (((cfg.get("models") or {}).get("active") or {}).get(kind)) or "")
 
 
 def self_active(kind: str) -> str:
@@ -173,11 +201,12 @@ def switch(kind: str, key: str) -> dict:
     if not isinstance((((cfg.get("models") or {}).get(kind)) or {}).get(key), dict):
         raise KeyError(f"没有这个模型：{kind}/{key}")
     good, partial = _complete_files(_weight_files(cfg, kind, key))
-    if not good:
+    if not good or partial:
         raise RuntimeError(
             f"{kind}/{key} 还没装好" + ("（有半成品文件，重新下载即可）" if partial else "（先下载）"))
     models = cfg.setdefault("models", {})
     models.setdefault("active", {})[kind] = key
+    cfg.setdefault("stages", {}).setdefault(kind, {})["default_model"] = key
     _save(cfg)
     return {"ok": True, "kind": kind, "key": key}
 
@@ -188,6 +217,24 @@ def delete(kind: str, key: str) -> dict:
     files = _weight_files(cfg, kind, key)
     if not files:
         return {"ok": False, "error": "没有找到这个模型的权重文件"}
+    # Discovered external installations may be shared by other applications.
+    # Discovery does not transfer ownership to ForgeForm.
+    root = ROOT.resolve()
+    for path in files:
+        resolved_path = path.resolve()
+        if root not in resolved_path.parents or path.is_symlink():
+            return {"ok": False, "error": "权重位于安装目录之外或为链接，不自动删除"}
+    # A checkpoint may be referenced by several model entries. Refuse deletion
+    # if any other entry resolves to the same file or an overlapping directory.
+    resolved = [p.resolve() for p in files]
+    for other_kind in ("image", "3d"):
+        for other_key in ((cfg.get("models") or {}).get(other_kind) or {}):
+            if (other_kind, other_key) == (kind, key):
+                continue
+            for other in _weight_files(cfg, other_kind, other_key):
+                q = other.resolve()
+                if any(p == q or p in q.parents or q in p.parents for p in resolved):
+                    return {"ok": False, "error": f"权重与 {other_kind}/{other_key} 共享，不能单独删除"}
     freed = _size_of(files)
     removed = []
     for p in files:
@@ -195,7 +242,7 @@ def delete(kind: str, key: str) -> dict:
             if p.is_file():
                 p.unlink()
             else:
-                shutil.rmtree(p, ignore_errors=True)
+                shutil.rmtree(p)
             removed.append(str(p))
         except Exception as e:
             return {"ok": False, "error": f"删不掉 {p.name}: {e}", "removed": removed}
@@ -203,11 +250,14 @@ def delete(kind: str, key: str) -> dict:
     if active(kind) == key:
         models = cfg.setdefault("models", {})
         remaining = [k for k in ((cfg.get("models") or {}).get(kind) or {})
-                     if k != key and _weight_files(cfg, kind, k)]
+                     if k != key and _complete_files(_weight_files(cfg, kind, k))[0]
+                     and not _complete_files(_weight_files(cfg, kind, k))[1]]
         if remaining:
             models.setdefault("active", {})[kind] = remaining[0]
+            cfg.setdefault("stages", {}).setdefault(kind, {})["default_model"] = remaining[0]
         else:
             (models.get("active") or {}).pop(kind, None)
+            ((cfg.get("stages") or {}).get(kind) or {}).pop("default_model", None)
         _save(cfg)
     return {"ok": True, "freed_gb": round(freed, 2), "removed": removed}
 
@@ -215,9 +265,15 @@ def delete(kind: str, key: str) -> dict:
 def usable(kind: str) -> str:
     """第一个权重真的就位的模型键；没有就返回空串。"""
     cfg = _cfg()
-    for key in (((cfg.get("models") or {}).get(kind)) or {}):
+    keys = list((((cfg.get("models") or {}).get(kind)) or {}))
+    preferred = str(((cfg.get("stages") or {}).get(kind) or {}).get("default_model")
+                    or (((cfg.get("models") or {}).get("active") or {}).get(kind)) or "")
+    if preferred in keys:
+        keys.remove(preferred)
+        keys.insert(0, preferred)
+    for key in keys:
         good, _partial = _complete_files(_weight_files(cfg, kind, key))
-        if good:
+        if good and not _partial:
             # 3D 还要看目录里有没有真正的模型文件（避免只剩 config.yaml 的残目录）
             if kind == "3d":
                 ok = any(any(q.name.endswith((".safetensors", ".ckpt", ".bin"))

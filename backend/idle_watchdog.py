@@ -62,6 +62,9 @@ def _queue_busy(port: int, timeout: float = 5.0) -> bool | None:
 
 def _free(port: int, timeout: float = 10.0) -> bool:
     """POST /free 让 ComfyUI 卸模型 + 归还显存。"""
+    from .resource_policy import allow_shared_release
+    if not allow_shared_release():
+        return False
     try:
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/free",
@@ -81,6 +84,10 @@ def _loop(ports: list[int], idle_minutes: float, stop: threading.Event,
     freed = False
 
     while not stop.is_set():
+        from .resource_policy import allow_shared_release
+        if not allow_shared_release():
+            stop.wait(POLL_SECONDS)
+            continue
         busy = False
         reachable = False
         for p in ports:
@@ -160,6 +167,10 @@ def start(config: dict) -> threading.Thread | None:
 
     config 用 Pipeline 那份（读 comfyui_ports 和可选的 comfyui_idle.free_after_minutes）。
     """
+    from .resource_policy import allow_shared_release
+    if not allow_shared_release():
+        print("[idle-watchdog] 默认保留共享服务，不启动自动卸载。")
+        return None
     global _thread
     with _lock:
         if _thread is not None and _thread.is_alive():

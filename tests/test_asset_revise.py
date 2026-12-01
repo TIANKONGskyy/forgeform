@@ -40,6 +40,7 @@ def test_revise_regenerates_image_then_mesh(tmp_path, monkeypatch):
         def generate_images(self, prompt, **k):
             calls["images"] += 1
             calls["prompt"] = prompt
+            assert k["reference_image"] == str(tmp_path / "ref.png")
             out = tmp_path / "new.png"
             out.write_bytes(b"png")
             return [FakeResult(str(out))]
@@ -74,3 +75,17 @@ def test_revise_without_source_image_is_friendly(tmp_path, monkeypatch):
     row = A.register(mesh, "mesh", title="无来源")
     ok, msg = O.revise(row["id"], "改一下")
     assert not ok and ("来源图" in msg or "引用" in msg)
+
+
+def test_revise_does_not_rebuild_original_when_edit_fails(tmp_path, monkeypatch):
+    _, ops, row, _ = _mk(tmp_path, monkeypatch)
+    class FakePipeline:
+        def __init__(self, *args, **kwargs): pass
+        def generate_images(self, *args, **kwargs):
+            return [type("Result", (), {"success": False, "error": "edit unavailable"})()]
+        def generate_3d(self, *args, **kwargs):
+            raise AssertionError("must not rebuild the old image")
+    import backend.pipeline as pl
+    monkeypatch.setattr(pl, "Pipeline", FakePipeline)
+    ok, message = ops.revise(row["id"], "把手加粗")
+    assert not ok and "edit unavailable" in message

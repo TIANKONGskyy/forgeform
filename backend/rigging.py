@@ -27,13 +27,15 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tools" / "asset_refine_rig.py"
-PY = os.environ.get("FORGEFORM_PYTHON", r"D:\miniconda3\python.exe")
+PY = os.environ.get("FORGEFORM_PYTHON", sys.executable)
 LOCK = ROOT / "runtime" / "rigging.lock"
 
 
@@ -128,21 +130,27 @@ def bind_model(input_path, output_dir, *, tier="template", template="auto",
             json.dump({"pid": os.getpid(), "job": job}, f)
         env = dict(os.environ)
         env.update(PYTHONPATH="", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
-        proc = subprocess.run(
-            [PY, str(TOOL), "rig", "--mesh", str(src), "--out-dir", str(out_dir),
-             "--tier", tier, "--template", template],
-            capture_output=True, env=env, cwd=str(ROOT), timeout=timeout)
-        log = (proc.stdout or b"").decode("utf-8", "replace") + \
-              (proc.stderr or b"").decode("utf-8", "replace")
-        produced = sorted(
-            [p for p in list(out_dir.glob("*_rigged.glb")) + list(out_dir.rglob("*.glb"))
-             if p.name.endswith("_rig.glb") or p.name.endswith("_rigged.glb")],
-            key=lambda p: p.stat().st_mtime, reverse=True)
-        if not produced:
-            raise RuntimeError(f"绑定没有产出 GLB（退出码 {proc.returncode}）：{log[-400:]}")
-        info = _validate_glb(produced[0])
-        target = out_dir / f"rigged_{job[:12]}.glb"
-        shutil.copy2(produced[0], target)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # Each invocation gets an isolated output directory. A failed process
+        # must never return an older rig from a previous job.
+        with tempfile.TemporaryDirectory(prefix="rig-job-", dir=out_dir) as job_dir:
+            proc = subprocess.run(
+                [PY, str(TOOL), "rig", "--mesh", str(src), "--out-dir", job_dir,
+                 "--tier", tier, "--template", template],
+                capture_output=True, env=env, cwd=str(ROOT), timeout=timeout)
+            log = (proc.stdout or b"").decode("utf-8", "replace") + \
+                  (proc.stderr or b"").decode("utf-8", "replace")
+            if proc.returncode != 0:
+                raise RuntimeError(f"绑定失败（退出码 {proc.returncode}）：{log[-400:]}")
+            produced = sorted(
+                (p for p in Path(job_dir).rglob("*.glb")
+                 if p.name.endswith(("_rig.glb", "_rigged.glb"))),
+                key=lambda p: p.stat().st_mtime, reverse=True)
+            if not produced:
+                raise RuntimeError(f"绑定没有产出 GLB：{log[-400:]}")
+            info = _validate_glb(produced[0])
+            target = out_dir / f"rigged_{job[:12]}.glb"
+            shutil.copy2(produced[0], target)
         return {"ok": True, "path": str(target), "log": log[-2000:], "job": job,
                 "joints": info["joints"], "skins": info["skins"],
                 "seconds": round(time.monotonic() - t0, 1), "tier": tier}

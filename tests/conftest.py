@@ -8,6 +8,7 @@
 """
 import shutil
 from pathlib import Path
+import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
 _CFG = _ROOT / "config.json"
@@ -15,3 +16,13 @@ _EXAMPLE = _ROOT / "config.example.json"
 
 if not _CFG.exists() and _EXAMPLE.exists():
     shutil.copyfile(_EXAMPLE, _CFG)
+
+
+@pytest.fixture(autouse=True)
+def isolated_asset_library(tmp_path, monkeypatch):
+    """Tests must not register, delete or reorder the user's asset library."""
+    from backend import assets
+    root = tmp_path / "assets"
+    monkeypatch.setattr(assets, "ASSETS", root)
+    monkeypatch.setattr(assets, "INDEX", root / "index.json")
+    monkeypatch.setattr(assets, "LOCK", root / ".index.lock")

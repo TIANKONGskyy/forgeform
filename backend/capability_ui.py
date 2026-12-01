@@ -72,6 +72,9 @@ def _free_gpu() -> str:
       主对话流程本来就会在生成前调用 `_release_chat_gpu()`，能力面板绕过了那条路，
       所以这里补一刀。释放是幂等的：没加载就什么也不做。
     """
+    from .resource_policy import allow_shared_release
+    if not allow_shared_release():
+        return "保留共享服务模型"
     notes = []
     try:
         from .pipeline import _release_chat_gpu
@@ -136,7 +139,9 @@ def do_rig(mesh_path, tier, template, progress=None):
 
 def do_paint(mesh_path, image_path, quality, progress=None):
     """贴图：完整档 / 快速档。"""
-    _free_gpu()   # 让出对话模型，避免 OOM（Strata 125B 常驻约 28 GB）
+    if not mesh_path or not image_path or not Path(mesh_path).is_file() or not Path(image_path).is_file():
+        return None, "需要同时提供存在的网格和参考图文件"
+    _free_gpu()   # Only release resources after validating inputs.
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("paint_asset", ROOT / "tools" / "paint_asset.py")
@@ -158,7 +163,9 @@ def do_paint(mesh_path, image_path, quality, progress=None):
 
 def do_refine(image_path, mesh_path, steps, progress=None):
     """精修：Direct3D-V3 512 档 + 自动小壳过滤。"""
-    _free_gpu()   # 让出对话模型，避免 OOM（Strata 125B 常驻约 28 GB）
+    if not image_path or not mesh_path or not Path(image_path).is_file() or not Path(mesh_path).is_file():
+        return None, "精修需要存在的参考图和粗网格文件"
+    _free_gpu()   # Only release resources after validating inputs.
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("ar", ROOT / "tools" / "asset_refine_rig.py")
@@ -178,13 +185,12 @@ def do_refine(image_path, mesh_path, steps, progress=None):
 
 def do_multiview(front, back, left, right, quality, progress=None):
     """多视图：四张**白底原图**直传 2mv（不预遮罩、不归一化）。"""
-    _free_gpu()   # 让出对话模型，避免 OOM（Strata 125B 常驻约 28 GB）
-    from backend.pipeline import Pipeline
-
     views = {"front": front, "back": back, "left": left, "right": right}
-    miss = [k for k, v in views.items() if not v]
+    miss = [k for k, v in views.items() if not v or not Path(v).is_file()]
     if miss:
-        return None, f"缺视图：{miss}（顺序必须 正→背→左→右）"
+        return None, f"缺视图或文件不存在：{miss}（顺序必须 正→背→左→右）"
+    _free_gpu()   # Do not interrupt a model when required inputs are missing.
+    from backend.pipeline import Pipeline
     pipe = Pipeline(str(ROOT / "config.json"))
     t0 = time.time()
     r = pipe.generate_3d_multiview(views, quality_name=str(quality), seed=42,
@@ -250,6 +256,28 @@ def do_motion(bvh_name, advance, progress=None):
         return None, f"✗ 重定向失败：{log[-300:]}"
     line = next((ln.strip() for ln in log.splitlines() if "penetration=" in ln), "")
     return str(out_blend), f"✓ 重定向完成 {time.time()-t0:.0f}s · {line[:120]}"
+
+
+def do_model_motion(mesh_path, action, progress=None):
+    """Add a limited procedural preset to an existing template humanoid GLB."""
+    if not mesh_path:
+        return None, "先选择已绑定人形模板骨架的 GLB。"
+    if not action:
+        return None, "请指定走路、跑步、挥手、鞠躬或待机。"
+    from . import template_motion
+    try:
+        result = template_motion.animate(str(mesh_path), str(_out_dir("motion")), str(action))
+    except (ValueError, RuntimeError, OSError) as exc:
+        return None, str(exc)
+    quality = result.get("quality") or {}
+    if not quality.get("checked"):
+        detail = "网格过小或诊断缺失，未做拉伸筛查。"
+    else:
+        fraction = float(quality.get("max_fraction") or 0)
+        detail = f"已抽查网格拉伸，最差帧 {fraction:.2%} 的边超过原长两倍。"
+        if quality.get("unchecked_meshes"):
+            detail += "部分小网格未参与筛查。"
+    return result["path"], "已对人形模板骨架应用程序化动作。" + detail + "仍需人工检查动作质量。"
 
 
 # ───────────────────────── UI ─────────────────────────
@@ -371,7 +399,21 @@ def render():
 
             # ⑤ 动画
             with gr.Tab("⑤ 动画（BVH 重定向）"):
-                gr.Markdown("把公开 mocap 动作重定向到内置 52 骨人形骨架。**纯 CPU**，约 10 秒。")
+                gr.Markdown("当前模型动作：仅支持铸想人形模板绑骨的 GLB，动作是程序化预设。")
+                mo_mesh = gr.File(label="已绑人形模板骨架的 GLB", type="filepath", file_types=[".glb"])
+                mo_preset = gr.Dropdown(["walk", "run", "wave", "bow", "idle"], value="walk", label="动作预设")
+                mo_model_btn = gr.Button("为这个模型生成动作")
+                mo_model_file = gr.File(label="动画 GLB")
+                mo_model_log = gr.Markdown("")
+                def _model_motion(mesh, preset):
+                    path, msg = do_model_motion(mesh, preset)
+                    if path:
+                        _register_asset(path, "motion", {"preset": preset}, _glb_metrics(path))
+                    return path, msg
+                mo_model_btn.click(_model_motion, inputs=[mo_mesh, mo_preset], outputs=[mo_model_file, mo_model_log],
+                                   api_name="cap_model_motion")
+                gr.Markdown("生成独立的内置 52 骨人形动作工程，**不会应用到当前模型**。"
+                            "已有预制动作时直接交付；其他动作需重定向。")
                 with gr.Row():
                     mo_bvh = gr.Dropdown(bvh_choices, value=bvh_choices[0] if bvh_choices else None,
                                          label="动作（BVH）")
@@ -391,9 +433,7 @@ def render():
 
             # ⑥ 我的资产
             with gr.Tab("⑥ 我的资产"):
-                gr.Markdown("所有能力的产物都在这里。按类型 / 时间排列，"
-                            "超容量会自动淘汰最旧的（默认 8 GB，"
-                            "可用环境变量 `FORGEFORM_ASSET_MAX_BYTES` 改）。")
+                gr.Markdown("所有能力的产物都在这里，按类型和时间排列。")
                 asset_html = gr.HTML(_asset_html())
                 with gr.Row():
                     asset_refresh = gr.Button("🔄 刷新", size="sm")

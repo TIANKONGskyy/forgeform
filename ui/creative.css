@@ -398,3 +398,13 @@ body[data-ff-theme="light"] .ast-card{background:#fff!important;border-color:#d7
  .asset-col{order:2!important;flex:1 1 100%!important;max-width:100%!important}
  .asset-col .ast-list{max-height:170px!important}
 }
+
+/* Keep the primary workflow first and all tools reachable on narrow screens. */
+@media (max-width: 850px) {
+  .main-wrap { display: flex !important; flex-direction: column !important; }
+  .chat-col { order: 0; width: 100% !important; }
+  .side-col { order: 1; width: 100% !important; }
+  .asset-col { order: 2; width: 100% !important; max-width: none !important; }
+  #history_dd { flex: 1 1 160px !important; }
+  .navbar { flex-wrap: wrap !important; }
+}

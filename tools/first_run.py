@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -29,7 +30,9 @@ PY = sys.executable
 
 def _run(args: list[str], timeout: int = 7200) -> int:
     print("  → " + " ".join(args[1:]), flush=True)
-    p = subprocess.run([PY] + args, cwd=str(ROOT), timeout=timeout)
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    p = subprocess.run([PY] + args, cwd=str(ROOT), timeout=timeout, env=env)
     return p.returncode
 
 
@@ -62,7 +65,12 @@ def main() -> int:
 
     # 1. 环境
     print("[1/3] 环境自检")
-    _run(["tools/doctor.py", "--fix"], timeout=900)
+    doctor_args = ["tools/doctor.py"]
+    if not ns.dry_run:
+        doctor_args.append("--fix")
+    doctor_code = _run(doctor_args, timeout=900)
+    if doctor_code:
+        print(f"  环境检查发现问题或未完成（退出码 {doctor_code}），请查看上方详情。")
 
     mesh, image = _has_mesh(), _has_image()
     print(f"      建模权重：{'已就位' if mesh else '缺'} · 出图模型：{'已就位' if image else '缺'}")
@@ -108,8 +116,18 @@ def main() -> int:
             print(f"\n  ✗ {suite} 没装完（退出码 {code}）。把上面的报错发给我。")
             return code
 
+    missing = []
+    if "direct" in plan and not _has_mesh():
+        missing.append("建模权重")
+    if "image" in plan and not _has_image():
+        missing.append("出图模型")
+    if missing:
+        print("\n安装程序已结束，但复检未发现：" + "、".join(missing) + "。请检查配置与下载日志。")
+        return 1
+
     print("\n复检：")
-    _run(["tools/capability_doctor.py"], timeout=600)
+    if _run(["tools/capability_doctor.py"], timeout=600):
+        print("  能力检查未完成，请查看上方详情。")
 
     print("\n装好了。启动：")
     print("    python app.py")
@@ -118,4 +136,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     raise SystemExit(main())

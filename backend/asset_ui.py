@@ -12,9 +12,11 @@
 """
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 KIND_META = {
+    "image": ("图片", "▧", "#38bdf8"),
     "mesh": ("模型", "◇", "#8b5cf6"),
     "multiview": ("多视图", "◈", "#06b6d4"),
     "refined": ("精修", "✦", "#f59e0b"),
@@ -76,7 +78,7 @@ def sidebar_html(limit: int = 40) -> str:
         items.append(
             f'<div class="ast-item" style="--k:{color}">'
             f'<span class="ast-glyph">{glyph}</span>'
-            f'<span class="ast-body"><span class="ast-name">{r.get("title") or "未命名"}</span>'
+            f'<span class="ast-body"><span class="ast-name">{html.escape(str(r.get("title") or "未命名"))}</span>'
             f'<span class="ast-meta">{label} · {_size(r.get("bytes"))}'
             f'{" · " + metric if metric else ""}</span></span></div>')
     return head + '<div class="ast-list">' + "".join(items) + "</div>"
@@ -100,10 +102,10 @@ def page_html(limit: int = 200) -> str:
             cards.append(
                 f'<div class="ast-card" style="--k:{color}">'
                 f'<div class="ast-card-top"><span class="ast-glyph">{glyph}</span>'
-                f'<span class="ast-card-name">{r.get("title") or "未命名"}</span></div>'
+                f'<span class="ast-card-name">{html.escape(str(r.get("title") or "未命名"))}</span></div>'
                 f'<div class="ast-card-meta">{_size(r.get("bytes"))}'
                 f'{" · " + metric if metric else ""}</div>'
-                f'<div class="ast-card-time">{r.get("created")}</div></div>')
+                f'<div class="ast-card-time">{html.escape(str(r.get("created") or ""))}</div></div>')
         out.append(f'<section class="ast-group"><h3><span style="--k:{color}">{glyph}</span>'
                    f'{label}<em>{len(items)}</em></h3>'
                    f'<div class="ast-grid">{"".join(cards)}</div></section>')

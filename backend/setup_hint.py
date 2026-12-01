@@ -28,7 +28,16 @@ def _hy3dgen_ok(cfg: dict) -> bool:
     p = slot.get("path") if isinstance(slot, dict) else None
     if not p:
         return False
-    return (Path(p) / "config.json").is_file() or (Path(p) / "model.fp16.safetensors").is_file()
+    root = Path(os.path.expandvars(str(p))).expanduser()
+    if not root.is_absolute():
+        root = ROOT / root
+    if not root.is_dir():
+        return False
+    files = [f for f in root.rglob("*") if f.is_file()]
+    if any(f.name.endswith((".part", ".incomplete", ".part.json")) for f in files):
+        return False
+    return any(f.name.lower().endswith((".safetensors", ".ckpt", ".bin", ".pt", ".pth"))
+               and f.stat().st_size > 0 for f in files)
 
 
 def _image_ok(cfg: dict) -> bool:
@@ -37,16 +46,21 @@ def _image_ok(cfg: dict) -> bool:
     comfy = str(paths.get("comfyui") or "")
     if not comfy or "${" in comfy:
         return False
-    base = Path(comfy) / "models"
+    base = Path(os.path.expandvars(comfy)).expanduser()
+    if not base.is_absolute():
+        base = ROOT / base
+    base = base / "models"
     img = ((cfg.get("models") or {}).get("image") or {})
     for _key, slot in img.items():
         if not isinstance(slot, dict):
             continue
         ckpt = str(slot.get("checkpoint") or "").strip()
-        if not ckpt:
+        if not ckpt or Path(ckpt).name != ckpt or "/" in ckpt or "\\" in ckpt:
             continue
         for sub in ("diffusion_models", "unet", "checkpoints", "clip"):
-            if (base / sub / ckpt).is_file():
+            weight = base / sub / ckpt
+            if weight.is_file() and weight.stat().st_size > 0 and not any(
+                    Path(str(weight) + s).is_file() for s in (".part", ".incomplete", ".part.json")):
                 return True
     return False
 

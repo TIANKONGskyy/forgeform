@@ -20,12 +20,12 @@ metadata:
 | 上色 / 贴图 | 对话说「上个色」（要参考图） | 8–20 min | Paint PBR |
 | 绑骨骼 | 对话说「给它绑骨骼」 | ~40 s | 无（模板档纯 CPU） |
 | 绑语义骨（含手指） | 说「用 RigAnything 绑骨骼」 | ~50 s | RigAnything 2.2 GB |
-| 加动作 | 说「做个走路动画 / 让它跑起来 / 挥手」 | ~15 s | 无（纯 CPU） |
+| 加动作 | 对已绑定的模板人形 GLB 尝试走路 / 挥手等预设 | 视模型而定 | Blender；仅限支持的骨架，结果须检查 |
 | 导出打印 | 点「导出 STL」，自动水密化+缩放+贴地 | 2–5 s | 无 |
 | 看所有产物 | 「🛠 能力工作台 → ⑥ 我的资产」 | — | 无 |
 | 环境坏了 | `python tools/doctor.py` / `python tools/report.py` | 秒级 | 无 |
 
-**产品入口只有一处**：对话、界面按钮、CLI 都调用同一套函数，所以任何一条路跑通即代表全部可用。
+对话、界面按钮和 CLI 的接线及依赖可能不同；每条入口须单独验证。预烘焙动作包不等于已应用于用户模型。
 
 ## 判断用户想要哪条路
 
@@ -48,7 +48,7 @@ from backend.pipeline import Pipeline
 from backend import rigging, assets
 
 pipe = Pipeline("config.json")
-pipe.generate_3d("front.png", quality_name="高质量")                  # 单图
+pipe.generate_3d(model_key="<已安装模型键>", image_path="front.png", quality_name="高质量")
 pipe.generate_3d_multiview({"front": "f.png", "back": "b.png",
                             "left": "l.png", "right": "r.png"})       # 多视图
 rigging.bind_model("model.glb", "out/", tier="template")             # 骨骼（CPU）

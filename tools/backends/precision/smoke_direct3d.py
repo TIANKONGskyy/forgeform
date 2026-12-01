@@ -37,7 +37,7 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-REPO = Path(r"D:\AI-Workshop\work\feiji_precision_vh\Direct3D-V3")
+REPO = Path(os.environ.get("FORGEFORM_D3V3_SOURCE", r"D:\AI-Workshop\work\feiji_precision_vh\Direct3D-V3"))
 WEIGHTS = Path(os.environ.get("FORGEFORM_D3V3_WEIGHTS")
                or (Path(__file__).resolve().parents[3] / "work" / "research" / "precision" / "weights" / "Direct3D-V3"))
 

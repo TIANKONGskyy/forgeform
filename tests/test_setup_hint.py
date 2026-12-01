@@ -13,6 +13,7 @@ def test_setup_hint_empty_when_models_present(tmp_path, monkeypatch):
     mesh = tmp_path / "mesh"
     mesh.mkdir()
     (mesh / "config.json").write_text("{}", encoding="utf-8")
+    (mesh / "model.fp16.safetensors").write_bytes(b"x")
     cfg = {
         "paths": {"comfyui": str(comfy)},
         "models": {
@@ -57,6 +58,19 @@ def test_setup_hint_mesh_only(tmp_path, monkeypatch):
     assert "first_run.py" in html
     assert "--with-image" in html
 
+
+def test_setup_hint_rejects_config_only_or_partial_model(tmp_path, monkeypatch):
+    from backend import setup_hint
+    monkeypatch.setattr(setup_hint, "ROOT", tmp_path)
+    mesh = tmp_path / "mesh"
+    mesh.mkdir()
+    (mesh / "config.json").write_text("{}", encoding="utf-8")
+    cfg = {"models": {"3d": {"hunyuan_mini": {"path": "mesh"}}}}
+    assert not setup_hint._hy3dgen_ok(cfg)
+    (mesh / "model.safetensors").write_bytes(b"weights")
+    (mesh / "model.safetensors.part").write_bytes(b"partial")
+    assert not setup_hint._hy3dgen_ok(cfg)
+
 def test_first_run_dry_run_is_safe():
     """--dry-run 只体检，不下载（真 roo() 下跑一遍，只看退出码与关键字）。"""
     import subprocess
@@ -69,3 +83,29 @@ def test_first_run_dry_run_is_safe():
     assert p.returncode == 0, out[-400:]
     # 机器上已装好 → 直接提示启动；没装 → 列计划并标 dry-run
     assert ("已经装好了" in out) or ("dry-run" in out and "direct" in out)
+
+
+def test_first_run_dry_run_never_requests_fix_or_install(monkeypatch):
+    import sys
+    from tools import first_run
+
+    calls = []
+    monkeypatch.setattr(sys, "argv", ["first_run.py", "--dry-run", "--with-image"])
+    monkeypatch.setattr(first_run, "_run", lambda args, timeout=7200: calls.append(args) or 0)
+    monkeypatch.setattr(first_run, "_has_mesh", lambda: False)
+    monkeypatch.setattr(first_run, "_has_image", lambda: False)
+
+    assert first_run.main() == 0
+    assert calls == [["tools/doctor.py"]]
+
+
+def test_first_run_does_not_claim_success_without_downloaded_weights(monkeypatch, capsys):
+    import sys
+    from tools import first_run
+
+    monkeypatch.setattr(sys, "argv", ["first_run.py", "--yes"])
+    monkeypatch.setattr(first_run, "_run", lambda args, timeout=7200: 0)
+    monkeypatch.setattr(first_run, "_has_mesh", lambda: False)
+    monkeypatch.setattr(first_run, "_has_image", lambda: False)
+    assert first_run.main() == 1
+    assert "复检未发现" in capsys.readouterr().out

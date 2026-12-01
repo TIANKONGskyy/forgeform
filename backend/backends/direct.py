@@ -609,6 +609,19 @@ class DirectBackend:
         loader = str(cfg.get("loader") or (plugin.loader if plugin else "") or
                      "hy3dgen.shapegen.Hunyuan3DDiTFlowMatchingPipeline")
 
+        if loader.startswith("hy3dgen.") and Path(str(ref)).is_dir():
+            from ..runtime_compat import find_legacy_3d_python, legacy_dinov2_mismatch
+            subfolder = str(opts.get("subfolder") or "hunyuan3d-dit-v2-0")
+            checkpoint = Path(str(ref)) / subfolder / "model.fp16.safetensors"
+            reason = legacy_dinov2_mismatch(checkpoint)
+            if reason:
+                if os.environ.get("FORGEFORM_3D_WORKER") == "1":
+                    raise RuntimeError(reason)
+                interpreter = find_legacy_3d_python(self.config)
+                if not interpreter:
+                    raise RuntimeError(reason + " 未检测到兼容的 Python 环境。")
+                return self._run_3d_in_worker(interpreter, params)
+
         img_path = params.get("image_path") or ""
         if not img_path or not Path(img_path).exists():
             raise FileNotFoundError(f"输入图片不存在: {img_path}")
@@ -688,6 +701,38 @@ class DirectBackend:
         self._log(f"[direct] 3D 完成 {round(time.time()-t0,1)}s "
                   f"faces={len(mesh.faces):,} → {name}")
         return [path]
+
+    def _run_3d_in_worker(self, interpreter: str, params: dict) -> list[Path]:
+        """Use a separately probed runtime without changing either environment."""
+        import json
+        import subprocess
+
+        root = Path(__file__).resolve().parents[2]
+        env = os.environ.copy()
+        env.update(FORGEFORM_3D_WORKER="1", PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
+                   HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+        env["PYTHONPATH"] = str(root) + os.pathsep + env.get("PYTHONPATH", "")
+        self._log(f"[direct] 当前运行时不兼容，使用已探测的独立建模环境: {interpreter}")
+        try:
+            result = subprocess.run([interpreter, "-m", "backend.backends.mesh_worker"],
+                                    input=json.dumps({"config": self.config, "params": params}, ensure_ascii=False),
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    cwd=str(root), env=env, timeout=1800,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("独立建模进程超时，未返回模型") from exc
+        marker = "FORGEFORM_WORKER_RESULT "
+        lines = [line for line in result.stdout.splitlines() if line.startswith(marker)]
+        if result.returncode or not lines:
+            raise RuntimeError(f"独立建模进程失败（退出码 {result.returncode}）：{result.stderr[-1200:]}")
+        try:
+            paths = [Path(p) for p in json.loads(lines[-1][len(marker):])]
+            target = (self.out_root / "3d").resolve()
+            if not paths or any(not p.is_file() or target not in p.resolve().parents for p in paths):
+                raise ValueError("产物不在任务输出目录或不存在")
+            return paths
+        except (TypeError, ValueError, OSError) as exc:
+            raise RuntimeError(f"独立建模进程返回无效产物：{exc}") from exc
 
     # ── 生命周期 ──────────────────────────────────────────────
     def close(self) -> None:

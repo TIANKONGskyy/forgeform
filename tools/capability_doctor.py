@@ -70,15 +70,20 @@ def _nodes(names: list[str]) -> tuple[bool, list[str]]:
 def check_motion() -> dict:
     from tools.backends import resolve
 
+    blender = Path(os.environ.get("FORGEFORM_BLENDER") or shutil.which("blender") or r"D:\tools\blender\blender-4.2.23-windows-x64\blender.exe")
+    worker = ROOT / "tools" / "backends" / "motion" / "template_motion.py"
+    if blender.is_file() and worker.is_file():
+        return {"state": "partial", "detail": "人形模板骨架可尝试程序化动作；需要已蒙皮 GLB，非通用重定向",
+                "fix": "在能力台选择人形模板 GLB 和动作；效果与变形需人工检查"}
     lib = resolve("motion/retarget_lib.py")
     baked_dir = RESEARCH / "motion" / "actions"
     baked = sorted(baked_dir.glob("*.blend")) if baked_dir.is_dir() else []
     blend = RESEARCH / "motion" / "人物_BVH步态_重定向.blend"
     if baked:
-        return {"state": "ready", "detail": f"{len(baked)} 个预烘焙动作（52 骨）",
-                "fix": ""}
+        return {"state": "partial", "detail": f"{len(baked)} 个独立预烘焙动作包；尚不能应用到当前模型",
+                "fix": "当前模型的动作重定向尚未接通；可在能力工作台使用独立动作包"}
     if lib and blend.is_file():
-        return {"state": "ready", "detail": "现场重定向（基础骨架工程 + BVH）", "fix": ""}
+        return {"state": "partial", "detail": "可对内置骨架进行现场重定向；不支持当前模型", "fix": "当前模型的动作重定向尚未接通"}
     return {"state": "blocked", "detail": "既无预烘焙动作包，也无基础骨架工程",
             "fix": "放 5 个动作 .blend 到 work/research/motion/actions/，"
                    "或提供 人物_BVH步态_重定向.blend"}
@@ -88,7 +93,7 @@ def check_rig() -> dict:
     from tools.backends import resolve
 
     tmpl = resolve("rig/auto_rig.py")
-    blender = Path(r"D:\tools\blender\blender-4.2.23-windows-x64\blender.exe")
+    blender = Path(os.environ.get("FORGEFORM_BLENDER") or shutil.which("blender") or r"D:\tools\blender\blender-4.2.23-windows-x64\blender.exe")
     if tmpl and blender.is_file():
         return {"state": "ready", "detail": "模板骨架（纯 CPU，实测 53 s / 14 关节）", "fix": ""}
     bad = []
@@ -125,11 +130,11 @@ def check_refine() -> dict:
     from tools.backends import resolve
 
     script = resolve("precision/smoke_direct3d.py")
-    weights = RESEARCH / "precision" / "weights" / "Direct3D-V3"
+    weights = Path(os.environ.get("FORGEFORM_D3V3_WEIGHTS") or (RESEARCH / "precision" / "weights" / "Direct3D-V3"))
     has_w = (weights / "shape_transformers_512" / "model.safetensors").is_file()
-    has_src = Path(r"D:\AI-Workshop\work\feiji_precision_vh\Direct3D-V3").is_dir()
+    has_src = Path(os.environ.get("FORGEFORM_D3V3_SOURCE", r"D:\AI-Workshop\work\feiji_precision_vh\Direct3D-V3")).is_dir()
     if script and has_w and has_src:
-        return {"state": "ready", "detail": "脚本 + 权重 + Direct3D 源码齐", "fix": ""}
+        return {"state": "partial", "detail": "脚本、权重和源码已找到；CUDA 扩展及推理尚需验证", "fix": "运行精修端到端测试并检查 CUDA 扩展"}
     bad = []
     if not script:
         bad.append("缺 tools/backends/precision/smoke_direct3d.py")
@@ -148,9 +153,12 @@ def check_multiview() -> dict:
     ok, missing = _nodes(["[Comfy3D] Hunyuan3D V2 ShapeGen MV"])
     mv_weights = COMFY / "custom_nodes" / "ComfyUI-3D-Pack-main" / "Checkpoints" / "Diffusers" / "tencent" / "Hunyuan3D-2mv"
     if ok:
-        return {"state": "ready" if mv_weights.is_dir() else "partial",
-                "detail": "2mv 节点在" + ("" if mv_weights.is_dir() else "，但缺 2mv 权重"),
-                "fix": "" if mv_weights.is_dir() else "下载 Hunyuan3D-2mv 权重（约 4.7 GB）"}
+        # An empty or interrupted directory is not a usable model.
+        weights = list(mv_weights.rglob("*.safetensors")) + list(mv_weights.rglob("*.bin")) if mv_weights.is_dir() else []
+        complete = any(p.is_file() and p.stat().st_size > 0 for p in weights)
+        return {"state": "partial",
+                "detail": "2mv 节点在" + ("，发现权重；仍需推理验证" if complete else "，但缺有效 2mv 权重"),
+                "fix": "运行多视图端到端测试" if complete else "下载 Hunyuan3D-2mv 权重（约 4.7 GB）"}
     return {"state": "blocked", "detail": "缺 2mv 节点（3D-Pack）", "fix": "装 ComfyUI-3D-Pack"}
 
 

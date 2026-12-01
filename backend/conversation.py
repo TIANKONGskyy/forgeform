@@ -20,6 +20,10 @@ def _free_tuned_for_gpu_work(what: str = "生成") -> None:
     **绕过**了执行器 —— 于是微调模型一直占着 11GB，ComfyUI 只剩几 GB 可用，
     跑着跑着就超时（实测：高清重绘 600s 超时、3D 建模 1200s 超时，而之前是 86s 出模型）。
     """
+    from .resource_policy import allow_shared_release
+    if not allow_shared_release():
+        print(f"[DSH] 保留共享模型（{what}可能需要额外显存）", flush=True)
+        return
     try:
         if agent.unload_tuned():
             print(f"[DSH] 已让出微调模型显存（{what}需要）", flush=True)
@@ -1279,7 +1283,12 @@ class ConversationManager:
                 for result in stage_results:
                     if result.success and result.output_path and Path(result.output_path).exists():
                         img_bytes = Path(result.output_path).read_bytes()
-                        cand_paths.append(pm.save_candidate_image(Path(state["path"]), img_bytes, len(cand_paths)))
+                        candidate = pm.save_candidate_image(Path(state["path"]), img_bytes, len(cand_paths))
+                        cand_paths.append(candidate)
+                        from .asset_ops import register_image
+                        register_image(candidate, source="reference_generation",
+                                       params={"project": state.get("folder", ""),
+                                               "prompt": zh_prompt, "reference_image": _ref})
                     else:
                         print(f"[DSH] 参考图生图失败: success={result.success}")
             except Exception as e:
@@ -1297,8 +1306,11 @@ class ConversationManager:
             try: pm.save_selected_image(Path(state["path"]), Path(cand_paths[0]).read_bytes())
             except Exception: pass
             pm.save_project(state)
+            edit_mode = (getattr(stage_results[0], "metadata", None) or {}).get("edit_mode")
+            edit_label = ("SDXL 图生图近似重绘，未指定细节可能变化" if edit_mode == "sdxl_img2img"
+                          else "Qwen-Image-2.1")
             return {"project": state,
-                    "reply": "✅ 参考图生成完毕（Qwen-Image-2.1）。点「🧊 生成建模」按这张图做 3D 摆件。",
+                    "reply": f"✅ 参考图生成完毕（{edit_label}）。点「🧊 生成建模」按这张图做 3D 摆件。",
                     "images": cand_paths}
 
         # —— 非参考图走原来的"基句+颜色/风格注入→扩写+英译"链路 ——
@@ -1424,6 +1436,10 @@ class ConversationManager:
                     img_bytes = Path(result.output_path).read_bytes()
                     path_str = pm.save_candidate_image(Path(state["path"]), img_bytes, len(cand_paths))
                     cand_paths.append(path_str)
+                    from .asset_ops import register_image
+                    register_image(path_str, source="conversation_generation",
+                                   params={"project": state.get("folder", ""),
+                                           "prompt": zh_prompt})
                 else:
                     print(f"[DSH] 生图失败: success={result.success} path={result.output_path}")
             # 2026-11-15：本次真实耗时进本机滚动窗口（侧栏/进度环之后就用它当基准）
@@ -1715,6 +1731,8 @@ class ConversationManager:
                         stl_path = pm.save_stl(Path(state["path"]), stl_bytes)
                         state["stl_path"] = stl_path
                         stl_note = f"✅ STL 已自动导出（{size}mm，{len(stl_bytes)/1024/1024:.1f}MB）"
+                        if (getattr(stl_result, "metadata", None) or {}).get("base_added"):
+                            stl_note += "；已添加平底座，形状与 GLB 有差异"
                     else:
                         stl_note = "⚠️ STL 自动导出失败，可在侧边栏手动导出"
                 except Exception as e:
@@ -1846,21 +1864,26 @@ class ConversationManager:
                 # 不给路径，用户根本拿不到文件（2026-09-23 宇凯反馈"点了没转"的真身 ✗）
                 dims = ""
                 faces = 0
+                water_note = "水密状态未验证"
                 try:
                     import trimesh as _tm
                     _m = _tm.load(stl_path, force="mesh")
                     _b = _m.extents
                     dims = f"{_b[0]:.1f} × {_b[1]:.1f} × {_b[2]:.1f} mm"
                     faces = len(_m.faces)
+                    water_note = "水密" if _m.is_watertight else "非水密，需修复"
                 except Exception:
                     pass
+                base_note = ("  • 已添加平底座，形状与 GLB 有差异\n"
+                             if (getattr(result, "metadata", None) or {}).get("base_added") else "")
                 reply = (
-                    f"✅ **STL 已导出**（可以直接拿去切片打印）\n\n"
+                    f"✅ **STL 已导出**（请在切片软件中检查）\n\n"
                     f"  • 文件：`{stl_path}`\n"
                     f"  • 大小：{size_mb:.2f} MB" + (f"｜{faces} 面" if faces else "") + "\n"
                     + (f"  • 实际外形：{dims}（最长边已缩放到 {size} mm）\n" if dims else
                        f"  • 打印尺寸：最长边 {size} mm\n")
-                    + f"  • 底面已落 Z=0、水密单体，支撑/自适应层高校验见 Bambu\n\n"
+                    + f"  • {water_note}；请检查底面、薄壁、悬空和支撑\n"
+                    + base_note + "\n"
                     "要在界面里下载，看进度条下方那个文件卡片；或直接说「打开Bambu Studio」。"
                 )
                 return {"project": state, "reply": reply, "images": [],

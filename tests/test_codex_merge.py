@@ -174,7 +174,7 @@ def test_riganything_tier_dispatches_to_its_own_runner(tmp_path: Path, monkeypat
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_asset_refine_rig", r"D:\ForgeForm-oss\tools\asset_refine_rig.py")
+        "ff_asset_refine_rig", str(Path(__file__).resolve().parents[1] / "tools/asset_refine_rig.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -242,7 +242,7 @@ def test_paint_workflow_shape_and_fast_mode():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_paint_asset", r"D:\ForgeForm-oss\tools\paint_asset.py")
+        "ff_paint_asset", str(Path(__file__).resolve().parents[1] / "tools/paint_asset.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -264,7 +264,7 @@ def test_paint_rejects_small_view_and_missing_files(tmp_path: Path):
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_paint_asset2", r"D:\ForgeForm-oss\tools\paint_asset.py")
+        "ff_paint_asset2", str(Path(__file__).resolve().parents[1] / "tools/paint_asset.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -284,7 +284,7 @@ def test_refine_accepts_str_out_and_reports_debris(tmp_path: Path, monkeypatch):
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_ar2", r"D:\ForgeForm-oss\tools\asset_refine_rig.py")
+        "ff_ar2", str(Path(__file__).resolve().parents[1] / "tools/asset_refine_rig.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -388,7 +388,7 @@ def test_gallery_collector_lists_every_generation_path():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_gallery", r"D:\ForgeForm-oss\tools\collect_gallery.py")
+        "ff_gallery", str(Path(__file__).resolve().parents[1] / "tools/collect_gallery.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -462,7 +462,7 @@ def test_doctor_checks_shape():
     """体检每项必须有 name/ok/detail/fix —— 界面与上报都依赖这个结构。"""
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("ff_doctor", r"D:\ForgeForm-oss\tools\doctor.py")
+    spec = importlib.util.spec_from_file_location("ff_doctor", str(Path(__file__).resolve().parents[1] / "tools/doctor.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -482,7 +482,7 @@ def test_report_redacts_secrets(tmp_path: Path):
     import json as _json
     import zipfile
 
-    spec = importlib.util.spec_from_file_location("ff_doctor2", r"D:\ForgeForm-oss\tools\doctor.py")
+    spec = importlib.util.spec_from_file_location("ff_doctor2", str(Path(__file__).resolve().parents[1] / "tools/doctor.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -557,7 +557,7 @@ def test_inventory_tool_lists_generation_paths():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_inv", r"D:\ForgeForm-oss\tools\inventory_models.py")
+        "ff_inv", str(Path(__file__).resolve().parents[1] / "tools/inventory_models.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -572,7 +572,7 @@ def test_downloader_parallel_and_range(tmp_path: Path):
     import importlib.util
     import sys as _sys
 
-    _sys.path.insert(0, r"D:\ForgeForm-oss\tools")
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
     from backend import downloader
     from tools import test_dl_server
 
@@ -625,7 +625,7 @@ def test_bootstrap_plan_covers_suites():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_boot", r"D:\ForgeForm-oss\tools\bootstrap_models.py")
+        "ff_boot", str(Path(__file__).resolve().parents[1] / "tools/bootstrap_models.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -639,9 +639,12 @@ def test_bootstrap_plan_covers_suites():
 
 # ────────────────── 2026-11-27 产物库与界面精简 ──────────────────
 
-def test_asset_ui_renders_three_views():
+def test_asset_ui_renders_three_views(tmp_path):
     """产物库要能渲染：左列（紧凑）、整页（分组卡片）、下拉选项。"""
-    from backend import asset_ui
+    from backend import asset_ui, assets
+    image = tmp_path / "reference.png"
+    image.write_bytes(b"test image")
+    assets.register(image, "image")
 
     side = asset_ui.sidebar_html()
     assert "产物库" in side
@@ -653,7 +656,8 @@ def test_asset_ui_renders_three_views():
     opts = asset_ui.choices()
     assert isinstance(opts, list)
     for o in opts[:3]:
-        assert len(o) == 2 and o[1].lower().endswith((".glb", ".stl", ".blend"))
+        assert len(o) == 2 and o[1].lower().endswith((".glb", ".stl", ".blend", ".png", ".jpg", ".jpeg", ".webp"))
+    assert any(o[1].lower().endswith(".png") for o in opts)
 
 
 def test_app_layout_has_asset_column_and_no_cultural_lab():
@@ -677,7 +681,7 @@ def test_doctor_treats_placeholder_comfyui_as_unconfigured(tmp_path: Path, monke
     """config.example.json 里的 ${COMFYUI_DIR} 是占位符，不能报成"目录不存在"。"""
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("ff_doc3", r"D:\ForgeForm-oss\tools\doctor.py")
+    spec = importlib.util.spec_from_file_location("ff_doc3", str(Path(__file__).resolve().parents[1] / "tools/doctor.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -725,7 +729,7 @@ def test_refine_reports_missing_weights_clearly(tmp_path: Path):
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_ar3", r"D:\ForgeForm-oss\tools\asset_refine_rig.py")
+        "ff_ar3", str(Path(__file__).resolve().parents[1] / "tools/asset_refine_rig.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -772,7 +776,7 @@ def test_capability_doctor_reports_all_five():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_capdoc", r"D:\ForgeForm-oss\tools\capability_doctor.py")
+        "ff_capdoc", str(Path(__file__).resolve().parents[1] / "tools/capability_doctor.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -785,8 +789,8 @@ def test_capability_doctor_reports_all_five():
         assert "detail" in r
         if r["state"] != "ready":
             assert r.get("fix"), f"{name} 缺修复指引"
-    # 动画在本机有预烘焙动作包，应判 ready
-    assert rows["动画"]["state"] == "ready"
+    # 预制动作不是当前用户模型的动作，不能判定完整就绪。
+    assert rows["动画"]["state"] in ("partial", "blocked")
 
 # ────────────────── 2026-11-28 错误文案翻译 ──────────────────
 
@@ -819,7 +823,7 @@ def test_measure_vram_sampler_reports():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "ff_vram", r"D:\ForgeForm-oss\tools\measure_vram.py")
+        "ff_vram", str(Path(__file__).resolve().parents[1] / "tools/measure_vram.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 

@@ -94,9 +94,14 @@ def check_app_source() -> None:
        '"pending_rotate": bool(meta.get("pending_rotate"))' in src_pm
        and 'meta["pending_rotate"] = bool(state.get("pending_rotate"))' in src_pm,
        "不落盘的话重启后这一组永远不轮转（模型一直挂在同组）")
-    ck("new_project_avoids_name_collision",
-       "while folder.exists()" in src_pm,
-       "目录名只到秒，同一秒连建两组会撞名并静默合并 → 必须加序号")
+    import backend.project_manager as pm
+    with tempfile.TemporaryDirectory(prefix="ff-project-check-") as tmp_projects:
+        with patch.object(pm, "PROJECTS_DIR", Path(tmp_projects)), \
+             patch.object(pm, "now_folder_name", return_value="same-second"):
+            first, second = pm.create_project(), pm.create_project()
+            distinct = first["folder"] != second["folder"]
+    ck("new_project_avoids_name_collision", distinct,
+       "同一秒连建两组仍要创建独立项目")
     ck("rotation_respects_continuation",
        '"export_stl", "open_bambu", "generate_3d", "modify_image"' in src_c0,
        "继续改这个模型（导 STL/打印/重建模）时要留在本组，别把人家的模型丢了")
@@ -873,6 +878,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # A GBK Windows console cannot encode every diagnostic symbol emitted by
+    # the pipeline. Keep verification running while preserving the text.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     sys.exit(main())
 
 

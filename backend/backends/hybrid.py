@@ -60,7 +60,14 @@ class HybridBackend:
 
     # ── 内部 ──────────────────────────────────────────────────
     def _log(self, msg: str) -> None:
-        print(msg, flush=True)
+        try:
+            print(msg, flush=True)
+        except UnicodeEncodeError:
+            # Windows consoles may use GBK even when source files are UTF-8.
+            # Diagnostic symbols must not prevent backend initialization.
+            import sys
+            encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+            print(msg.encode(encoding, errors="backslashreplace").decode(encoding), flush=True)
 
     def _stage_kind(self, stage: str) -> str:
         return "mesh" if stage in ("3d", "mesh") else stage

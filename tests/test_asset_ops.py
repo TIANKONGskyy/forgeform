@@ -53,3 +53,46 @@ def test_revise_requires_instruction(tmp_path, monkeypatch):
     row = A.register(f, "mesh", title="杯子")
     ok, msg = O.revise(row["id"], "   ")
     assert not ok and "改什么" in msg
+
+
+def test_register_does_not_evict_existing_work_at_quota(tmp_path, monkeypatch):
+    A, _, root = _mk(tmp_path, monkeypatch)
+    monkeypatch.setattr(A, "MAX_BYTES", 1)
+    first = root / "first.glb"
+    second = root / "second.glb"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    row = A.register(first, "mesh")
+    A.register(second, "mesh")
+    assert A.get(row["id"]) is not None
+    assert A.absolute(row).is_file()
+
+
+def test_remove_refuses_path_outside_asset_library(tmp_path, monkeypatch):
+    A, _, root = _mk(tmp_path, monkeypatch)
+    outside = root / "original.glb"
+    outside.write_bytes(b"original")
+    A._write_index([{"id": "bad", "file": str(outside)}])
+    with pytest.raises(ValueError, match="资产库"):
+        A.remove("bad")
+    assert outside.is_file() and A.get("bad") is not None
+
+
+def test_lock_timeout_does_not_allow_unlocked_write(tmp_path, monkeypatch):
+    A, _, root = _mk(tmp_path, monkeypatch)
+    lock = root / "assets" / "held.lock"
+    lock.write_text("held", encoding="utf-8")
+    with pytest.raises(TimeoutError):
+        with A._Lock(lock, timeout=0.01):
+            pytest.fail("must not enter without acquiring lock")
+
+
+def test_motion_glb_can_be_referenced_but_blend_cannot(tmp_path, monkeypatch):
+    A, O, root = _mk(tmp_path, monkeypatch)
+    glb, blend = root / "motion.glb", root / "motion.blend"
+    glb.write_bytes(b"animated glb")
+    blend.write_bytes(b"blender project")
+    glb_row = A.register(glb, "motion")
+    blend_row = A.register(blend, "motion")
+    assert O.reference(glb_row["id"])[0]
+    assert not O.reference(blend_row["id"])[0]

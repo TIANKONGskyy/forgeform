@@ -440,6 +440,9 @@ def _free_comfy_models() -> None:
     硬加载就会把 11GB 塞到超订状态 → WDDM 分页到系统内存 → 对话明显变慢。
     ComfyUI 那边下次生成会自动重载（代价 ~20-35s，比全程 paging 划算）。
     """
+    from .resource_policy import allow_shared_release, comfy_queue_idle
+    if not allow_shared_release() or not comfy_queue_idle(8188):
+        return
     try:
         _post("http://127.0.0.1:8188/free", {"unload_models": True, "free_memory": True}, 8)
         print("[agent] 已请 ComfyUI 让出显存（给对话模型腾位置）")
@@ -771,6 +774,9 @@ def _stream_model(prompt: str, timeout: int = 600, status: dict = None):
 
 def unload_tuned() -> bool:
     """把微调模型服务上的显存让出来（生成图片/3D 前调用，20GB 卡装不下两个大模型）"""
+    from .resource_policy import allow_shared_release
+    if not allow_shared_release():
+        return False
     if _provider() != "tuned":
         return False
     try:

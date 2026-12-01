@@ -12,7 +12,7 @@
    mesh / multiview / refined / painted / rigged / motion
 2. **索引**：`outputs/assets/index.json`，每条记录来源、参数、面数、水密、
    贴图数、关节数、sha256（去重用）
-3. **回收**：按容量上限自动淘汰最旧的（默认 8 GB，可用配置覆盖）
+3. **容量**：显示容量上限；用户明确清理时才删除资产
 4. **呈现**：`render_html()` 给界面用，按类型分组 + 时间 + 大小 + 指标
 
 设计约束：
@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import shutil
@@ -35,6 +36,7 @@ INDEX = ASSETS / "index.json"
 LOCK = ASSETS / ".index.lock"
 
 KINDS = {
+    "image": ("图片", "🖼"),
     "mesh": ("模型", "🧊"),
     "multiview": ("多视图重建", "🧭"),
     "refined": ("精修", "✨"),
@@ -105,7 +107,7 @@ class _Lock:
                 return self
             except FileExistsError:
                 time.sleep(0.05)
-        return self
+        raise TimeoutError("资产库正被其他任务使用，请稍后重试")
 
     def __exit__(self, *exc):
         if self.fd is not None:
@@ -138,7 +140,7 @@ def register(path: str | Path, kind: str, *, title: str = "", params: dict | Non
     with _Lock(LOCK):
         rows = _read_index()
         for row in rows:
-            if row.get("sha256") == digest:
+            if row.get("sha256") == digest and row.get("kind") == kind and absolute(row).is_file():
                 return {**row, "dedup": True}
 
         dest_dir = ASSETS / kind
@@ -168,7 +170,6 @@ def register(path: str | Path, kind: str, *, title: str = "", params: dict | Non
         }
         rows.append(entry)
         _write_index(rows)
-    _enforce_quota()
     return entry
 
 
@@ -218,14 +219,15 @@ def remove(asset_id: str, *, delete_file: bool = True) -> bool:
                 keep.append(r)
         if not hit:
             return False
-        _write_index(keep)
-    if delete_file:
-        f = absolute(hit)
-        try:
+        if delete_file:
+            f = absolute(hit)
+            # A damaged or manually edited index must never authorize deleting
+            # files outside the asset library, including through directory links.
+            if ASSETS.resolve() not in f.resolve().parents:
+                raise ValueError("资产路径不在资产库内，拒绝删除文件")
             if f.is_file():
                 f.unlink()
-        except Exception:
-            pass
+        _write_index(keep)
     return True
 
 
@@ -311,8 +313,8 @@ def render_html(limit: int = 12) -> str:
         metric = _metric_text(r.get("metrics") or {})
         cards.append(
             f'<div class="asset-card"><div class="asset-icon">{icon}</div>'
-            f'<div class="asset-body"><div class="asset-title">{r.get("title") or "未命名"}</div>'
+            f'<div class="asset-body"><div class="asset-title">{html.escape(str(r.get("title") or "未命名"))}</div>'
             f'<div class="asset-meta">{label} · {_fmt_size(int(r.get("bytes") or 0))}'
             f'{" · " + metric if metric else ""}</div>'
-            f'<div class="asset-time">{r.get("created")}</div></div></div>')
+            f'<div class="asset-time">{html.escape(str(r.get("created") or ""))}</div></div></div>')
     return head + '<div class="asset-grid">' + "".join(cards) + "</div>"

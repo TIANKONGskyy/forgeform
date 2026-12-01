@@ -186,7 +186,8 @@ class SharedQueueSafetyTest(unittest.TestCase):
         pipe.config = {"comfyui_ports": {"image": 8188, "media": 8188}}
         pipe._log = Mock()
         response = Mock()
-        with patch('backend.pipeline.requests.get', return_value=response), \
+        with patch.dict('os.environ', {'FORGEFORM_ALLOW_SHARED_RELEASE': '1'}), \
+             patch('backend.pipeline.requests.get', return_value=response), \
              patch('backend.pipeline.requests.post') as post, patch('backend.pipeline.time.sleep'):
             response.json.return_value = {'queue_running': [[1]], 'queue_pending': []}
             pipe._free_vram()
@@ -194,6 +195,21 @@ class SharedQueueSafetyTest(unittest.TestCase):
             response.json.return_value = {'queue_running': [], 'queue_pending': []}
             pipe._free_vram()
             post.assert_called_once()
+
+    def test_shared_models_are_not_released_by_default(self):
+        from unittest.mock import Mock, patch
+        from backend.pipeline import Pipeline, _release_chat_gpu
+        pipe = Pipeline.__new__(Pipeline)
+        pipe.config = {"comfyui_ports": {"image": 8188}}
+        pipe._log = Mock()
+        with patch.dict('os.environ', {}, clear=True), \
+             patch('backend.pipeline.requests.post') as post, \
+             patch('backend.describer._agent_cfg_light', return_value={'provider': 'strata'}), \
+             patch('backend.describer.strata_stop') as stop:
+            pipe._free_vram()
+            _release_chat_gpu()
+            post.assert_not_called()
+            stop.assert_not_called()
 
 
 class DiffusersDetectionTest(unittest.TestCase):

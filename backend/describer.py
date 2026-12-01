@@ -1364,6 +1364,9 @@ STRATA_ROOT = Path(r"D:\Strata-data\terminal\0.1.47")
 
 def ollama_stop(model: str = None) -> bool:
     """让 Ollama 立刻卸载模型（keep_alive=0），给 Strata 腾出约 19GB。"""
+    from .resource_policy import allow_shared_release
+    if not allow_shared_release():
+        return False
     try:
         import urllib.request
         m = model or OLLAMA_MODEL
@@ -1382,6 +1385,9 @@ def ollama_stop(model: str = None) -> bool:
 
 def strata_stop(timeout: float = 30.0) -> bool:
     """停掉 Strata 服务，释放约 29GB 显存（生成图片/3D 前调用）。"""
+    from .resource_policy import allow_shared_stop
+    if not allow_shared_stop():
+        return False
     import time
     try:
         import psutil
@@ -1482,12 +1488,16 @@ def strata_switch(shared: bool, timeout: int = 240) -> bool:
     """切换满缓存 / 19GB 配置。没有运行时热缩，只能停→起（约 80s）。"""
     if _strata_alive():
         print("[DSH] 切换 Strata 配置（约 80s）…")
-        strata_stop()
+        if not strata_stop():
+            return False
     return strata_start(timeout=timeout, shared=shared)
 
 
 def unload_ollama() -> bool:
     """卸载 Ollama 模型，释放内存/显存（关铸梦时调用）"""
+    from .resource_policy import allow_shared_release
+    if not allow_shared_release():
+        return False
     if _agent_cfg_light().get("provider") == "strata":
         print("[DSH] provider=strata：模型常驻 Strata，不在 Ollama，跳过卸载")
         return False

@@ -102,6 +102,12 @@ def snapshot() -> dict:
         problems.append("没装出图模型（只能拿现成图片建模）")
     if not d3.get("installed"):
         problems.append("没装 3D 权重（无法建模）")
+    try:
+        from .runtime_compat import configured_dinov2_mismatches
+        for key, reason in configured_dinov2_mismatches(cfg, ROOT):
+            problems.append(f"3D 模型 {key} 的运行时不兼容：{reason}")
+    except Exception as exc:
+        problems.append(f"3D 运行时检查失败：{type(exc).__name__}")
     if not comfy["up"]:
         problems.append(f"ComfyUI 没在运行（{comfy['url']}）")
     if disk and disk.get("free_gb", 0) < 10:

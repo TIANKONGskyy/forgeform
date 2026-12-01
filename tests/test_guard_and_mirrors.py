@@ -9,7 +9,7 @@ import pathlib
 # ── gpu_guard ───────────────────────────────────────────────
 
 def test_guard_serializes_heavy_jobs():
-    """第二个重活进来时，第一个必须让出（注册的 releaser 被调用）。"""
+    """同线程嵌套后恢复外层任务，且不隐式释放共享服务。"""
     from backend import gpu_guard
 
     freed = []
@@ -25,8 +25,61 @@ def test_guard_serializes_heavy_jobs():
         assert gpu_guard.status()["holder"] == "image"
         with gpu_guard.hold("mesh"):
             assert gpu_guard.status()["holder"] == "mesh"
-            assert freed, "第二个重活前应调用 releaser 释放显存"
-        assert gpu_guard.status()["holder"] is None
+            assert not freed
+        assert gpu_guard.status()["holder"] == "image"
+    assert gpu_guard.status()["holder"] is None
+
+
+def test_guard_rejects_parallel_same_kind_and_preserves_owner():
+    import threading
+    from backend import gpu_guard
+
+    entered = threading.Event()
+    release = threading.Event()
+    def first():
+        with gpu_guard.hold("image"):
+            entered.set()
+            assert release.wait(5)
+    thread = threading.Thread(target=first)
+    thread.start()
+    assert entered.wait(5)
+    try:
+        import pytest
+        with pytest.raises(RuntimeError, match="占用"):
+            with gpu_guard.hold("image", wait_s=0.05):
+                pytest.fail("busy slot must not be shared")
+        assert gpu_guard.status()["holder"] == "image"
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert gpu_guard.status()["holder"] is None
+
+
+def test_guard_waiting_task_enters_only_after_release():
+    import threading
+    from backend import gpu_guard
+
+    started, release, second_entered = threading.Event(), threading.Event(), threading.Event()
+    def first():
+        with gpu_guard.hold("image"):
+            started.set()
+            assert release.wait(5)
+    def second():
+        with gpu_guard.hold("mesh", wait_s=3):
+            second_entered.set()
+    a, b = threading.Thread(target=first), threading.Thread(target=second)
+    a.start()
+    assert started.wait(5)
+    b.start()
+    try:
+        assert not second_entered.wait(0.1)
+        assert gpu_guard.status()["holder"] == "image"
+    finally:
+        release.set()
+        a.join(5)
+        b.join(5)
+    assert not a.is_alive() and not b.is_alive() and second_entered.is_set()
     assert gpu_guard.status()["holder"] is None
 
 
@@ -127,7 +180,7 @@ def test_pipeline_enhance_never_silent(monkeypatch):
     import backend.pipeline as pl
 
     monkeypatch.setattr(pl, "llm_enhance", lambda p: p)  # 模拟没有 LLM
-    pipe = pl.Pipeline(r"D:\ForgeForm-oss\config.json")
+    pipe = pl.Pipeline(str(pathlib.Path(__file__).resolve().parents[1] / "config.json"))
     out = pipe.enhance_prompt("做个笔筒")
     assert out != "做个笔筒"
     assert "single object" in out
