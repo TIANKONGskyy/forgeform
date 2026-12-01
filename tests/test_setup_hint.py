@@ -28,8 +28,8 @@ def test_setup_hint_empty_when_models_present(tmp_path, monkeypatch):
     assert setup_hint.banner_html() == ""
 
 
-def test_setup_hint_lists_missing_and_commands(tmp_path, monkeypatch):
-    """缺模型时要说清缺什么、跑哪条命令。"""
+def test_setup_hint_lists_missing_and_app_actions(tmp_path, monkeypatch):
+    """缺模型时指向桌面应用内的安装和配置入口。"""
     from backend import setup_hint
 
     (tmp_path / "config.json").write_text(json.dumps({"paths": {}, "models": {}}), encoding="utf-8")
@@ -38,9 +38,8 @@ def test_setup_hint_lists_missing_and_commands(tmp_path, monkeypatch):
     assert setup_hint.is_ready() is False
     html = setup_hint.banner_html()
     assert "还差" in html
-    assert "first_run.py" in html
-    assert "--with-image" in html
-    assert "doctor.py --fix" in html
+    assert "安装与环境" in html
+    assert "模型与配置" in html
 
 
 def test_setup_hint_mesh_only(tmp_path, monkeypatch):
@@ -55,8 +54,8 @@ def test_setup_hint_mesh_only(tmp_path, monkeypatch):
     monkeypatch.setattr(setup_hint, "ROOT", tmp_path)
 
     html = setup_hint.banner_html()
-    assert "first_run.py" in html
-    assert "--with-image" in html
+    assert "出图模型" in html
+    assert "建模权重" not in html
 
 
 def test_setup_hint_rejects_config_only_or_partial_model(tmp_path, monkeypatch):

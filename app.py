@@ -173,6 +173,8 @@ from ui.pure import HERO_HTML, _buttons_for_phase, _chat_value, ring_html  # noq
 CSS = (ROOT / "ui" / "creative.css").read_text(encoding="utf-8")
 CSS += "\n\n/* ── forgeform.css (v2 design system) ── */\n"
 CSS += (ROOT / "ui" / "forgeform.css").read_text(encoding="utf-8")
+CSS += "\n\n/* Desktop workspace layout, loaded after the visual theme. */\n"
+CSS += (ROOT / "ui" / "desktop_workspace.css").read_text(encoding="utf-8")
 
 
 THEME_JS = r"""() => {
@@ -799,6 +801,7 @@ def build():
         asset_del = C["asset_del"]
         asset_ref = C["asset_ref"]
         asset_rev = C["asset_rev"]
+        asset_revision_prompt = C["asset_revision_prompt"]
         asset_msg = C["asset_msg"]
         asset_confirm = C["asset_confirm"]
         setup_bar = C["setup_bar"]
@@ -962,7 +965,7 @@ def build():
                         outputs=[asset_msg, asset_side, asset_pick, asset_confirm])
         asset_ref.click(_reference_asset, inputs=[asset_pick, state],
                         outputs=[state, asset_msg] + ui_outputs)
-        asset_rev.click(_revise_asset, inputs=[asset_pick, edit_prompt, state],
+        asset_rev.click(_revise_asset, inputs=[asset_pick, asset_revision_prompt, state],
                         outputs=[state, asset_msg] + ui_outputs).then(
                             _asset_refresh, outputs=[asset_side, asset_pick])
 

@@ -82,21 +82,11 @@ def banner_html() -> str:
     if not st["image"]:
         missing.append("出图模型")
 
-    cmds = []
-    if not st["mesh"]:
-        cmds.append("python tools/bootstrap_models.py --only direct")
-    if not st["image"]:
-        cmds.append("python tools/bootstrap_models.py --only image")
-
-    cmd_line = "python tools/first_run.py  " + ("（连出图一起装：--with-image）" if not st["image"] else "")
     return (
         '<div class="ff-setup-hint">'
         '<div class="ff-setup-hint-title">还差：' + "、".join(missing) + "</div>"
-        '<div class="ff-setup-hint-body">在项目目录执行：'
-        '<code>' + cmd_line + "</code>"
-        "（第一次约 2–8 分钟，之后就一直可用）</div>"
-        '<div class="ff-setup-hint-foot">已经装了却没识别到？跑 '
-        "<code>python tools/doctor.py --fix</code> 再刷新本页。</div>"
+        '<div class="ff-setup-hint-body">请在左侧打开「安装与环境」，检测电脑并选择合适的安装方案。</div>'
+        '<div class="ff-setup-hint-foot">已有模型？在「模型与配置」中选择已有路径，再重新检测。</div>'
         "</div>"
     )
 

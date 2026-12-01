@@ -43,7 +43,11 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 scale=2,
                 min_width=220,
             )
-            btn_new_top = gr.Button("➕ 新建作品", variant="secondary", scale=1, min_width=96)
+            btn_new_top = gr.Button("➕ 新建作品", variant="secondary", scale=1, min_width=96, elem_id="new_project_top")
+
+        gr.HTML('<nav class="workspace-jumps" aria-label="创作区快捷导航">'
+                '<a href="#chatbox">对话</a><a href="#asset_pick">产物库</a>'
+                '<a href="#workspace_details">项目与模型</a></nav>')
 
         # ── 主体：左侧对话区（宽）+ 右侧侧边栏（窄）────
         with gr.Row(elem_classes="main-wrap"):
@@ -54,18 +58,21 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
                                          label="选择产物", show_label=True,
                                          container=True, elem_id="asset_pick")
+                gr.Markdown("在下方选择产物后，可打开、引用或修改。", elem_classes="asset-help")
                 asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
                                          elem_id="asset_preview")
                 with gr.Row(elem_classes="asset-actions"):
                     asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
                     asset_open = gr.Button("打开选中", size="sm", variant="secondary",
                                            elem_id="asset_open")
-                # 产物操作（2026-11-28）：删除 / 引用 / 改一版
+                asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="例如：保留主体，把杯身改成蓝色",
+                                                    lines=2, elem_id="asset_revision_prompt")
                 with gr.Row(elem_classes="asset-actions"):
-                    asset_del = gr.Button("删除产物", size="sm", variant="stop", elem_id="asset_del")
                     asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
                     asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
-                asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False)
+                with gr.Accordion("删除产物", open=False):
+                    asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False)
+                    asset_del = gr.Button("删除所选产物", size="sm", variant="stop", elem_id="asset_del")
                 asset_msg = gr.Markdown("", elem_id="asset_msg")
             with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
                 # 首屏环境提示（缺模型/缺 ComfyUI 时把"该跑哪条命令"直接写在页面上）
@@ -205,11 +212,11 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 auto_timer = gr.Timer(value=float(conv.autopilot_cfg()["delay_sec"]), active=False)
 
             # 侧边栏（窄）
-            with gr.Column(scale=3, min_width=260, elem_classes="side-col"):
+            with gr.Column(scale=3, min_width=260, elem_classes="side-col", elem_id="workspace_details"):
                 sidebar = gr.HTML(build_sidebar(initial), elem_id="sidebar")
 
                 # ── 模型管理（2026-11-28）：单独下载 / 切换默认 / 删除 ──
-                with gr.Group(elem_classes="model-mgmt"):
+                with gr.Accordion("模型管理", open=False, elem_classes="model-mgmt"):
                     from backend import model_ui as _model_ui
                     _mm_choices = _model_ui.choices()
                     model_mgmt_html = gr.HTML(_model_ui.panel_html((_mm_choices or [None])[0]), elem_id="model_mgmt")

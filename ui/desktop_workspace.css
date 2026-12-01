@@ -1,0 +1,21 @@
+/* The creator runs inside the desktop workbench; keep navigation and work
+   surfaces compact while allowing each panel to remain reachable. */
+.workspace-jumps { display:flex; gap:8px; align-items:center; margin:0 0 12px; }
+.workspace-jumps a { display:inline-block; padding:6px 12px; border:1px solid var(--ff-line); border-radius:8px; color:var(--ff-text)!important; text-decoration:none; font-size:12px; }
+.workspace-jumps a:hover,.workspace-jumps a:focus-visible { border-color:var(--ff-accent); outline-offset:2px; }
+.asset-help { color:var(--ff-muted)!important; font-size:12px!important; line-height:1.5!important; }
+.asset-help p { margin:0!important; }
+#asset_revision_prompt textarea { min-height:56px!important; }
+#workspace_details .model-mgmt { margin-top:12px!important; }
+@media (min-width:1100px) {
+ .main-wrap { flex-wrap:nowrap!important; align-items:flex-start!important; gap:14px!important; }
+ .main-wrap>.asset-col { order:0!important; flex:0 0 208px!important; width:208px!important; min-width:208px!important; max-width:208px!important; }
+ .main-wrap>.chat-col { order:0!important; flex:1 1 380px!important; min-width:0!important; }
+ .main-wrap>.side-col { order:0!important; flex:0 0 240px!important; width:240px!important; min-width:240px!important; max-width:240px!important; }
+}
+@media (max-width:1099px) {
+ .workspace-jumps { position:sticky; top:0; z-index:5; padding:7px; background:var(--ff-bg); border-radius:10px; }
+ .main-wrap>.asset-col,.main-wrap>.side-col { scroll-margin-top:60px; }
+}
+#new_project_top { white-space:nowrap!important; min-width:112px!important; }
+#chatbox,#asset_pick,#workspace_details { scroll-margin-top:64px; }

@@ -230,3 +230,9 @@ button{transition:background .16s,border-color .16s,transform .16s,box-shadow .1
   .desktop-mode main { margin-left:0; }
   .desktop-mode #workspace { height:calc(100dvh - 122px); }
 }
+
+/* Keep the creation destination identifiable alongside the other sections. */
+.rail .new.active { box-shadow:0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+@media(max-width:700px) {
+  .desktop-mode .rail .new { display:block; flex:0 0 auto; margin:0; padding:7px 9px; font-size:11px; white-space:nowrap; }
+}

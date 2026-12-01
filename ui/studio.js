@@ -4,7 +4,20 @@ if (desktopMode) document.body.classList.add('desktop-mode');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('toast').hidden=true,6500)}
 async function api(path,data){const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:data===undefined?undefined:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j}
-function page(id){document.querySelectorAll('.page').forEach(e=>e.hidden=e.id!==id);document.querySelectorAll('nav button').forEach(e=>e.classList.toggle('active',e.dataset.page===id));$('breadcrumb').textContent=({overview:'工作台',setup:'安装与环境',models:'模型与配置',create:'创作空间'})[id];if(id==='models'){catalog();refreshDelModel();if(typeof refreshKeys==='function')refreshKeys();}if(id==='overview'){hwStart();}else{hwStop();}}
+function page(id){
+  const labels={overview:'工作台',setup:'安装与环境',models:'模型与配置',create:'创作空间'};
+  if(!Object.prototype.hasOwnProperty.call(labels,id)) return;
+  document.querySelectorAll('.page').forEach(e=>e.hidden=e.id!==id);
+  document.querySelectorAll('.rail button[data-page]').forEach(e=>{
+    const current=e.dataset.page===id;
+    e.classList.toggle('active',current);
+    if(current) e.setAttribute('aria-current','page');
+    else e.removeAttribute('aria-current');
+  });
+  $('breadcrumb').textContent=labels[id];
+  if(id==='models'){catalog();refreshDelModel();if(typeof refreshKeys==='function')refreshKeys();}
+  if(id==='overview'){hwStart();}else{hwStop();}
+}
 document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>page(b.dataset.page)));
 // 深链接挪到文件末尾再执行。
 // ★ 2026-11-16 事故：这段原来放在这里（第 8 行），而 `page()` 会调 hwStop()，
@@ -524,6 +537,6 @@ ping(); setInterval(ping, 5000);
 (function(){
   try{
     const h=(location.hash||'').replace('#','');
-    if(h && document.getElementById(h)) page(h);
+    page(['overview','setup','models','create'].includes(h) ? h : 'overview');
   }catch(e){ console.warn('deep-link skipped', e); }
 })();

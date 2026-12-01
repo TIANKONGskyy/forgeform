@@ -24,6 +24,10 @@ class ProjectSelectionTest(unittest.TestCase):
    file=next(c for c in blocks.blocks.values() if getattr(c,'elem_id',None)=='stl_file')
    self.assertIn('saved model completed',str(chat.value))
    self.assertTrue(file.visible);self.assertIn('model.stl',str(file.value))
+   ids={c.get('props',{}).get('elem_id'):c['id'] for c in blocks.config['components']}
+   revise=next(d for d in blocks.config['dependencies'] if any(t[0]==ids['asset_rev'] for t in d['targets']))
+   self.assertIn(ids['asset_revision_prompt'],revise['inputs'])
+   self.assertNotIn(ids['edit_prompt'],revise['inputs'])
  def test_project_order_uses_creation_time_instead_of_folder_prefix(self):
   with tempfile.TemporaryDirectory() as temp,patch.object(pm,'PROJECTS_DIR',Path(temp)):
    for name,created in [('video-old',1),('2026-new',2)]:

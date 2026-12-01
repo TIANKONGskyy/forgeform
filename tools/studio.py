@@ -56,6 +56,14 @@ def main():
             print(f"[port] {args.port} 上是 {_who['kind']}（不是 Studio），Studio 改用 {_alt}",
                   flush=True)
             _r = {"action": "use", "port": _alt, "why": ""}
+        else:
+            _r = {"action": "fail", "port": 0, "why": "没有可用的 Studio 端口"}
+    # A second desktop window must own its own Studio lifecycle. Reusing the
+    # first window's server would leave it disconnected when that window closes.
+    if _r["action"] == "reuse" and args.desktop:
+        _alt = _ports.pick_free(args.port + 1, 20, avoid=(7860, 7862, 7863))
+        _r = ({"action": "use", "port": _alt, "why": "已有窗口正在运行"}
+              if _alt else {"action": "fail", "port": 0, "why": "没有可用的 Studio 端口"})
     if _r["action"] == "reuse":
         print(f"ForgeForm Studio {_r['why']}。", flush=True)
         url = f"http://127.0.0.1:{_r['port']}"
@@ -70,16 +78,6 @@ def main():
     _port = int(_r["port"])
     if _port != args.port:
         print(f"[port] {_r['why']}", flush=True)
-
-    # 起 Studio 之前先把**我们自己的旧 app** 清掉：否则旧 app 还占着 7860，
-    # 新的 app 会换到 7862 继续跑 —— 两份实例各自加载模型，显存被劈开。
-    if not args.desktop:
-        try:
-            _killed = _ports.kill_stale("app.py")
-            if _killed:
-                print(f"[port] 清掉 {len(_killed)} 个残留的创作空间进程", flush=True)
-        except Exception:
-            pass
 
     studio = Studio(app_port=args.app_port)
     server = make_server(studio, _port)

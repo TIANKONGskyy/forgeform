@@ -62,6 +62,52 @@ class StudioTest(unittest.TestCase):
         self.studio.job['status'] = 'running'
         with self.assertRaises(ValueError): self.studio.start_job('duplicate', lambda: None)
 
+    def test_launch_keeps_other_instances_and_selects_free_port(self):
+        process = Mock()
+        process.poll.return_value = None
+        with patch('backend.ports.kill_stale') as kill, \
+             patch('backend.ports.who_is', return_value={'busy': True, 'ours': True, 'hint': 'existing'}), \
+             patch('backend.ports.pick_free', return_value=7862) as pick, \
+             patch('backend.studio.subprocess.Popen', return_value=process) as popen, \
+             patch('backend.studio.urllib.request.urlopen'):
+            self.studio.launch()
+        kill.assert_not_called()
+        pick.assert_called_once_with(7861, 20, avoid=(7861, 7863))
+        self.assertEqual(self.studio.app_port, 7862)
+        self.assertEqual(popen.call_args.kwargs['env']['FOUNDRY_PORT'], '7862')
+
+    def test_launch_timeout_stops_only_its_own_process(self):
+        process = Mock()
+        process.poll.return_value = None
+        with patch('backend.ports.kill_stale') as kill, \
+             patch('backend.ports.who_is', return_value={'busy': False}), \
+             patch('backend.studio.subprocess.Popen', return_value=process), \
+             patch('backend.studio.urllib.request.urlopen', side_effect=OSError('not ready')), \
+             patch('backend.studio.time.sleep'):
+            with self.assertRaisesRegex(RuntimeError, '启动超时'):
+                self.studio.launch()
+        process.terminate.assert_called_once()
+        self.assertIsNone(self.studio.app)
+        kill.assert_not_called()
+
+    def test_second_desktop_window_gets_own_studio(self):
+        import sys
+        from tools import studio as launcher
+        fake_webview = Mock()
+        with patch.object(sys, 'argv', ['studio.py', '--desktop']), \
+             patch.dict(sys.modules, {'webview': fake_webview}), \
+             patch('backend.ports.resolve', return_value={'action': 'reuse', 'port': 7861, 'why': 'running'}), \
+             patch('backend.ports.who_is', return_value={'kind': 'studio'}), \
+             patch('backend.ports.pick_free', return_value=7864), \
+             patch('backend.ports.kill_stale') as kill, \
+             patch.object(launcher, 'Studio') as make_studio, \
+             patch.object(launcher, 'make_server') as make_server, \
+             patch.object(launcher, 'open_desktop') as open_desktop:
+            launcher.main()
+        make_server.assert_called_once_with(make_studio.return_value, 7864)
+        open_desktop.assert_called_once_with(fake_webview, 'http://127.0.0.1:7864', make_server.return_value, make_studio.return_value)
+        kill.assert_not_called()
+
     def test_rescan_invalidates_only_selected_comfy_cache(self):
         from backend.backends.detect import _SCAN_CACHE
         comfy = self.root / 'comfy'; comfy.mkdir()
