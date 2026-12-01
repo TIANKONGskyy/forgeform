@@ -24,7 +24,7 @@ def build_sidebar(state: dict) -> str:
     PHASE_CN = {
         "empty": "待描述", "confirm": "需求确认", "refining": "细化要求",
         "generating": "生成图片中", "selecting": "已出图", "editing": "修改图片",
-        "3d": "3D 建模中", "stl": "已导出", "done": "已完成", "thinking": "思考中",
+        "3d": "3D 阶段", "stl": "已导出", "done": "已完成", "thinking": "思考中",
     }
     phase_txt = _escape(PHASE_CN.get(phase, phase))
     phase_done = phase in ("stl", "done")
