@@ -18,12 +18,15 @@ def test_installer_shortcut_points_to_desktop_launcher_with_unicode_path(tmp_pat
     install.mkdir()
     target = install / '启动.bat'
     target.write_text('@echo off\r\n', encoding='ascii')
+    icon = install / 'docs' / 'assets' / 'icon.ico'
+    icon.parent.mkdir(parents=True)
+    icon.write_bytes((root / 'docs' / 'assets' / 'icon.ico').read_bytes())
     script = tmp_path / 'check.ps1'
     script.write_text('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n' + function + r'''
 $link = New-Shortcut $env:FF_TEST_TARGET $env:FF_TEST_DESKTOP 'ZYKT铸想' $env:FF_TEST_INSTALL
 if (-not $link) { throw 'Shortcut creation failed' }
 $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
-@{ path=$link; target=$sc.TargetPath; workdir=$sc.WorkingDirectory } | ConvertTo-Json -Compress
+@{ path=$link; target=$sc.TargetPath; workdir=$sc.WorkingDirectory; icon=$sc.IconLocation } | ConvertTo-Json -Compress
 ''', encoding='utf-8-sig')
     env = dict(os.environ, FF_TEST_TARGET=str(target), FF_TEST_DESKTOP=str(desktop), FF_TEST_INSTALL=str(install))
     result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
@@ -32,4 +35,5 @@ $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
     assert Path(data['path']).is_file()
     assert Path(data['target']) == target
     assert Path(data['workdir']) == install
+    assert data['icon'].rsplit(',', 1)[0].lower() == str(icon).lower()
     assert "$launcher = Join-Path $Dest '启动.bat'" in source

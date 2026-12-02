@@ -201,7 +201,12 @@ function New-Shortcut([string]$target, [string]$lnkDir, [string]$name, [string]$
         $sc = $ws.CreateShortcut($lnk)
         $sc.TargetPath = $target
         $sc.WorkingDirectory = $workDir
-        $sc.IconLocation = "$env:SystemRoot\System32\shell32.dll,137"
+        $icon = Join-Path $workDir 'docs\assets\icon.ico'
+        if (Test-Path -LiteralPath $icon -PathType Leaf) {
+            $sc.IconLocation = "$icon,0"
+        } else {
+            $sc.IconLocation = "$env:SystemRoot\System32\shell32.dll,137"
+        }
         $sc.Description = '铸想 ForgeForm - 本地出图/建模/可打印 STL'
         $sc.Save()
         return $lnk
