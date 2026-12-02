@@ -8,6 +8,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.studio import Studio, make_server
 
 def open_desktop(webview, url, server=None, studio=None):
+    if sys.platform == 'win32':
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('ZYKT.ForgeForm.Studio')
+        except (AttributeError, OSError):
+            pass
     webview.settings["ALLOW_DOWNLOADS"] = True
     window = webview.create_window(
         "铸想 ForgeForm", url + "/?desktop=1", width=1360, height=900, min_size=(760, 560),
@@ -17,7 +23,8 @@ def open_desktop(webview, url, server=None, studio=None):
     if server is not None:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        webview.start(gui="edgechromium")
+        icon = Path(__file__).resolve().parents[1] / 'docs' / 'assets' / 'icon.ico'
+        webview.start(gui="edgechromium", icon=str(icon) if icon.is_file() else None)
     finally:
         if server is not None:
             server.shutdown()

@@ -335,6 +335,25 @@ $('version-update')?.addEventListener('click',async()=>{
   try{await action('update',{},$('version-update'));}catch(e){$('version-message').textContent='更新失败：'+e.message;}
 });
 
+let memoryCleanupEnabled=false,memoryCleanupKnown=false;
+async function refreshMemoryCleanup(){
+  const button=$('memory-cleanup-toggle'), msg=$('memory-cleanup-msg'); if(!button)return;
+  button.disabled=true;
+  try{const r=await api('memory-cleanup'); memoryCleanupEnabled=!!r.enabled; memoryCleanupKnown=true;
+    button.textContent=memoryCleanupEnabled?'关闭自动清理':'启用自动清理';
+    msg.textContent=memoryCleanupEnabled?'已开启 · 直连模型每次运算结束后执行':'未开启';
+    button.disabled=false;
+  }catch(e){memoryCleanupKnown=false;button.textContent='重新读取设置';msg.textContent='读取失败：'+e.message;button.disabled=false;}
+}
+$('memory-cleanup-toggle')?.addEventListener('click',async()=>{
+  if(!memoryCleanupKnown){await refreshMemoryCleanup();return;}
+  const enabled=!memoryCleanupEnabled;
+  if(enabled&&!confirm('启用后，铸想会在直连模型每次运算结束时释放模型和缓存，下一次加载可能变慢。是否启用？'))return;
+  try{const r=await api('memory-cleanup',{enabled}); await refreshMemoryCleanup(); $('memory-cleanup-msg').textContent=r.message;}
+  catch(e){$('memory-cleanup-msg').textContent='设置失败：'+e.message;}
+});
+refreshMemoryCleanup();
+
 // ══ API 密钥管理（生成 / 撤销 / 删除）══
 // 安全点：
 //   · 明文只在 issue 的响应里出现一次，本函数只把它写进 DOM 一次，不缓存、不写外部

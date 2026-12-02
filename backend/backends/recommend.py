@@ -238,9 +238,9 @@ def _llm_download(vram_gb: float, ram_gb: float) -> Download:
 def _ollama_install_download() -> Download:
     return Download(
         "framework", "ollama", "https://ollama.com/download/OllamaSetup.exe",
-        size_gb=0.7,
-        note="没装 Ollama 时先装它（0.7 GB，装完 ollama serve 自动起）: "
-             "winget install Ollama.Ollama   或   https://ollama.com/download")
+        size_gb=2.0,
+        note="未安装时自动准备 Ollama（安装包约 2 GB，实际大小以版本为准）；"
+             "系统源失败时尝试铸想内置加速下载。")
 
 
 # ────────────────────────────────────────────────────────────────

@@ -21,6 +21,10 @@ $stderr = Join-Path $logDir 'launcher-error.log'
 </Window>
 '@
 $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+$iconPath = Join-Path $root 'docs\assets\icon.ico'
+if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
+    $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create([System.Uri]::new($iconPath))
+}
 $status = $window.FindName('Status')
 $detail = $window.FindName('Detail')
 $log = $window.FindName('Log')

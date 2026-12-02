@@ -85,10 +85,18 @@ def main() -> int:
 def _open_window(port: int) -> int:
     url = f"http://127.0.0.1:{port}"
     try:
+        if sys.platform == 'win32':
+            try:
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('ZYKT.ForgeForm.Studio')
+            except (AttributeError, OSError):
+                pass
         import webview  # pywebview
         webview.create_window("铸想 ForgeForm", url, width=1280, height=860,
                               min_size=(960, 640), text_select=True)
-        webview.start(gui="edgechromium" if sys.platform == "win32" else None)
+        icon = ROOT / 'docs' / 'assets' / 'icon.ico'
+        webview.start(gui="edgechromium" if sys.platform == "win32" else None,
+                      icon=str(icon) if icon.is_file() else None)
         return 0
     except Exception as e:
         print(f"桌面窗口不可用（{type(e).__name__}: {e}）", flush=True)

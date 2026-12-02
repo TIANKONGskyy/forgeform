@@ -330,6 +330,18 @@ class Studio:
         from tools.bootstrap import check_update
         return check_update()
 
+    def memory_cleanup_status(self):
+        return {'enabled': bool(self.config().get('runtime', {}).get('auto_cleanup', False))}
+
+    @_exclusive_install
+    def set_memory_cleanup(self, data):
+        enabled = data.get('enabled')
+        if type(enabled) is not bool:
+            raise ValueError('请选择开启或关闭')
+        save_config(self.root, {'runtime': {'auto_cleanup': enabled}})
+        return {'ok': True, 'enabled': enabled,
+                'message': '设置已保存，重新打开铸想后生效。'}
+
     @_exclusive_install
     def version_update(self):
         if self.app and self.app.poll() is None:
@@ -370,10 +382,26 @@ class Studio:
                 if item.plugin_id == 'ollama':
                     exe = shutil.which('ollama') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Ollama/ollama.exe')
                     if not Path(exe).exists():
-                        if not shutil.which('winget'):
-                            raise RuntimeError('未找到 winget，无法自动安装 Ollama。请安装 Windows 应用安装程序后重试。')
-                        self.command(['winget', 'install', '--id', 'Ollama.Ollama', '--exact', '--silent',
-                            '--accept-package-agreements', '--accept-source-agreements'])
+                        installed = False
+                        if shutil.which('winget'):
+                            try:
+                                self.command(['winget', 'install', '--id', 'Ollama.Ollama', '--exact', '--silent',
+                                    '--accept-package-agreements', '--accept-source-agreements'])
+                                installed = True
+                            except RuntimeError:
+                                if self.cancelled.is_set() or self.install_abort.is_set():
+                                    raise
+                                self.log('系统安装源不可用，切换到铸想内置加速下载。')
+                        if not installed:
+                            temp_dir = self.root / 'temp'
+                            temp_dir.mkdir(parents=True, exist_ok=True)
+                            with tempfile.TemporaryDirectory(prefix='ff-ollama-', dir=temp_dir) as tmp:
+                                setup = Path(tmp) / 'OllamaSetup.exe'
+                                self.command([sys.executable, '-u', str(self.root / 'tools/fetch_ollama.py'),
+                                              '--dest', str(setup)])
+                                self.command(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                                              '-File', str(self.root / 'tools/verify_ollama.ps1'), str(setup)])
+                                self.command([str(setup), '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES'])
                 elif item.plugin_id == 'pydeps':
                     self.command([self.python, '-m', 'pip', 'install', 'torch', 'torchvision',
                                   '--index-url', TORCH_INDEX, '--timeout', '120', '--retries', '5',
@@ -917,6 +945,7 @@ def make_server(studio, port=7861):
                                       'ts': __import__('time').time()})
                 if self.path == '/api/status': return self.send(studio.status())
                 if self.path == '/api/version': return self.send(studio.version_check())
+                if self.path == '/api/memory-cleanup': return self.send(studio.memory_cleanup_status())
                 if self.path == '/api/hardware': return self.send(studio.hardware())
                 if self.path == '/api/purge-plan': return self.send(studio.purge_plan())
                 if self.path == '/api/firstrun':
@@ -989,6 +1018,7 @@ def make_server(studio, port=7861):
                 elif self.path == '/api/install': result = studio.start_job('准备安装方案', lambda: studio.install(data.get('key', ''), data.get('llm', '')))
                 elif self.path == '/api/runtime': result = studio.start_job('安装基础环境', studio.runtime_install)
                 elif self.path == '/api/update': result = studio.start_job('更新铸想', studio.version_update)
+                elif self.path == '/api/memory-cleanup': result = studio.set_memory_cleanup(data)
                 elif self.path == '/api/launch': result = studio.start_job('启动创作空间', studio.launch)
                 elif self.path == '/api/firstrun':
                     # mode: auto（默认，自己挑最快的） / 指定某个候选 key

@@ -319,8 +319,11 @@ class DirectBackend:
                 raise ValueError(f"未知阶段: {stage_name}")
         finally:
             try:
-                if low_memory_mode() or not self.config.get("runtime", {}).get("keep_models", False):
+                runtime = self.config.get("runtime", {})
+                if low_memory_mode() or not runtime.get("keep_models", False) or runtime.get("auto_cleanup", False):
                     self._keeper.unload()
+                if runtime.get("auto_cleanup", False):
+                    purge('（运算结束）')
             finally:
                 self._current = None
                 _INFERENCE_LOCK.release()
