@@ -476,32 +476,45 @@ def _extract_archive(log) -> str:
     return "zip"
 
 
+def _hy3dgen_target() -> Path:
+    """Keep downloaded models in the app by default, including on C:-only PCs."""
+    parent = Path(os.environ.get("FORGEFORM_HY3DGEN_DIR") or ROOT / "models" / "hy3dgen")
+    return parent / "hunyuan3d-2mini"
+
+
 def _install_hy3dgen_direct(log) -> str:
     """下 hy3dgen 直连权重（tencent/Hunyuan3D-2mini）并写进 config。
 
     为什么单独一条：本机实测 ComfyUI+3D-Pack 被 pytorch3d 卡死，
     而 hy3dgen 直连（backend.mode=direct）能稳定出模。
     """
-    target = Path(os.environ.get("FORGEFORM_HY3DGEN_DIR", r"D:\models\hy3dgen")) / "hunyuan3d-2mini"
+    target = _hy3dgen_target()
     def has_weights() -> bool:
-        return target.is_dir() and any(p.is_file() and p.stat().st_size > 0
-            and ".cache" not in p.relative_to(target).parts for p in target.rglob("*.safetensors"))
+        for name in ("hunyuan3d-dit-v2-mini", "hunyuan3d-vae-v2-mini"):
+            folder = target / name
+            weight = folder / "model.fp16.safetensors"
+            if not (folder / "config.yaml").is_file() or not weight.is_file() or weight.stat().st_size <= 0:
+                return False
+        return True
     if has_weights():
         return "已存在"
 
     os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
     from huggingface_hub import snapshot_download
 
-    log(f"    下 hy3dgen 2mini → {target}（约 12 GB）")
+    log(f"    下 hy3dgen 2mini → {target}（约 4 GB）")
     target.mkdir(parents=True, exist_ok=True)
     snapshot_download(
         "tencent/Hunyuan3D-2mini",
         local_dir=str(target),
-        allow_patterns=["*.json", "*.safetensors", "*.txt", "*.yaml"],
+        allow_patterns=["config.json", "hunyuan3d-dit-v2-mini/*.yaml",
+                        "hunyuan3d-dit-v2-mini/model.fp16.safetensors",
+                        "hunyuan3d-vae-v2-mini/*.yaml",
+                        "hunyuan3d-vae-v2-mini/model.fp16.safetensors"],
         max_workers=8,
     )
     if not has_weights():
-        raise RuntimeError("下载结束但未找到 2mini 权重文件，请检查下载日志并重试")
+        raise RuntimeError("下载结束但 2mini 的模型或 VAE 配置与权重不完整，请检查下载日志并重试")
     return "ok"
 
 
@@ -511,14 +524,15 @@ def patch_hy3dgen_config(log) -> str:
     if not p.is_file():
         return "没有 config.json"
     cfg = json.loads(p.read_text(encoding="utf-8-sig"))
-    path = Path(os.environ.get("FORGEFORM_HY3DGEN_DIR", r"D:\models\hy3dgen")) / "hunyuan3d-2mini"
+    path = _hy3dgen_target()
     slot = ((cfg.get("models") or {}).get("3d") or {}).get("hunyuan_mini")
     if isinstance(slot, dict):
         slot["path"] = str(path)
         slot["backend"] = "hy3dgen"
+        slot.setdefault("subfolder", "hunyuan3d-dit-v2-mini")
     else:
         cfg.setdefault("models", {}).setdefault("3d", {})["hunyuan_mini"] = {
-            "path": str(path), "backend": "hy3dgen"}
+            "path": str(path), "backend": "hy3dgen", "subfolder": "hunyuan3d-dit-v2-mini"}
     p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     return str(path)
 

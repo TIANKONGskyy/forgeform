@@ -33,15 +33,38 @@ def _hy3dgen_ok(cfg: dict) -> bool:
         root = ROOT / root
     if not root.is_dir():
         return False
-    files = [f for f in root.rglob("*") if f.is_file()]
-    if any(f.name.endswith((".part", ".incomplete", ".part.json")) for f in files):
-        return False
-    return any(f.name.lower().endswith((".safetensors", ".ckpt", ".bin", ".pt", ".pth"))
-               and f.stat().st_size > 0 for f in files)
+    for name in ("hunyuan3d-dit-v2-mini", "hunyuan3d-vae-v2-mini"):
+        folder = root / name
+        weight = folder / "model.fp16.safetensors"
+        if not (folder / "config.yaml").is_file() or not weight.is_file() or weight.stat().st_size <= 0:
+            return False
+    return True
 
 
 def _image_ok(cfg: dict) -> bool:
-    """任一图像模型的 checkpoint 落地就算"有出图"（原来只认 z_image）。"""
+    """Check necessary local files; this does not prove inference works."""
+    img = ((cfg.get("models") or {}).get("image") or {})
+    for slot in img.values():
+        if not isinstance(slot, dict) or not slot.get("path"):
+            continue
+        folder = Path(os.path.expandvars(str(slot["path"]))).expanduser()
+        if not folder.is_absolute():
+            folder = ROOT / folder
+        try:
+            index = json.loads((folder / "model_index.json").read_text(encoding="utf-8"))
+            denoiser = folder / ("unet" if (folder / "unet").is_dir() else "transformer")
+            def weights(d):
+                return any(f.is_file() and f.stat().st_size > 0
+                           for pattern in ("*.safetensors", "*.bin") for f in d.glob(pattern))
+            if (isinstance(index, dict) and all((d / "config.json").is_file() and weights(d)
+                    for d in (denoiser, folder / "vae", folder / "text_encoder"))
+                    and (folder / "tokenizer").is_dir() and (folder / "scheduler").is_dir()
+                    and (not index.get("safety_checker") or weights(folder / "safety_checker"))
+                    and (not index.get("feature_extractor") or
+                         (folder / "feature_extractor" / "preprocessor_config.json").is_file())):
+                return True
+        except (OSError, ValueError, TypeError):
+            continue
     paths = (cfg.get("paths") or {})
     comfy = str(paths.get("comfyui") or "")
     if not comfy or "${" in comfy:
@@ -50,7 +73,6 @@ def _image_ok(cfg: dict) -> bool:
     if not base.is_absolute():
         base = ROOT / base
     base = base / "models"
-    img = ((cfg.get("models") or {}).get("image") or {})
     for _key, slot in img.items():
         if not isinstance(slot, dict):
             continue

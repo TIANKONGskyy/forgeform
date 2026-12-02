@@ -34,7 +34,8 @@ def _pick_pip_args() -> list[str]:
     except Exception:
         base = PIP_CN
     host = base.split("//", 1)[-1].split("/", 1)[0]
-    return ["-i", base, "--timeout", "60", "--retries", "3",
+    # A failed mirror must not block the automatic fallback for several minutes.
+    return ["-i", base, "--timeout", "15", "--retries", "1",
             "--trusted-host", host]
 
 
@@ -252,7 +253,7 @@ class Studio:
                 raise
             self.log('镜像安装失败，改用 PyPI 官方源重试。')
             self.command([*requirements, '--index-url', 'https://pypi.org/simple',
-                          '--timeout', '60', '--retries', '3'])
+                          '--timeout', '30', '--retries', '2'])
         self.command([self.python, '-c', 'import gradio,fastapi,trimesh; print("基础环境验证通过")'])
         (venv / '.deps-ok').touch()
 

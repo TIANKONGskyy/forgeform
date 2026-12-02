@@ -9,7 +9,8 @@ from backend.studio import Studio, make_server
 from backend.backends.recommend import Download, Profile
 
 
-def test_runtime_retries_official_index_and_marks_only_after_validation(tmp_path):
+def test_runtime_retries_official_index_and_marks_only_after_validation(tmp_path, monkeypatch):
+    monkeypatch.setattr('backend.studio.PIP_ARGS', ['--index-url', 'https://mirror.invalid/simple'])
     app = Studio(tmp_path)
     (tmp_path / '.venv').mkdir()
     commands = []

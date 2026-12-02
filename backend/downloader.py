@@ -39,6 +39,7 @@ import re
 import shutil
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable
@@ -108,12 +109,15 @@ def _head(url: str, timeout: float = 20) -> tuple[int, bool, str]:
 
 
 def _safe_replace(src: Path, dst: Path, tries: int = 6, wait: float = 0.8) -> None:
-    """Windows 下 .part → 正式名可能被杀软/残留句柄短暂占用，重试几次。"""
+    """Atomically publish without ever replacing an independently created file."""
     last = None
     for i in range(tries):
         try:
-            os.replace(src, dst)
+            os.link(src, dst)  # same-directory hard link fails if dst exists
+            src.unlink()
             return
+        except FileExistsError:
+            raise
         except PermissionError as e:
             last = e
             time.sleep(wait * (i + 1))
@@ -149,7 +153,8 @@ def _save_spans(part: Path, size: int, state: dict) -> None:
 
 def _range_worker(url: str, dest: Path, start: int, end: int, meter: Meter,
                   stop: threading.Event, progress: dict,
-                  state: dict | None = None, key: tuple[int, int] | None = None) -> int:
+                  state: dict | None = None, key: tuple[int, int] | None = None,
+                  etag: str = "", total: int = 0) -> int:
     """下载 [start, end] 区间，写进 dest 的同一偏移。返回写入字节数。
 
     state/key 用于"秒级续传"：每写一块就把当前绝对偏移记进 state，后台线程负责落盘。
@@ -160,10 +165,19 @@ def _range_worker(url: str, dest: Path, start: int, end: int, meter: Meter,
             return written
         try:
             headers = dict(UA)
-            if end > 0:
-                headers["Range"] = f"bytes={start}-{end}"
+            if end > 0 or start > 0:
+                headers["Range"] = f"bytes={start}-{end if end > 0 else ''}"
+            if etag:
+                headers["If-Match"] = etag
             with requests.get(url, headers=headers, stream=True, timeout=(20, 60)) as r:
-                if r.status_code not in (200, 206):
+                if etag and r.headers.get("ETag", "").strip() != etag:
+                    raise RuntimeError("文件标识发生变化")
+                if "Range" in headers:
+                    expected_end = end if end > 0 else total - 1
+                    expected = f"bytes {start}-{expected_end}/{total}"
+                    if r.status_code != 206 or r.headers.get("Content-Range", "") != expected:
+                        raise RuntimeError("服务器未返回正确分片范围")
+                elif r.status_code != 200:
                     raise RuntimeError(f"HTTP {r.status_code}")
                 pos = start
                 with open(dest, "r+b") as f:
@@ -173,6 +187,8 @@ def _range_worker(url: str, dest: Path, start: int, end: int, meter: Meter,
                             return written
                         if not chunk:
                             continue
+                        if (end > 0 and pos + len(chunk) > end + 1) or (total > 0 and pos + len(chunk) > total):
+                            raise RuntimeError("服务器返回了超出范围的数据")
                         f.write(chunk)
                         f.flush()
                         n = len(chunk)
@@ -184,6 +200,9 @@ def _range_worker(url: str, dest: Path, start: int, end: int, meter: Meter,
                             state[key] = pos  # 绝对偏移，落盘后用于续传
                         if end > 0 and pos > end:
                             break
+            expected_end = end + 1 if end > 0 else total
+            if expected_end and pos != expected_end:
+                raise RuntimeError("分片传输提前结束")
             return written
         except Exception:
             if attempt >= RETRIES:
@@ -211,11 +230,21 @@ def download(item: dict, meter: Meter, *, conns: int = DEFAULT_CONNS,
 
     # 已存在且大小对得上 → 直接跳过（重跑安装不重复下载）
     want = int(item.get("size") or 0)
+    if dest.is_file() and not want and not item.get("sha256"):
+        return {"ok": False, "error": "已有文件缺少可用的大小或哈希，无法验证；已保留原文件", "name": name}
     if dest.is_file() and (not want or dest.stat().st_size == want):
+        if item.get("sha256"):
+            with dest.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if digest.lower() != str(item["sha256"]).lower():
+                return {"ok": False, "error": "已有文件 sha256 不符，已保留原文件", "name": name}
         return {"ok": True, "path": str(dest), "bytes": dest.stat().st_size,
-                "seconds": 0.0, "mbps": 0.0, "source": "已存在", "skipped": True}
+                "seconds": 0.0, "mbps": 0.0,
+                "source": "已有文件（哈希已验证）" if item.get("sha256") else "已有文件（仅大小相符）",
+                "skipped": True}
+    if dest.exists():
+        return {"ok": False, "error": "目标文件已存在但大小不符，已保留原文件", "name": name}
 
-    part = dest.with_suffix(dest.suffix + ".part")
     t0 = time.time()
     errors = []
     for url in urls:
@@ -224,12 +253,22 @@ def download(item: dict, meter: Meter, *, conns: int = DEFAULT_CONNS,
             size, ranges, etag = _head(url)
             if size <= 0:
                 size = want
+            if size <= 0:
+                raise RuntimeError("无法确定下载文件大小")
+            etag = etag.strip()
+            if etag.startswith("W/"):
+                etag = ""
+            identity = f"{url}\n{etag}\n{size}\n{conns}" if etag else uuid.uuid4().hex
+            suffix = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+            part = dest.with_name(f".{dest.name}.ff-{suffix}.part")
+            if part.is_symlink() or getattr(part, "is_junction", lambda: False)():
+                raise RuntimeError("分片路径是链接，拒绝使用")
             # 清单给了大小、服务器也给了大小 → 做**合理性**校验，不是逐字节相等：
             # 国内下载最常见的坑是镜像返回 200 的 HTML 错误页（几 KB），
             # 不校验就会把网页存成"权重"。清单里的 bytes_hint 是估算值（±5%），
             # 所以用容差判：差太多就换镜像；调用方要严格相等可传 exact_size。
             if want and size > 0:
-                tol = 1 if item.get("exact_size") else max(1024 * 1024, want // 20)
+                tol = 0 if item.get("exact_size") else max(1024 * 1024, want // 20)
                 if abs(size - want) > tol:
                     raise RuntimeError(f"大小不合理：服务器 {size:,} vs 清单 {want:,}（容差 {tol:,}）")
             log(f"[{name}] {host} size={size/1024/1024:.0f}MB ranges={ranges}")
@@ -238,25 +277,10 @@ def download(item: dict, meter: Meter, *, conns: int = DEFAULT_CONNS,
             # 但也不能清空已有 .part —— 断点续传就靠它（2026-11-28 修）
             # 2026-11-28：.part 已满 → 只有在 sidecar 也证明"每块都写完"时才能直接收尾。
             # 只看文件大小不安全：多连接 seek+write 可能留下空洞（实测出图全是噪点）。
-            if part.exists() and size > 0 and part.stat().st_size == size:
-                spans_saved = _load_spans(part, size)
-                side_ok = (not spans_saved) or all(pos > e for (s, e), pos in spans_saved.items())
-                if side_ok:
-                    log(f"[{name}] .part 已完整（{size:,} 字节，分块记录一致），直接校验")
-                    _safe_replace(part, dest)
-                    try:
-                        _sidecar_path(part).unlink()
-                    except Exception:
-                        pass
-                    return {"ok": True, "path": str(dest), "bytes": size,
-                            "seconds": round(time.time() - t0, 1), "mbps": 0.0,
-                            "source": host, "name": name}
-                log(f"[{name}] .part 大小对但分块记录不全（可能有空洞）→ 重新补齐")
-
             if not part.exists():
                 part.write_bytes(b"")
             progress = {"done": 0, "total": size}
-            if ranges and size > 32 * 1024 * 1024 and conns > 1:
+            if ranges and etag and size > 32 * 1024 * 1024 and conns > 1:
                 step = size // conns
                 spans = []
                 for i in range(conns):
@@ -269,10 +293,12 @@ def download(item: dict, meter: Meter, *, conns: int = DEFAULT_CONNS,
                 already = 0
                 for s, e in spans:
                     pos = saved.get((s, e), s)
+                    if not s <= pos <= e + 1:
+                        pos = s
+                    state[(s, e)] = pos
                     if pos > e:          # 这块已完整
                         already += e - s + 1
                         continue
-                    state[(s, e)] = pos
                     todo.append((pos, e, s, e))
                 if already:
                     log(f"[{name}] 续传：已有 {already/1024/1024:.0f} MB，"
@@ -287,15 +313,17 @@ def download(item: dict, meter: Meter, *, conns: int = DEFAULT_CONNS,
                 flusher = threading.Thread(target=_flusher, daemon=True)
                 flusher.start()
                 written_total = already
-                if todo:
-                    with ThreadPoolExecutor(max_workers=len(todo)) as ex:
-                        futs = [ex.submit(_range_worker, url, part, st, en, meter, stop,
-                                          progress, state, (ss, se))
-                                for st, en, ss, se in todo]
-                        for f in as_completed(futs):
-                            written_total += int(f.result() or 0)
-                stop_flush.set()
-                _save_spans(part, size, state)
+                try:
+                    if todo:
+                        with ThreadPoolExecutor(max_workers=len(todo)) as ex:
+                            futs = [ex.submit(_range_worker, url, part, st, en, meter, stop,
+                                              progress, state, (ss, se), etag, size)
+                                    for st, en, ss, se in todo]
+                            for f in as_completed(futs):
+                                written_total += int(f.result() or 0)
+                finally:
+                    stop_flush.set()
+                    _save_spans(part, size, state)
                 # 用"绝对偏移"重算总量：续传时已写的前缀也算进去（之前漏算导致误报没下完）
                 total_now = sum(max(0, min(pos, e + 1) - s) for (s, e), pos in state.items())
                 for s, e in spans:
@@ -317,9 +345,14 @@ def download(item: dict, meter: Meter, *, conns: int = DEFAULT_CONNS,
                         _save_spans(part, size, st0)
 
                 threading.Thread(target=_flush0, daemon=True).start()
-                _range_worker(url, part, pos0, -1, meter, stop, progress, st0, (0, -1))
-                stop_flush0.set()
-                _save_spans(part, size, st0)
+                if not ranges or not etag:
+                    pos0 = 0
+                    st0[(0, -1)] = 0
+                try:
+                    _range_worker(url, part, pos0, -1, meter, stop, progress, st0, (0, -1), etag, size)
+                finally:
+                    stop_flush0.set()
+                    _save_spans(part, size, st0)
 
             got = part.stat().st_size
             if size > 0 and got != size:
@@ -331,6 +364,8 @@ def download(item: dict, meter: Meter, *, conns: int = DEFAULT_CONNS,
                         h.update(b)
                 if h.hexdigest().lower() != str(item["sha256"]).lower():
                     raise RuntimeError("sha256 不符")
+            if dest.exists():
+                raise RuntimeError("目标文件在下载期间出现，已保留")
             _safe_replace(part, dest)
             try:
                 _sidecar_path(part).unlink()
@@ -343,11 +378,6 @@ def download(item: dict, meter: Meter, *, conns: int = DEFAULT_CONNS,
         except Exception as e:
             errors.append(f"{host}: {type(e).__name__}: {str(e)[:120]}")
             log(f"[{name}] ✗ {host}: {e}")
-            try:
-                if part.exists():
-                    part.unlink()
-            except Exception:
-                pass
     return {"ok": False, "name": name, "error": "; ".join(errors)[-400:],
             "seconds": round(time.time() - t0, 1)}
 
@@ -361,6 +391,9 @@ def download_all(items: list[dict], *, workers: int = DEFAULT_WORKERS,
     总连接数 ≈ workers × conns，家用宽带 30–100 Mbps 建议 6×4，
     千兆上行可以 8×6。
     """
+    paths = [os.path.normcase(str(Path(it["dest"]).expanduser().resolve())) for it in items]
+    if len(paths) != len(set(paths)):
+        raise ValueError("下载清单包含重复目标路径，无法安全并发")
     meter = Meter()
     log = log or (lambda s: None)
     stop = threading.Event()

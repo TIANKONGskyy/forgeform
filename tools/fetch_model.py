@@ -95,7 +95,7 @@ def list_files(repo: str, base: str) -> list[tuple[str, int]]:
 
 
 def probe_mirrors(repo: str, timeout: int = 8) -> tuple[str, float]:
-    """挑一个能通、响应最快的镜像。返回 (base_url, 秒)。
+    """按配置顺序选择第一个 API 可达的源。返回 (base_url, 秒)。
 
     探的是 `/api/models/<repo>`，不是某个具体文件 —— 仓库里不一定有 model_index.json
     （hy3dgen 那种格式就没有），拿文件探测会把好镜像误判成不可用。
@@ -464,7 +464,7 @@ def main() -> int:
     ap.add_argument("--exclude", action="append", default=[], help="排除匹配这个正则的文件")
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--mirror", default="auto", choices=["auto", "hf", "mirror", "mirror2"],
-                    help="auto=自动挑最快的镜像")
+                    help="auto=优先使用可用源，失败时尝试其他源（不保证最快）")
     ap.add_argument("--dry-run", action="store_true", help="只列文件，不下")
     args = ap.parse_args()
     if not 1 <= args.threads <= 16:
@@ -486,13 +486,20 @@ def main() -> int:
             return 1
     else:
         base = MIRRORS[args.mirror]
-    print(f"使用: {base}\n")
-
-    try:
-        files = list_files(args.repo, base)
-    except Exception as exc:
-        print(f"列文件失败: {exc}")
+    bases = list(dict.fromkeys([base, *MIRRORS.values()])) if args.mirror == "auto" else [base]
+    files = None
+    for candidate in bases:
+        try:
+            files = list_files(args.repo, candidate)
+            base = candidate
+            break
+        except Exception as exc:
+            print(f"列文件失败（{candidate}）: {type(exc).__name__}: {exc}")
+    if files is None:
+        print("所有候选源均无法列出文件")
         return 1
+    bases = [base] + [candidate for candidate in bases if candidate != base]
+    print(f"使用: {base}\n")
 
     picked = [(p, s) for p, s in files if _match(p, args.include, args.exclude)]
     for path, _ in picked:
@@ -530,13 +537,17 @@ def main() -> int:
     t0 = time.time()
     ok = 0
     for i, (path, size) in enumerate(picked, 1):
-        url = f"{base}/{args.repo}/resolve/main/{path}"
         print(f"[{i}/{len(picked)}] {path}  ({size/1024**2:.1f} MB)")
-        try:
-            if download_file(url, dest / path, size, threads=args.threads):
-                ok += 1
-        except Exception as exc:
-            print(f"    ✗ {type(exc).__name__}: {exc}")
+        for candidate in bases:
+            url = f"{candidate}/{args.repo}/resolve/main/{path}"
+            try:
+                if download_file(url, dest / path, size, threads=args.threads):
+                    ok += 1
+                    break
+            except Exception as exc:
+                print(f"    ✗ {type(exc).__name__}: {exc}")
+            if candidate != bases[-1]:
+                print("    当前源下载失败，保留已有分片并尝试下一来源。")
 
     el = time.time() - t0
     got = sum((p.stat().st_size for p in dest.rglob("*") if p.is_file()), 0)

@@ -11,9 +11,11 @@ def test_setup_hint_empty_when_models_present(tmp_path, monkeypatch):
     (comfy / "models" / "diffusion_models").mkdir(parents=True)
     (comfy / "models" / "diffusion_models" / "z.safetensors").write_bytes(b"x")
     mesh = tmp_path / "mesh"
-    mesh.mkdir()
-    (mesh / "config.json").write_text("{}", encoding="utf-8")
-    (mesh / "model.fp16.safetensors").write_bytes(b"x")
+    for name in ("hunyuan3d-dit-v2-mini", "hunyuan3d-vae-v2-mini"):
+        folder = mesh / name
+        folder.mkdir(parents=True)
+        (folder / "config.yaml").write_text("model: stub", encoding="utf-8")
+        (folder / "model.fp16.safetensors").write_bytes(b"x")
     cfg = {
         "paths": {"comfyui": str(comfy)},
         "models": {
@@ -47,8 +49,11 @@ def test_setup_hint_mesh_only(tmp_path, monkeypatch):
     from backend import setup_hint
 
     mesh = tmp_path / "mesh"
-    mesh.mkdir()
-    (mesh / "model.fp16.safetensors").write_bytes(b"x")
+    for name in ("hunyuan3d-dit-v2-mini", "hunyuan3d-vae-v2-mini"):
+        folder = mesh / name
+        folder.mkdir(parents=True)
+        (folder / "config.yaml").write_text("model: stub", encoding="utf-8")
+        (folder / "model.fp16.safetensors").write_bytes(b"x")
     cfg = {"paths": {}, "models": {"3d": {"hunyuan_mini": {"path": str(mesh)}}}}
     (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
     monkeypatch.setattr(setup_hint, "ROOT", tmp_path)
@@ -69,6 +74,25 @@ def test_setup_hint_rejects_config_only_or_partial_model(tmp_path, monkeypatch):
     (mesh / "model.safetensors").write_bytes(b"weights")
     (mesh / "model.safetensors.part").write_bytes(b"partial")
     assert not setup_hint._hy3dgen_ok(cfg)
+
+
+def test_setup_hint_recognizes_local_diffusers_and_rejects_missing_component(tmp_path, monkeypatch):
+    from backend import setup_hint
+    monkeypatch.setattr(setup_hint, "ROOT", tmp_path)
+    root = tmp_path / "sd15"
+    for name in ("unet", "vae", "text_encoder"):
+        folder = root / name
+        folder.mkdir(parents=True)
+        (folder / "config.json").write_text("{}")
+        (folder / "model.safetensors").write_bytes(b"x")
+    for name in ("scheduler", "tokenizer"):
+        (root / name).mkdir()
+    (root / "model_index.json").write_text('{"safety_checker": ["x", "y"]}')
+    cfg = {"models": {"image": {"sd15": {"path": "sd15"}}}}
+    assert not setup_hint._image_ok(cfg)
+    (root / "safety_checker").mkdir()
+    (root / "safety_checker" / "model.safetensors").write_bytes(b"x")
+    assert setup_hint._image_ok(cfg)
 
 def test_first_run_dry_run_is_safe():
     """--dry-run 只体检，不下载（真 roo() 下跑一遍，只看退出码与关键字）。"""

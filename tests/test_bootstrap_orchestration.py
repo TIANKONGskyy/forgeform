@@ -69,9 +69,37 @@ def test_existing_config_alone_does_not_skip_model_download(tmp_path, monkeypatc
     class Hub:
         @staticmethod
         def snapshot_download(*args, **kwargs):
-            (target / "model.safetensors").write_bytes(b"weight")
+            for name in ("hunyuan3d-dit-v2-mini", "hunyuan3d-vae-v2-mini"):
+                folder = target / name
+                folder.mkdir()
+                (folder / "config.yaml").write_text("model: stub")
+                (folder / "model.fp16.safetensors").write_bytes(b"weight")
     monkeypatch.setitem(sys.modules, "huggingface_hub", Hub)
     assert module._install_hy3dgen_direct(lambda text: None) == "ok"
+
+
+def test_partial_mini_weights_do_not_claim_success(tmp_path, monkeypatch):
+    import pytest
+    module = _module(monkeypatch)
+    target = tmp_path / "hunyuan3d-2mini" / "hunyuan3d-dit-v2-mini"
+    target.mkdir(parents=True)
+    (target / "config.yaml").write_text("model: stub")
+    (target / "model.fp16.safetensors").write_bytes(b"weight")
+    monkeypatch.setenv("FORGEFORM_HY3DGEN_DIR", str(tmp_path))
+    class Hub:
+        @staticmethod
+        def snapshot_download(*args, **kwargs):
+            pass
+    monkeypatch.setitem(sys.modules, "huggingface_hub", Hub)
+    with pytest.raises(RuntimeError, match="不完整"):
+        module._install_hy3dgen_direct(lambda text: None)
+
+
+def test_direct_default_model_location_is_portable(tmp_path, monkeypatch):
+    module = _module(monkeypatch)
+    monkeypatch.delenv("FORGEFORM_HY3DGEN_DIR", raising=False)
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    assert module._hy3dgen_target() == tmp_path / "models" / "hy3dgen" / "hunyuan3d-2mini"
 
 
 def test_pack_failed_download_never_moves_existing_weights(tmp_path, monkeypatch):
@@ -133,3 +161,25 @@ def test_comfy_installer_stops_and_reports_failed_step(monkeypatch):
     monkeypatch.setattr(installer, "_sh", lambda *args, **kwargs: "")
     assert installer.main() == 1
     assert not called
+
+
+def test_independent_install_tasks_run_concurrently_before_dependent_config(monkeypatch):
+    import threading
+    module = _module(monkeypatch)
+    barrier = threading.Barrier(2, timeout=5)
+    completed = set()
+    lock = threading.Lock()
+    def prepare(name):
+        barrier.wait()
+        with lock:
+            completed.add(name)
+    def configure():
+        assert completed == {'download', 'runtime'}
+        return 'configured'
+    result = module.Runner(lambda text: None).run([
+        ('download', lambda: prepare('download'), []),
+        ('runtime', lambda: prepare('runtime'), []),
+        ('config', configure, ['download', 'runtime']),
+    ])
+    assert result['failed'] == set()
+    assert result['results']['config'] == 'configured'

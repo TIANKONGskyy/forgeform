@@ -96,3 +96,23 @@ def test_changed_etag_does_not_reuse_old_part(server, tmp_path):
     assert fetch.download_file(url, dest, len(payload), threads=2)
     assert dest.read_bytes() == payload
     assert (old / "000").read_bytes() == b"old-part"
+
+
+def test_auto_mirror_falls_back_per_file_without_changing_explicit_choice(tmp_path, monkeypatch):
+    import sys
+    from tools import fetch_model as fetch
+    monkeypatch.setattr(fetch, 'MIRRORS', {'mirror': 'https://first.invalid', 'hf': 'https://second.invalid'})
+    monkeypatch.setattr(fetch, 'probe_mirrors', lambda repo: ('https://first.invalid', 0.1))
+    monkeypatch.setattr(fetch, 'list_files', lambda repo, base: [('weights.safetensors', 3)])
+    calls = []
+    def download(url, dest, size, threads):
+        calls.append(url)
+        return url.startswith('https://second.invalid')
+    monkeypatch.setattr(fetch, 'download_file', download)
+    monkeypatch.setattr(sys, 'argv', ['fetch_model.py', '--repo', 'org/model', '--dest', str(tmp_path)])
+    assert fetch.main() == 0
+    assert len(calls) == 2 and calls[1].startswith('https://second.invalid')
+    calls.clear()
+    monkeypatch.setattr(sys, 'argv', ['fetch_model.py', '--repo', 'org/model', '--dest', str(tmp_path), '--mirror', 'mirror'])
+    assert fetch.main() == 1
+    assert len(calls) == 1 and calls[0].startswith('https://first.invalid')
