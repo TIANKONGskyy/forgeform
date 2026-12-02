@@ -246,7 +246,27 @@ def _starter_profile(p: dict) -> dict:
     return {**fallback, "gb": 0.0}
 
 
-def plan() -> list[dict]:
+def _cached_starter_profile():
+    """Use the last full scan only for the initial status display."""
+    try:
+        path = ROOT / 'runtime' / 'scan-cache.json'
+        if path.stat().st_size > 2 * 1024 * 1024:
+            return None
+        data = json.loads(path.read_text(encoding='utf-8'))
+        version = (ROOT / 'VERSION').read_text(encoding='utf-8-sig').strip()
+        if data.get('schema') != 1 or data.get('version') != version:
+            return None
+        profiles = data['snapshot']['profiles']
+        for key in ('starter', 'minimal'):
+            for item in profiles:
+                if item.get('key') == key and item.get('fits'):
+                    return {'key': key, 'name': item['name'], 'gb': float(item['download_gb'])}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    return None
+
+
+def plan(use_cached=False) -> list[dict]:
     """按"最快能跑起来"排序的候选。"""
     p = _probe()
     out = []
@@ -293,7 +313,7 @@ def plan() -> list[dict]:
 
     # ④ 最小下载 —— 体积和方案 key 都从 recommend 真实算，不写死
     if p["gpu"]:
-        prof = _starter_profile(p)
+        prof = (_cached_starter_profile() if use_cached else None) or _starter_profile(p)
         out.append({
             "key": "minimal", "name": prof["name"],
             "gb": prof["gb"], "ok": p["vram_gb"] >= 5.5 and prof["gb"] > 0,
@@ -478,6 +498,6 @@ def status() -> dict:
             "image": {"ready": img_ok, "how": img_how},
             "mesh": {"ready": mesh_ok, "how": mesh_how},
         },
-        "candidates": plan(),
+        "candidates": plan(use_cached=True),
         "mode": (cfg.get("backend") or {}).get("mode", ""),
     }

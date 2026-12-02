@@ -77,8 +77,9 @@ class ProfileTest(unittest.TestCase):
         self.assertTrue(keys["starter"].config_patch["runtime"]["low_memory"])
         self.assertIn("11 GB", keys["starter"].reason)
         self.assertIn("内存", keys["starter"].reason)
-        # 8G 显存连 standard 都不进列表（阈值 12G）
-        self.assertNotIn("standard", keys)
+        # Keep the higher-resource option visible, but not selectable.
+        self.assertIn("standard", keys)
+        self.assertFalse(keys["standard"].fits)
 
     def test_8g_with_32g_ram_is_ok(self):
         ps = build_profiles(hw(8, ram=32), assets())

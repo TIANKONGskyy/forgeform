@@ -375,6 +375,36 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10,
     return False
 
 
+def prioritize_partial_sources(bases, repo, revision, path, dest, size, threads):
+    """Prefer a matching, verified partial over starting again on a faster mirror."""
+    prefix = dest.name + '.parts-'
+    try:
+        partials = {p.name: p for p in dest.parent.iterdir()
+                    if p.name.startswith(prefix) and p.is_dir() and not p.is_symlink()
+                    and not getattr(p, 'is_junction', lambda: False)()}
+    except OSError:
+        return bases
+    if not partials:
+        return bases
+    scores = {}
+    for base in bases:
+        url = f"{base}/{repo}/resolve/{revision or 'main'}/{path}"
+        try:
+            remote_size, etag = _identity(url)
+            actual_size = size or remote_size
+            if not etag or not actual_size or (remote_size and remote_size != actual_size):
+                continue
+            identity = f"{url}\n{etag}\n{actual_size}\n{max(1, min(threads, 16))}"
+            suffix = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:24]
+            partial = partials.get(prefix + suffix)
+            if partial:
+                scores[base] = sum(p.stat().st_size for p in partial.iterdir()
+                                   if p.is_file() and not p.is_symlink())
+        except (OSError, ValueError):
+            continue
+    return sorted(bases, key=lambda base: -scores.get(base, 0))
+
+
 def download_file(url: str, dest: Path, size: int, threads: int = 8,
                   retries: int = 3) -> bool:
     """多线程分片下载一个文件。断点续传靠 .part/<index> 目录里的小块。"""
@@ -622,7 +652,8 @@ def main() -> int:
         success = False
         try:
             print(f"[{index}/{len(picked)}] {path}  ({size/1024**2:.1f} MB)", flush=True)
-            for candidate in bases:
+            candidates = prioritize_partial_sources(bases, args.repo, revision, path, dest / path, size, args.threads)
+            for candidate in candidates:
                 url = f"{candidate}/{args.repo}/resolve/{revision or 'main'}/{path}"
                 try:
                     if download_file(url, dest / path, size, threads=args.threads):
@@ -630,7 +661,7 @@ def main() -> int:
                         break
                 except Exception as exc:
                     print(f"    ✗ {path}: {type(exc).__name__}: {exc}", flush=True)
-                if candidate != bases[-1]:
+                if candidate != candidates[-1]:
                     print(f"    {path}：当前源失败，尝试下一来源。", flush=True)
             return success
         finally:

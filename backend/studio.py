@@ -136,6 +136,7 @@ class Studio:
                     'downloaded_mb': 0.0, 'size_mb': 0.0,
                     'eta_sec': 0, 'tick': 0.0}
         self.cancelled = threading.Event()
+        self.pause_requested = threading.Event()
         self.child = None
         self.children = set()
         self.install_abort = threading.Event()
@@ -143,6 +144,47 @@ class Studio:
         self.snapshot = None
         self.plans = {}
         self.model_root = str(self.root / 'models')
+
+    def _install_session_path(self):
+        return self.root / 'runtime' / 'install-session.json'
+
+    def _read_install_session(self):
+        try:
+            path = self._install_session_path()
+            if path.stat().st_size > 16384:
+                return None
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if (data.get('version') != 1 or not isinstance(data.get('key'), str)
+                    or not data['key'] or not isinstance(data.get('model_root'), str)
+                    or not isinstance(data.get('llm', ''), str)):
+                return None
+            return data
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+
+    def _write_install_session(self, data):
+        path = self._install_session_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix='.install-session-', delete=False) as f:
+            tmp = Path(f.name)
+            json.dump(data, f, ensure_ascii=False)
+        try:
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def resume_install(self):
+        data = self._read_install_session()
+        if not data:
+            raise ValueError('没有可继续的安装任务')
+        def resume():
+            requested = str(Path(data['model_root']).expanduser().resolve())
+            if not self.plans or str(Path(self.model_root).resolve()) != requested:
+                if not self.restore_scan(allow_running=True) or str(Path(self.model_root).resolve()) != requested:
+                    self.scan(requested)
+            self.install(data['key'], data.get('llm', ''))
+        return self.start_job('继续安装方案', resume, kind='install')
 
     @property
     def python(self):
@@ -239,30 +281,51 @@ class Studio:
         if code:
             raise RuntimeError(f'此步骤失败（退出码 {code}），请查看详细记录并重试')
 
-    def start_job(self, label, fn):
+    def start_job(self, label, fn, kind='', install_intent=None):
         with self.lock:
-            if self.job['status'] in ('running', 'cancelling'):
+            if self.job['status'] in ('running', 'cancelling', 'pausing'):
                 raise ValueError('已有任务运行，请等待完成或取消')
+            if install_intent is not None:
+                key, llm = install_intent
+                if not isinstance(key, str) or not key or not isinstance(llm, str):
+                    raise ValueError('安装方案无效')
+                self._write_install_session({'version': 1, 'key': key, 'llm': llm,
+                                             'model_root': self.model_root, 'state': 'running'})
             # 注意：这里必须无条件清掉上一步的取消标记 —— 用户"取消后再点检测/安装"
             # 是正常操作，如果留着标记，新任务会被当成已取消而不执行
             # （2026-11-27 实测：加了"取消先到就不启动"的守卫后，C 区「检测环境」
             #   直接变成 job=cancelled 不干活，属于回归，已撤回）。
             self.cancelled.clear()
+            self.pause_requested.clear()
             self.install_abort.clear()
-            self.job = {'status': 'running', 'label': label, 'step': 0, 'total': 0, 'logs': [],
+            self.job = {'status': 'running', 'kind': kind, 'label': label, 'step': 0, 'total': 0, 'logs': [],
                         'file': '', 'percent': 0.0, 'speed_mbps': 0.0,
                         'downloaded_mb': 0.0, 'size_mb': 0.0}
         def run():
+            error = None
             try:
                 fn()
-                with self.lock:
-                    self.job['status'] = 'cancelled' if self.cancelled.is_set() else 'done'
-                    self.job['label'] = '已取消' if self.cancelled.is_set() else '已完成'
             except Exception as exc:
+                error = exc
                 self.log(str(exc))
+            finally:
                 with self.lock:
-                    self.job['status'] = 'cancelled' if self.cancelled.is_set() else 'failed'
-                    self.job['label'] = str(exc)
+                    status = ('paused' if self.pause_requested.is_set() else 'cancelled' if self.cancelled.is_set()
+                              else 'failed' if error else 'done')
+                    if kind == 'install':
+                        session = self._read_install_session()
+                        if session:
+                            try:
+                                if status in ('done', 'cancelled'):
+                                    self._install_session_path().unlink(missing_ok=True)
+                                else:
+                                    session['state'] = status
+                                    self._write_install_session(session)
+                            except OSError as exc:
+                                self.log('安装恢复记录更新失败：' + str(exc))
+                    self.job['status'] = status
+                    self.job['label'] = (str(error) if status == 'failed' else
+                        {'paused': '已暂停，可继续安装', 'cancelled': '已取消', 'done': '已完成'}[status])
         threading.Thread(target=run, daemon=True).start()
         return {'ok': True}
 
@@ -278,6 +341,25 @@ class Studio:
                 self.log('正在取消任务，等待工作线程退出')
         self._stop_children(children)
         return {'ok': True}
+
+    def pause(self):
+        with self.lock:
+            if self.job.get('status') != 'running' or self.job.get('kind') != 'install':
+                raise ValueError('当前没有可暂停的安装任务')
+            self.pause_requested.set()
+            self.cancelled.set()
+            self.job['status'] = 'pausing'
+            self.job['label'] = '正在暂停，等待下载退出'
+            children = list(self.children)
+        self._stop_children(children)
+        return {'ok': True}
+
+    def shutdown(self):
+        with self.lock:
+            resumable = self.job.get('status') == 'running' and self.job.get('kind') == 'install'
+        if resumable:
+            return self.pause()
+        return self.cancel()
 
     def _stop_children(self, children=None):
         with self.lock:
@@ -320,7 +402,92 @@ class Studio:
             'profiles': [p.to_dict() for p in profiles], 'default': default.key if default and default.fits else '',
             'configured': inspect_configured(config),
             'model_root': self.model_root, 'llm_choices': list_llm_choices(hardware.vram_gb, hardware.ram_gb), 'scanned_at': time.time()}
+        self._save_scan_cache()
         self.log('环境扫描完成，不加载模型')
+
+    def _scan_cache_path(self):
+        return self.root / 'runtime' / 'scan-cache.json'
+
+    def _app_version(self):
+        try:
+            return (self.root / 'VERSION').read_text(encoding='utf-8-sig').strip()
+        except OSError:
+            return ''
+
+    def _save_scan_cache(self):
+        path = self._scan_cache_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {'schema': 1, 'version': self._app_version(), 'snapshot': self.snapshot}
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                             prefix='.scan-', delete=False) as f:
+                tmp = Path(f.name)
+                json.dump(payload, f, ensure_ascii=False)
+            try:
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
+        except (OSError, TypeError, ValueError):
+            self.log('扫描缓存未能保存，下次可重新检测。')
+
+    def restore_scan(self, allow_running=False):
+        """Restore expensive discovery, refresh volatile hardware and service state."""
+        from backend.backends.detect import Framework, probe_ollama, probe_openai_compat, _get_json, inspect_configured
+        from backend.backends.recommend import (probe_hardware, summarize_assets,
+                                                build_profiles, pick_default, list_llm_choices, inspect_comfy_reuse)
+        from urllib.parse import urlsplit
+        try:
+            path = self._scan_cache_path()
+            if path.stat().st_size > 2_000_000:
+                return False
+            payload = json.loads(path.read_text(encoding='utf-8'))
+            if payload.get('schema') != 1 or payload.get('version') != self._app_version():
+                return False
+            cached = payload['snapshot']
+            root = str(Path(cached['model_root']).expanduser().resolve())
+            frameworks = []
+            for row in cached['frameworks']:
+                f = Framework(key=row['key'], label=row['label'], alive=bool(row['alive']),
+                    url=row.get('url', ''), models=row.get('models', []), caps=set(row.get('caps', [])),
+                    detail=row.get('detail', ''), note=row.get('note', ''))
+                parsed = urlsplit(f.url)
+                if parsed.hostname in ('localhost', '127.0.0.1') and parsed.port:
+                    if f.key == 'ollama':
+                        f = probe_ollama(parsed.hostname, parsed.port)
+                    elif f.key.startswith(('llama', 'lmstudio', 'vllm')):
+                        f = probe_openai_compat(f.key, f.label, parsed.hostname, parsed.port)
+                    elif f.key.startswith('comfyui'):
+                        try:
+                            _get_json(f.url.rstrip('/') + '/system_stats', timeout=1)
+                        except Exception:
+                            f.alive = False
+                            f.caps = set()
+                frameworks.append(f)
+            hardware = probe_hardware(root, include_cuda=False)
+            for field in ('driver_version', 'cuda_driver_max', 'cuda_toolkit'):
+                setattr(hardware, field, str(cached.get('hardware', {}).get(field, '')))
+            config = self.config()
+            assets = summarize_assets(frameworks)
+            comfy = config.get('paths', {}).get('comfyui', '')
+            if assets.get('comfyui') and assets.get('comfyui_3d') and comfy and '${' not in comfy:
+                assets['comfyui_reuse_ready'], assets['comfyui_reuse_reason'] = inspect_comfy_reuse(comfy, config, frameworks)
+            plans = build_profiles(hardware, assets, root)
+            default = pick_default(plans)
+            with self.lock:
+                # A manual scan or model-root change that started while refreshing wins.
+                if self.snapshot is not None or (self.job.get('status') != 'idle' and not allow_running):
+                    return False
+                self.model_root = root
+                self.plans = {p.key: p for p in plans}
+                self.snapshot = {'hardware': hardware.to_dict(), 'frameworks': [f.to_dict() for f in frameworks],
+                    'profiles': [p.to_dict() for p in plans], 'default': default.key if default and default.fits else '',
+                    'configured': inspect_configured(config), 'model_root': root,
+                    'llm_choices': list_llm_choices(hardware.vram_gb, hardware.ram_gb),
+                    'scanned_at': time.time(), 'cached': True, 'full_scanned_at': cached.get('scanned_at')}
+            self.log('已复用上次检测结果，并刷新当前资源与服务状态。')
+            return True
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return False
 
     def config(self):
         p = self.root / 'config.json'
@@ -544,6 +711,8 @@ class Studio:
             plan.config_patch['agent'] = {'enabled': True, 'provider': 'ollama'}
             plan.config_patch.setdefault('models', {})['llm'] = {'default_model': llm,
                 'fallback_model': llm, 'think': False, 'models': {llm: {'num_ctx': 2048 if hw['ram_gb'] < 20 else 4096}}}
+        self._write_install_session({'version': 1, 'key': key, 'llm': llm,
+                                     'model_root': self.model_root, 'state': 'running'})
         serial_items = [d for d in plan.downloads if d.kind in ('framework', 'llm')]
         model_items = [d for d in plan.downloads if d.kind not in ('framework', 'llm')]
         chat_items = [d for d in serial_items if d.kind == 'llm' or d.plugin_id == 'ollama']
@@ -681,7 +850,7 @@ class Studio:
     @_exclusive_install
     def configure(self, data):
         # UI accepts only supported fields, never arbitrary config or shell commands.
-        if self.job['status'] in ('running', 'cancelling'):
+        if self.job['status'] in ('running', 'cancelling', 'pausing'):
             raise ValueError('请等待当前安装完成后再保存')
         mode = data.get('mode', 'auto')
         quant = data.get('quant', 'auto')
@@ -977,6 +1146,7 @@ class Studio:
     def status(self):
         with self.lock:
             return {'job': copy.deepcopy(self.job), 'snapshot': self.snapshot,
+                'install_session': self._read_install_session(),
                 'ready': bool(self.app and self.app.poll() is None),
                 'app_url': f'http://127.0.0.1:{self.app_port}',
                 'runtime_ready': (self.root / '.venv' / '.deps-ok').exists()}
@@ -1091,7 +1261,9 @@ def make_server(studio, port=7861):
                 if size > 16384: raise ValueError('请求过大')
                 data = json.loads(self.rfile.read(size) or b'{}')
                 if self.path == '/api/scan': result = studio.start_job('检测硬件与已有环境', lambda: studio.scan(data.get('model_root', '')))
-                elif self.path == '/api/install': result = studio.start_job('准备安装方案', lambda: studio.install(data.get('key', ''), data.get('llm', '')))
+                elif self.path == '/api/install': result = studio.start_job('准备安装方案', lambda: studio.install(data.get('key', ''), data.get('llm', '')), kind='install', install_intent=(data.get('key', ''), data.get('llm', '')))
+                elif self.path == '/api/pause': result = studio.pause()
+                elif self.path == '/api/resume': result = studio.resume_install()
                 elif self.path == '/api/runtime': result = studio.start_job('安装基础环境', studio.runtime_install)
                 elif self.path == '/api/update': result = studio.start_job('更新铸想', studio.version_update)
                 elif self.path == '/api/memory-cleanup': result = studio.set_memory_cleanup(data)
@@ -1111,7 +1283,7 @@ def make_server(studio, port=7861):
                             and studio.job.get('status') not in ('running', 'queued')):
                         prof = result.get('profile') or 'starter'
                         job = studio.start_job(f'下载 {result.get("name") or prof}',
-                                               lambda: studio.quick_install(prof, data.get("launch", False)))
+                                               lambda: studio.quick_install(prof, data.get("launch", False)), kind='install', install_intent=(prof, ''))
                         result['download_started'] = bool(job)
                         result['download_profile'] = prof
                     result['status'] = firstrun.status()

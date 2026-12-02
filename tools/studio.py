@@ -29,7 +29,7 @@ def open_desktop(webview, url, server=None, studio=None):
         if server is not None:
             server.shutdown()
             server.server_close()
-            studio.cancel()
+            studio.shutdown()
             if studio.app and studio.app.poll() is None:
                 studio.app.terminate()
 
@@ -87,6 +87,7 @@ def main():
         print(f"[port] {_r['why']}", flush=True)
 
     studio = Studio(app_port=args.app_port)
+    threading.Thread(target=studio.restore_scan, daemon=True).start()
     server = make_server(studio, _port)
     if args.desktop:
         open_desktop(webview, f'http://127.0.0.1:{_port}', server, studio)
@@ -97,7 +98,7 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        studio.cancel()
+        studio.shutdown()
     finally:
         server.server_close()
 

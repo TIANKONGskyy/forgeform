@@ -30,6 +30,9 @@ class Hardware:
     disk_free_gb: float = 0.0
     gpu_name: str = ""
     ram_available_gb: float | None = None
+    driver_version: str = ""
+    cuda_driver_max: str = ""
+    cuda_toolkit: str = ""
 
     @property
     def has_gpu(self) -> bool:
@@ -39,6 +42,8 @@ class Hardware:
         return {"vram_gb": round(self.vram_gb, 1), "vram_free_gb": round(self.vram_free_gb, 1),
                 "ram_gb": round(self.ram_gb, 1), "disk_free_gb": round(self.disk_free_gb, 1),
                 "gpu_name": self.gpu_name, "has_gpu": self.has_gpu,
+                "driver_version": self.driver_version, "cuda_driver_max": self.cuda_driver_max,
+                "cuda_toolkit": self.cuda_toolkit,
                 "ram_available_gb": round(self.ram_available_gb, 1) if self.ram_available_gb is not None else None}
 
 
@@ -98,11 +103,28 @@ class Profile:
 # ────────────────────────────────────────────────────────────────
 # 硬件
 # ────────────────────────────────────────────────────────────────
-def probe_hardware(disk_path: str = ".") -> Hardware:
+def probe_hardware(disk_path: str = ".", include_cuda: bool = True) -> Hardware:
     from .quant import disk_free_gb, probe_vram
 
     total, free, name = probe_vram()
     hw = Hardware(vram_gb=total, vram_free_gb=free, gpu_name=name)
+    # The CUDA value shown by nvidia-smi is the driver-supported maximum;
+    # nvcc reports the installed toolkit. Neither proves PyTorch can use CUDA.
+    import re
+    import subprocess
+    for argv, field, pattern in (() if not include_cuda else (
+        (['nvidia-smi'], 'cuda_driver_max', r'CUDA Version:\s*([\d.]+)'),
+        (['nvidia-smi', '--query-gpu=driver_version', '--format=csv,noheader'], 'driver_version', r'([\d.]+)'),
+        (['nvcc', '--version'], 'cuda_toolkit', r'release\s+([\d.]+)'),
+    )):
+        try:
+            result = subprocess.run(argv, capture_output=True, text=True, timeout=3,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            match = re.search(pattern, result.stdout or '') if result.returncode == 0 else None
+            if match:
+                setattr(hw, field, match.group(1))
+        except (OSError, subprocess.SubprocessError):
+            pass
     try:
         import psutil
         memory = psutil.virtual_memory()
@@ -407,53 +429,52 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
         ))
 
     # 标准：FLUX.2 Klein Base 4B + 2mini
-    if hw.has_gpu and vram >= 12:
-        klein4b = Download("image", "flux2klein4b", "black-forest-labs/FLUX.2-klein-base-4B",
-                           "D:/models/flux2klein4b",
-                           ["model_index.json", "scheduler/", "text_encoder/", "tokenizer/",
-                            "transformer/", "vae/"], [r"\.ckpt$"], 15.0,
-                           "Base 4B 原精度权重约 15 GB，加载另需内存余量")
-        out.append(Profile(
-            key="standard",
-            name="标准（FLUX.2 Klein 4B + 3D 2mini）",
-            desc="出图 FLUX.2 Klein Base 4B（默认 50 步），建模 2mini。",
-            backend_mode="auto",
-            image_model="flux2klein4b", mesh_model=mesh_pick,
-            downloads=with_llm([klein4b], need_ollama=not assets.get("ollama"), vram_cap=12),
-            est_gb=15.0,
-            fits=vram >= 12 and fits_by_ram(11) and hw.disk_free_gb >= 40,
-            reason=("显存和内存按完整权重加载峰值检查；磁盘 40 GB+"
-                    if vram >= 12 else f"显存只有 {vram:.0f} GB，不够"),
-            config_patch={
-                "backend": {"mode": "auto"},
-                "stages": {"image": {"default_model": "flux2klein4b"},
-                           "3d": {"default_model": mesh_pick}},
-                "models": {"image": {"flux2klein4b": {"path": "D:/models/flux2klein4b"}},
-                           "3d": {"hunyuan_mini": {"path": "D:/models/hy3dgen/hunyuan3d-2mini",
-                                                   "loader": "hy3dgen.shapegen.Hunyuan3DDiTFlowMatchingPipeline",
-                                                   "subfolder": "hunyuan3d-dit-v2-mini",
-                                                   "octree": 256, "steps": 30}}},
-            },
-        ))
+    klein4b = Download("image", "flux2klein4b", "black-forest-labs/FLUX.2-klein-base-4B",
+                       "D:/models/flux2klein4b",
+                       ["model_index.json", "scheduler/", "text_encoder/", "tokenizer/",
+                        "transformer/", "vae/"], [r"\.ckpt$"], 15.0,
+                       "Base 4B 原精度权重约 15 GB，加载另需内存余量")
+    out.append(Profile(
+        key="standard",
+        name="标准（FLUX.2 Klein 4B + 3D 2mini）",
+        desc="出图 FLUX.2 Klein Base 4B（默认 50 步），建模 2mini。",
+        backend_mode="auto",
+        image_model="flux2klein4b", mesh_model=mesh_pick,
+        downloads=with_llm([klein4b], need_ollama=not assets.get("ollama"), vram_cap=12),
+        est_gb=15.0,
+        fits=vram >= 12 and fits_by_ram(11) and hw.disk_free_gb >= 40,
+        reason=("显存和内存按完整权重加载峰值检查；磁盘 40 GB+"
+                if vram >= 12 else f"显存只有 {vram:.0f} GB，不够"),
+        config_patch={
+            "backend": {"mode": "auto"},
+            "stages": {"image": {"default_model": "flux2klein4b"},
+                       "3d": {"default_model": mesh_pick}},
+            "models": {"image": {"flux2klein4b": {"path": "D:/models/flux2klein4b"}},
+                       "3d": {"hunyuan_mini": {"path": "D:/models/hy3dgen/hunyuan3d-2mini",
+                                               "loader": "hy3dgen.shapegen.Hunyuan3DDiTFlowMatchingPipeline",
+                                               "subfolder": "hunyuan3d-dit-v2-mini",
+                                               "octree": 256, "steps": 30}}},
+        },
+    ))
 
     # 完整：用已有的 ComfyUI 补 3D 大模型
-    if assets.get("comfyui") and assets.get("comfyui_3d") and vram >= 16:
-        out.append(Profile(
-            key="full-comfy",
-            name="全量（ComfyUI + Hunyuan3D 2.1）",
-            desc="出图用 ComfyUI 的大模型（1024²），建模用 2.1（512 octree，质量天花板）。"
-                 "已有 ComfyUI 的话不用下载。",
-            backend_mode="comfyui",
-            image_model="comfyui", mesh_model="hunyuan21",
-            downloads=[], est_gb=0.0,
-            fits=bool(assets.get("comfyui_reuse_ready")),
-            reason=assets.get("comfyui_reuse_reason") or "未确认方案所需权重和节点，请重新扫描",
-            config_patch={
-                "backend": {"mode": "comfyui"},
-                "stages": {"image": {"default_model": "qwen21_ref"},
-                           "3d": {"default_model": "hunyuan21"}},
-            },
-        ))
+    out.append(Profile(
+        key="full-comfy",
+        name="全量（ComfyUI + Hunyuan3D 2.1）",
+        desc="出图用 ComfyUI 的大模型（1024²），建模用 2.1（512 octree，质量天花板）。"
+             "已有 ComfyUI 的话不用下载。",
+        backend_mode="comfyui",
+        image_model="comfyui", mesh_model="hunyuan21",
+        downloads=[], est_gb=0.0,
+        fits=bool(vram >= 16 and assets.get("comfyui_reuse_ready")),
+        reason=("需要至少 16 GB 显存及已就绪的 ComfyUI 3D 环境" if vram < 16
+                else assets.get("comfyui_reuse_reason") or "未确认方案所需权重和节点，请重新扫描"),
+        config_patch={
+            "backend": {"mode": "comfyui"},
+            "stages": {"image": {"default_model": "qwen21_ref"},
+                       "3d": {"default_model": "hunyuan21"}},
+        },
+    ))
 
     # ── 从零开始：什么都没有的机器 ──
     # 这是最容易被漏掉的一类用户：新装的 Windows、只有显卡驱动。
