@@ -3,8 +3,8 @@ import types
 from pathlib import Path
 
 import pytest
-import safetensors.torch as st
-import torch
+torch = pytest.importorskip("torch", reason="low-memory runtime dependencies are optional in basic CI")
+st = pytest.importorskip("safetensors.torch", reason="safetensors is optional in basic CI")
 
 from backend.backends.lazy_gpu_load import local_checkpoint
 

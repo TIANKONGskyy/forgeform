@@ -42,6 +42,8 @@ def test_image_dimensions_are_limited_proportionally():
 
 
 def test_direct_image_uses_submitted_size_and_negative_prompt(tmp_path, monkeypatch):
+    import pytest
+    pytest.importorskip("torch", reason="direct inference dependencies are optional in basic CI")
     from backend.backends import direct
     captured = {}
     class FakePipeline:
