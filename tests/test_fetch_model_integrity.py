@@ -199,3 +199,57 @@ def test_cancelled_process_keeps_original_and_does_not_publish_partial(tmp_path)
         http.shutdown()
         http.server_close()
         thread.join()
+
+
+def test_real_http_mirror_fallback_keeps_pinned_revision_and_downloads_parallel(tmp_path, monkeypatch):
+    import json
+    import sys
+    import time
+    from tools import fetch_model as fetch
+    commit = 'a' * 40
+    payloads = {'a.bin': b'a' * (128 * 1024), 'b.bin': b'b' * (128 * 1024)}
+    calls = []; active = set(); lock = threading.Lock(); overlapped = threading.Event()
+    servers = []
+    def make_handler(bad):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+            def do_HEAD(self):
+                name = self.path.rsplit('/', 1)[-1]
+                if name not in payloads: self.send_error(404); return
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(payloads[name]) + (1 if bad else 0)))
+                self.send_header('ETag', '"stable"'); self.end_headers()
+            def do_GET(self):
+                with lock: calls.append((bad, self.path))
+                if self.path.startswith('/api/models/org/repo/tree/'):
+                    data = json.dumps([{'type':'file','path':p,'size':len(v)} for p,v in payloads.items()]).encode()
+                elif self.path == '/api/models/org/repo':
+                    data = json.dumps({'sha': commit}).encode()
+                elif self.path.startswith('/org/repo/resolve/'):
+                    name = self.path.rsplit('/', 1)[-1]
+                    data = payloads[name]
+                    with lock:
+                        active.add(name)
+                        if len(active) == 2: overlapped.set()
+                    time.sleep(.2)
+                    with lock: active.discard(name)
+                else: self.send_error(404); return
+                self.send_response(200); self.send_header('Content-Length',str(len(data)))
+                self.send_header('ETag','"stable"'); self.end_headers()
+                self.wfile.write(data)
+        return Handler
+    for bad in (True, False):
+        server = ThreadingHTTPServer(('127.0.0.1',0),make_handler(bad))
+        thread = threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+        servers.append((server,thread))
+    try:
+        first, second = [f'http://127.0.0.1:{s.server_port}' for s,_ in servers]
+        monkeypatch.setattr(fetch, 'MIRRORS', {'mirror':first,'hf':second})
+        monkeypatch.setattr(sys, 'argv',['fetch_model.py','--repo','org/repo','--dest',str(tmp_path),
+                                         '--file-workers','2','--threads','1'])
+        assert fetch.main() == 0
+        assert overlapped.is_set()
+        assert all((tmp_path/name).read_bytes()==data for name,data in payloads.items())
+        assert all('/resolve/'+commit+'/' in path for bad,path in calls if not bad and '/resolve/' in path)
+    finally:
+        for server,thread in servers: server.shutdown(); server.server_close(); thread.join()

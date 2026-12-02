@@ -71,7 +71,7 @@ def test_ui_only_missing_setup_returns_actionable_failure_without_writes(tmp_pat
         thread.join()
 
 
-def test_download_progress_resets_when_next_step_starts(tmp_path, monkeypatch):
+def test_download_progress_resets_when_parallel_download_starts(tmp_path):
     app = Studio(tmp_path)
     (tmp_path / '.venv').mkdir()
     (tmp_path / '.venv' / '.deps-ok').touch()
@@ -80,17 +80,13 @@ def test_download_progress_resets_when_next_step_starts(tmp_path, monkeypatch):
         Download('image', 'first', 'repo-one', str(tmp_path / 'one')),
         Download('image', 'second', 'repo-two', str(tmp_path / 'two')),
     ], config_patch={})
+    app.job.update(file='previous.safetensors', percent=100.0, downloaded_mb=10,
+                   size_mb=10, speed_mbps=1, eta_sec=5)
     seen = []
     def command(argv):
         seen.append(dict(app.job))
-        if len(seen) == 1:
-            app.job.update(file='first.safetensors', percent=100.0, downloaded_mb=10,
-                           size_mb=10, speed_mbps=1, eta_sec=5)
-        else:
-            from types import SimpleNamespace
-            monkeypatch.setattr('backend.studio.subprocess.run', lambda *a, **k: SimpleNamespace(stdout=''))
     app.command = command
     app.install('test')
-    second = seen[1]
-    assert second['file'] == ''
-    assert all(second[k] == 0 for k in ('percent', 'downloaded_mb', 'size_mb', 'speed_mbps', 'eta_sec'))
+    assert len(seen) == 1
+    assert seen[0]['file'] == ''
+    assert all(seen[0][k] == 0 for k in ('percent', 'downloaded_mb', 'size_mb', 'speed_mbps', 'eta_sec'))

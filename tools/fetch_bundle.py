@@ -48,7 +48,7 @@ def run_bundle(items: list[dict], *, workers: int = 2, file_workers: int = 2,
 
     def publish():
         with lock:
-            active = [f"{items[i]['repo']} / {name}" for i, state in enumerate(states) for name in state['active']]
+            active = [f"{items[i]['repo']} / {name}"[:512] for i, state in enumerate(states) for name in state['active']][:32]
             progress = {'total': sum(s['total'] or 0 for s in states),
                         'completed': sum(s['completed'] for s in states),
                         'failed': sum(s['failed'] for s in states),
@@ -92,15 +92,15 @@ def run_bundle(items: list[dict], *, workers: int = 2, file_workers: int = 2,
                 states[index]['active'] = []
                 if code and states[index]['failed'] == 0:
                     states[index]['failed'] = 1
-                    if states[index]['total'] is None:
-                        states[index]['total'] = 1
+                    states[index]['total'] = max(states[index]['total'] or 0,
+                                                 states[index]['completed'] + 1)
             publish()
             return code == 0
         except Exception as exc:
             with lock:
                 states[index].update(done=True, active=[], failed=1)
-                if states[index]['total'] is None:
-                    states[index]['total'] = 1
+                states[index]['total'] = max(states[index]['total'] or 0,
+                                             states[index]['completed'] + 1)
                 print(f"[{item['repo']}] 无法启动下载：{type(exc).__name__}: {exc}", flush=True)
             publish()
             return False

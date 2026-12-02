@@ -9,6 +9,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -211,18 +212,23 @@ class Studio:
             self.job['eta_sec'] = int(left / speed) if speed > 0.05 and left > 0 else 0
 
     def command(self, argv):
-        if self.cancelled.is_set():
-            raise RuntimeError('任务已取消，可重试续传')
         env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
-        proc = subprocess.Popen(argv, cwd=self.root, env=env, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
-            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        self.child = proc
+        # Make cancellation and publishing the owned child atomic: otherwise a
+        # cancel between Popen and self.child assignment can miss the process.
+        with self.lock:
+            if self.cancelled.is_set():
+                raise RuntimeError('任务已取消，可重试续传')
+            proc = subprocess.Popen(argv, cwd=self.root, env=env, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self.child = proc
         for line in proc.stdout:
             self._parse_progress(line)
             self.log(line)
         code = proc.wait()
-        self.child = None
+        with self.lock:
+            if self.child is proc:
+                self.child = None
         if self.cancelled.is_set():
             raise RuntimeError('任务已取消，可重试续传')
         if code:
@@ -368,8 +374,12 @@ class Studio:
                 'fallback_model': llm, 'think': False, 'models': {llm: {'num_ctx': 2048 if hw['ram_gb'] < 20 else 4096}}}
         if not (self.root / '.venv' / '.deps-ok').exists():
             self.runtime_install()
-        self.job['total'] = len(plan.downloads) + 1
-        for i, item in enumerate(plan.downloads):
+        # Dependencies and Ollama remain ordered; independent model repositories
+        # download together in one owned subprocess tree after prerequisites.
+        serial_items = [d for d in plan.downloads if d.kind in ('framework', 'llm')]
+        model_items = [d for d in plan.downloads if d.kind not in ('framework', 'llm')]
+        self.job['total'] = len(serial_items) + bool(model_items) + 1
+        for i, item in enumerate(serial_items):
             # A completed file's metrics must never be shown for the next step.
             self.job.update(step=i, label='正在准备 ' + item.repo, file='', percent=0.0,
                             downloaded_mb=0.0, size_mb=0.0, speed_mbps=0.0, eta_sec=0,
@@ -426,14 +436,28 @@ class Studio:
                         except OSError:
                             continue
                 self.command([exe, 'pull', item.repo])
-            else:
-                cmd = [self.python, '-u', str(self.root / 'tools/fetch_model.py'), '--repo', item.repo,
-                    '--dest', item.dest, '--threads', '4']
-                for pattern in item.include:
-                    cmd += ['--include', pattern]
-                for pattern in item.exclude:
-                    cmd += ['--exclude', pattern]
-                self.command(cmd)
+        if model_items:
+            manifest = [{'repo': item.repo, 'dest': item.dest,
+                         'include': list(item.include), 'exclude': list(item.exclude)}
+                        for item in model_items]
+            self.job.update(step=len(serial_items), label='正在并行下载模型', file='', percent=0.0,
+                            downloaded_mb=0.0, size_mb=0.0, speed_mbps=0.0, eta_sec=0,
+                            download_completed=0, download_total=0, download_active=[],
+                            download_files=0, download_failed=0, download_preparing=len(manifest))
+            temp_dir = self.root / 'temp'
+            temp_dir.mkdir(parents=True, exist_ok=True)
+            manifest_path = None
+            try:
+                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.json',
+                                                 prefix='ff-download-', dir=temp_dir, delete=False) as output:
+                    manifest_path = Path(output.name)
+                    json.dump(manifest, output, ensure_ascii=False)
+                self.command([self.python, '-u', str(self.root / 'tools/fetch_bundle.py'),
+                              '--manifest', str(manifest_path), '--workers', '2',
+                              '--file-workers', '2', '--threads', '2'])
+            finally:
+                if manifest_path is not None:
+                    manifest_path.unlink(missing_ok=True)
         # Test the actual downloaded weights in the environment that will load
         # them. An import or CUDA check alone cannot detect a DINO key mismatch.
         for item in plan.downloads:

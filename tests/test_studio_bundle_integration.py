@@ -1,0 +1,82 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+from backend.backends.recommend import Download, Profile
+from backend.studio import Studio
+
+
+def _studio(tmp_path):
+    (tmp_path / '.venv').mkdir()
+    (tmp_path / '.venv' / '.deps-ok').touch()
+    (tmp_path / 'config.json').write_text('{"before":true}', encoding='utf-8')
+    app = Studio(tmp_path)
+    app.plans['laptop'] = Profile('laptop', 'laptop', '', 'direct', downloads=[
+        Download('framework', 'pydeps', 'deps'),
+        Download('image', 'sd15', 'org/image', str(tmp_path / 'models' / 'image'), ['model_index.json'], []),
+        Download('mesh', 'other', 'org/mesh', str(tmp_path / 'models' / 'mesh'), ['*.yaml'], []),
+    ], config_patch={'backend': {'mode': 'direct'}})
+    return app
+
+
+def test_studio_starts_bundle_after_dependencies_and_commits_on_success(tmp_path, monkeypatch):
+    app = _studio(tmp_path)
+    commands = []; manifests = []
+    def command(argv):
+        commands.append(argv)
+        if any(str(x).endswith('fetch_bundle.py') for x in argv):
+            path = argv[argv.index('--manifest') + 1]
+            manifests.append(json.loads(open(path, encoding='utf-8').read()))
+    app.command = command
+    monkeypatch.setattr('backend.studio.subprocess.run', lambda *a, **k: SimpleNamespace(stdout=''))
+    app.install('laptop')
+    assert len(manifests) == 1 and [x['repo'] for x in manifests[0]] == ['org/image', 'org/mesh']
+    bundle = next(i for i, cmd in enumerate(commands) if any(str(x).endswith('fetch_bundle.py') for x in cmd))
+    assert bundle > 0 and any('transformers==5.14.1' in cmd for cmd in commands[:bundle])
+    assert json.loads((tmp_path / 'config.json').read_text(encoding='utf-8'))['backend']['mode'] == 'direct'
+    assert not list((tmp_path / 'temp').glob('ff-download-*.json'))
+
+
+def test_failed_bundle_does_not_commit_config(tmp_path):
+    app = _studio(tmp_path)
+    def command(argv):
+        if any(str(x).endswith('fetch_bundle.py') for x in argv):
+            raise RuntimeError('one repository failed')
+    app.command = command
+    with pytest.raises(RuntimeError, match='repository failed'):
+        app.install('laptop')
+    assert json.loads((tmp_path / 'config.json').read_text(encoding='utf-8')) == {'before': True}
+    assert not list((tmp_path / 'temp').glob('ff-download-*.json'))
+
+
+def test_cancel_cannot_miss_child_between_launch_and_registration(tmp_path, monkeypatch):
+    import threading
+    app = Studio(tmp_path)
+    entered = threading.Event(); allow_launch = threading.Event(); stopped = threading.Event()
+    class Child:
+        pid = 12345
+        stdout = []
+        def poll(self): return None if not stopped.is_set() else 0
+        def terminate(self): stopped.set()
+        def wait(self):
+            assert stopped.wait(5)
+            return 1
+    child = Child()
+    def launch(*args, **kwargs):
+        entered.set()
+        assert allow_launch.wait(5)
+        return child
+    monkeypatch.setattr('backend.studio.subprocess.Popen', launch)
+    monkeypatch.setattr('backend.studio.subprocess.run', lambda *args, **kwargs: stopped.set())
+    errors = []
+    def run_command():
+        try: app.command(['fake'])
+        except RuntimeError as exc: errors.append(str(exc))
+    worker = threading.Thread(target=run_command); worker.start()
+    assert entered.wait(5)
+    cancel = threading.Thread(target=app.cancel); cancel.start()
+    assert not app.cancelled.wait(.1)
+    allow_launch.set()
+    cancel.join(5); worker.join(5)
+    assert not cancel.is_alive() and not worker.is_alive() and stopped.is_set()
+    assert errors and '取消' in errors[0]
