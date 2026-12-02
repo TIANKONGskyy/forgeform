@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """内置 GitHub 加速（2026-11-28）。
 
-用户的要求：不要为了拉 GitHub 再去装 Steam++ / 开全局代理，铸想自己带加速。
+GitHub 下载使用内置镜像和直连回退。
 
 做法：所有 GitHub 相关下载都走"镜像前缀"拼接，按顺序回退：
     gh-proxy.com → ghfast.top → 直连
@@ -103,9 +103,9 @@ def clone(url: str, dest: str | Path, *, depth: int = 1, timeout: int = 1800,
 
 
 def git_config_hint() -> str:
-    """给用户看的一句话（不要让他去装 Steam++）。"""
+    """给用户看的一句话。"""
     return ("GitHub 下载已内置加速（" + " → ".join(m.split("//")[-1].rstrip("/") for m in mirrors())
-            + " → 直连），不需要另外装 Steam++ 或开代理。")
+            + " → 直连），自动选择可用来源。")
 
 
 def pip_args(mirror: str | None = None) -> list[str]:

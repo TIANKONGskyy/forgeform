@@ -24,7 +24,7 @@ PYTHONPATH= python tools/doctor.py
 9. **大文件必须支持断点续传** —— `tools/fetch_model.py` 用 `Range` + `read1()` + 30 秒无数据看门狗；不支持 Range 的镜像只重试一次就换源。
 10. **下载卡在固定百分比** —— 那是 `read(n)` 在等满 n 字节，慢链路上永远等不满；已改 `read1()` + 每次写入 flush。
 11. **有代理反而全不通** —— `HTTPS_PROXY` 指着一个已经关掉的端口，表现就是"什么网站都连不上"；`$env:HTTPS_PROXY=''` 先清掉再试。
-12. **Steam++ / Watt Toolkit 能救 GitHub** —— 装它可以给 GitHub 加速到几 MB/s；铸想检测不到会提示，`/api/netboost` 能装。
+12. **GitHub 下载加速** —— 铸想使用内置镜像与直连回退；实际速度取决于镜像和网络。
 13. **DNS 污染** —— 表现为"域名解析到奇怪 IP"；把 DNS 换成 `223.5.5.5` 或 `119.29.29.29`。
 14. **HF 大文件要走 CDN 域** —— `hf-mirror.com` 的 `resolve` 会 302 到 `cdn-lfs`，如果它被墙就永远卡在 0 字节；换 `hf-mirror` 的备用路径或直接用 ModelScope 的等价模型。
 

@@ -52,7 +52,7 @@ async function action(name,data={},btn=null){
     try{$('top-status').textContent='操作失败'}catch(_){}
     throw e;
   }finally{
-    if(btn){btn.disabled=jobBusy && ['scan','runtime','launch','install','net-install'].includes(btn.id);btn.textContent=old||'确定'}
+    if(btn){btn.disabled=jobBusy && ['scan','runtime','launch','install'].includes(btn.id);btn.textContent=old||'确定'}
   }
 }
 $('scan').onclick=(ev)=>action('scan',{model_root:$('model-root').value},ev.currentTarget);$('runtime').onclick=(ev)=>action('runtime',{},ev.currentTarget);$('install').onclick=(ev)=>{if(selected)action('install',{key:selected,llm:$('install-llm').value},ev.currentTarget)};$('cancel').onclick=()=>action('cancel');$('launch').onclick=(ev)=>{launchPending=true;action('launch',{},ev.currentTarget)};
@@ -145,7 +145,7 @@ async function poll(){try{const s=await api('status'),j=s.job;window.connectionE
   try{if(launchPending&&!s.ready){const el=document.querySelector('#create-empty p');if(el)el.textContent='创作空间正在启动（约 10-20 秒，首次加载更久）…'}}catch(_){}
   await syncWorkspace(s);renderScan(s.snapshot);$('top-status').textContent=jobBusy?(j.status==='cancelling'?'正在取消，等待任务退出':j.label):s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle';$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',cancelling:'正在取消，等待任务退出',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=!jobBusy;$('cancel').disabled=j.status!=='running';$('cancel').textContent=j.status==='cancelling'?'正在取消…':'取消任务';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=jobBusy?'正在处理，详细记录会持续更新。':''}
 // 下载中的文件级进度：只显示"第几步"时，30 GB 的模型看着像卡死
-renderDownload(j);for(const id of ['scan','runtime','launch','qs-go','net-install']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
+renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
 poll();setInterval(poll,1500);
 
 // ── 删除：单模型 / 整个铸想 ──
@@ -318,57 +318,6 @@ function hwStop() {
 }
 
 hwStart();   // 首屏就是 overview，直接开监控（必须在 const HW 之后，否则 TDZ）
-
-// ── 下载链路 / 网络加速 ─────────────────────────────────────
-// 后端：GET /api/netboost 测速+检测，POST /api/netboost 启动，
-//       GET /api/netboost/pack 查安装包，POST /api/netboost/install 下载安装
-async function netProbe() {
-  const btn = $('net-probe');
-  if (btn) { btn.disabled = true; btn.textContent = '测速中…'; }
-  setText('net-msg', '');
-  try {
-    const r = await api('netboost');
-    if (!r.ok) { setText('net-stamp', '采集失败'); setText('net-advice', r.error || '—'); return; }
-    const sp = (r.speed || {});
-    setText('net-speed', sp.ok ? sp.mbps.toFixed(2) + ' MB/s' : '测不到');
-    setText('net-advice', r.advice || '');
-    setText('net-stamp', new Date().toLocaleTimeString('zh-CN', { hour12: false }));
-    const spp = r.steampp || {};
-    setText('net-msg', spp.installed
-      ? ('Steam++ 已装：' + (spp.running ? '运行中' : '未运行'))
-      : 'Steam++ 未装，可以点「下载并安装」');
-    const lb = $('net-launch'); if (lb) lb.disabled = !spp.installed || spp.running;
-  } catch (e) {
-    setText('net-stamp', '失败');
-    setText('net-advice', '测速失败：' + (e && e.message ? e.message : e));
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '再测一次'; }
-  }
-}
-
-$('net-probe')?.addEventListener('click', netProbe);
-
-$('net-launch')?.addEventListener('click', async () => {
-  setText('net-msg', '正在启动 Steam++…');
-  try {
-    const r = await api('netboost', {});
-    setText('net-msg', r.ok ? (r.already ? 'Steam++ 已在运行，请在其界面检查加速状态并重新测速' : '已启动 Steam++，请在其界面检查加速状态并重新测速') : ('启动失败：' + r.error));
-  } catch (e) { setText('net-msg', '启动失败：' + e.message); }
-});
-
-$('net-install')?.addEventListener('click', async () => {
-  const pack = await api('netboost/pack').catch(() => null);
-  if (!pack || !pack.ok) { setText('net-msg', '查不到安装包：' + (pack && pack.error || '网络问题')); return; }
-  const yes = confirm(
-    '要下载并安装 Steam++ 吗？\n\n' +
-    '版本 ' + pack.version + '，约 ' + pack.size_mb + ' MB。\n' +
-    '它会静默安装到本机（不弹安装向导）。\n' +
-    'Steam++ 是开源的网络加速工具（github.com/BeyondDimension/SteamTools）。'
-  );
-  if (!yes) return;
-  setText('net-msg', '已提交安装任务，进度看页面底部的日志…');
-  await action('netboost/install', {});
-});
 
 // ══ API 密钥管理（生成 / 撤销 / 删除）══
 // 安全点：

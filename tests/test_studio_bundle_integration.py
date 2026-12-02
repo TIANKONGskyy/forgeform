@@ -33,6 +33,7 @@ def test_studio_starts_bundle_after_dependencies_and_commits_on_success(tmp_path
     assert len(manifests) == 1 and [x['repo'] for x in manifests[0]] == ['org/image', 'org/mesh']
     bundle = next(i for i, cmd in enumerate(commands) if any(str(x).endswith('fetch_bundle.py') for x in cmd))
     assert bundle > 0 and any('transformers==5.14.1' in cmd for cmd in commands[:bundle])
+    assert commands[bundle][commands[bundle].index('--threads') + 1] == '4'
     assert json.loads((tmp_path / 'config.json').read_text(encoding='utf-8'))['backend']['mode'] == 'direct'
     assert not list((tmp_path / 'temp').glob('ff-download-*.json'))
 

@@ -37,7 +37,7 @@ def validate_manifest(items: object) -> list[dict]:
 
 
 def run_bundle(items: list[dict], *, workers: int = 2, file_workers: int = 2,
-               threads: int = 2, executable: str = sys.executable,
+               threads: int = 4, executable: str = sys.executable,
                script: Path = ROOT / 'tools' / 'fetch_model.py') -> int:
     validate_manifest(items)
     if not 1 <= workers <= 4 or not 1 <= file_workers <= 4 or not 1 <= threads <= 4:
@@ -141,7 +141,7 @@ def main(argv=None):
     parser.add_argument('--manifest', required=True)
     parser.add_argument('--workers', type=int, default=2)
     parser.add_argument('--file-workers', type=int, default=2)
-    parser.add_argument('--threads', type=int, default=2)
+    parser.add_argument('--threads', type=int, default=4)
     args = parser.parse_args(argv)
     try:
         manifest = json.loads(Path(args.manifest).read_text(encoding='utf-8'))

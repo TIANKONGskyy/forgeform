@@ -51,10 +51,6 @@ if (Test-Path $bootstrap) {
                 } else {
                     Say 'No network, skipping update check.' 'DarkGray'
                 }
-                if ($info.steampp -and -not $info.steampp.installed) {
-                    Say 'Steam++ not found - model downloads may be slow.' 'DarkYellow'
-                    Say '  Install it if you want faster downloads: https://steampp.net/' 'DarkGray'
-                }
             }
         } catch {
             Say 'Self-check skipped.' 'DarkGray'

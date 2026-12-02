@@ -11,7 +11,7 @@
    - 没网络 / 已经最新 → 直接返回，进应用
    - 有新版本 → 询问用户要不要装（不自动装）
 2. **桌面快捷方式**：没有就建一个（只建一次，不覆盖已有的）
-3. **网络加速**：下载模型前如果慢，提示可以装 Steam++（**用户点确认才装**）
+3. **网络加速**：使用内置下载源与自动回退
 
 ## 为什么更新不自动装
 
@@ -269,27 +269,6 @@ def auto_update(quiet: bool = False) -> dict:
             "output": (r.stdout or "")[-500:] if ok else (r.stderr or "")[-500:]}
 
 
-# ── Steam++ ────────────────────────────────────────────────
-def steampp_state() -> dict:
-    try:
-        sys.path.insert(0, str(ROOT))
-        from backend import netboost
-        return netboost.detect()
-    except Exception as exc:
-        return {"installed": False, "error": str(exc)}
-
-
-STEAMPP_URL = "https://steampp.net/download"
-
-
-def offer_steampp() -> dict:
-    """询问用户要不要装 Steam++。返回用户的决定，不在这里装。"""
-    st = steampp_state()
-    if st.get("installed"):
-        return {"installed": True, "ask": False, **st}
-    return {"installed": False, "ask": True, "url": STEAMPP_URL, **st}
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quiet", action="store_true")
@@ -333,12 +312,7 @@ def main() -> int:
             else:
                 _log(f"检查更新: 已是最新 {upd['current']}（{dt:.1f}s）")
 
-    # 3. Steam++ 状态（只报状态，安装由界面询问）
-    sp = offer_steampp()
-    if not args.quiet:
-        _log(f"Steam++: {'已装' + sp.get('path', '') if sp.get('installed') else '未装（可用 ' + STEAMPP_URL + '）'}")
-
-    result = {"version": local_version(), "update": upd, "shortcut": sc, "steampp": sp}
+    result = {"version": local_version(), "update": upd, "shortcut": sc}
     out = ROOT / "logs" / "bootstrap.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
