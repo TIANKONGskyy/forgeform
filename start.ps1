@@ -65,6 +65,10 @@ if (Test-Path $bootstrap) {
 # there is none, install 3.12.9 for the current user (no admin, no UAC) and keep going.
 
 function Find-SupportedPython {
+    # Native launchers write expected lookup failures to stderr. In Windows
+    # PowerShell 5.1 Stop would turn those into terminating errors and prevent
+    # trying another version or installing Python.
+    $ErrorActionPreference = 'Continue'
     # 1) py launcher (most reliable, bypasses PATH order)
     if (Get-Command py -ErrorAction SilentlyContinue) {
         foreach ($v in @('3.12', '3.13', '3.11')) {
@@ -83,14 +87,18 @@ function Find-SupportedPython {
     )
     foreach ($k in $known) {
         if (Test-Path $k) {
-            $v = (& $k -c "import sys;print('%d.%d'%sys.version_info[:2])" 2>$null).Trim()
+            $v = & $k -c "import sys;print('%d.%d'%sys.version_info[:2])" 2>$null
+            if ($LASTEXITCODE -ne 0 -or -not $v) { continue }
+            $v = "$v".Trim()
             if ($v -in @('3.11', '3.12', '3.13')) { return @{ exe = $k; ver = $v; how = 'install dir' } }
         }
     }
     # 3) whatever `python` resolves to
     $onPath = Get-Command python -ErrorAction SilentlyContinue
     if ($onPath) {
-        $v = (& $onPath.Source -c "import sys;print('%d.%d'%sys.version_info[:2])" 2>$null).Trim()
+        $v = & $onPath.Source -c "import sys;print('%d.%d'%sys.version_info[:2])" 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $v) { return $null }
+        $v = "$v".Trim()
         if ($v -in @('3.11', '3.12', '3.13')) {
             return @{ exe = $onPath.Source; ver = $v; how = 'PATH' }
         }
