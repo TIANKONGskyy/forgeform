@@ -105,13 +105,45 @@ function downloadProgress(j){
   const etaText=Number.isFinite(eta)&&eta>0 ? ` · 此文件约剩 ${Math.ceil(eta/60)} 分钟` : '';
   return {percent, detail:`最近报告文件：${done.toFixed(0)} / ${size.toFixed(0)} MB · ${Number.isFinite(speed)&&speed>=0 ? speed.toFixed(2)+' MB/s' : '速度未知'}${etaText}`};
 }
+function parallelDownloadInfo(j){
+  // These are file counts and names reported by the downloader, not a byte
+  // total or an estimate of remaining installation time.
+  if(!Array.isArray(j.download_active)) return null;
+  const names=j.download_active.filter(name=>typeof name==='string' && name.length>0);
+  const count=value=>Number.isInteger(value) && value>=0 ? value : null;
+  const done=count(j.download_completed), total=count(j.download_total), failed=count(j.download_failed), preparing=count(j.download_preparing);
+  if(!names.length && !(total>0) && !(failed>0) && !(preparing>0)) return null;
+  const parts=[];
+  if(done!==null && total!==null) parts.push(preparing===0 ? `已完成 ${done} / ${total} 个文件` : `已完成 ${done} / 已知 ${total} 个文件`);
+  else if(done!==null) parts.push(`已完成 ${done} 个文件`);
+  if(failed!==null && failed>0) parts.push(`失败 ${failed} 个文件`);
+  parts.push(`正在处理 ${names.length} 个文件`);
+  if(preparing>0) parts.push(`正在读取 ${preparing} 个模型清单，文件总数可能增加`);
+  else if(preparing===null) parts.push('文件清单状态未知，总数可能增加');
+  return {summary:parts.join(' · '), names};
+}
+function renderDownload(j){
+  const card=$('download'), parallel=$('parallel-download');
+  const dl=j.status==='running' ? downloadProgress(j) : null;
+  const info=j.status==='running' ? parallelDownloadInfo(j) : null;
+  card.hidden=!dl&&!info;
+  const head=card.querySelector('.download-head'), track=card.querySelector('.download-track');
+  head.hidden=!dl; track.hidden=!dl; $('download-detail').hidden=!dl;
+  if(dl){$('download-name').textContent=j.file;$('download-pct').textContent=dl.percent.toFixed(1)+'%';$('download-detail').textContent=dl.detail;$('download-bar').style.width=dl.percent+'%';}
+  parallel.hidden=!info;
+  if(info){
+    const summary=document.createElement('div'); summary.className='parallel-summary'; summary.textContent=info.summary;
+    const list=document.createElement('ul'); list.className='parallel-files';
+    info.names.forEach(name=>{const item=document.createElement('li'); item.textContent=name; list.append(item);});
+    parallel.replaceChildren(summary,list);
+  }else parallel.replaceChildren();
+}
 async function poll(){try{const s=await api('status'),j=s.job;window.connectionError=false;
   const showJob=$('show-job'); if(showJob) showJob.hidden=j.status==='idle';
   try{if(launchPending&&!s.ready){const el=document.querySelector('#create-empty p');if(el)el.textContent='创作空间正在启动（约 10-20 秒，首次加载更久）…'}}catch(_){}
   await syncWorkspace(s);renderScan(s.snapshot);$('top-status').textContent=j.status==='running'?j.label:s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle';$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=j.status!=='running';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=j.status==='running'?'正在处理，详细记录会持续更新。':''}
 // 下载中的文件级进度：只显示"第几步"时，30 GB 的模型看着像卡死
-const dl=j.status==='running' ? downloadProgress(j) : null;
-if(dl){$('download').hidden=false;$('download-name').textContent=j.file;$('download-pct').textContent=dl.percent.toFixed(1)+'%';$('download-detail').textContent=dl.detail;$('download-bar').style.width=dl.percent+'%'}else{$('download')&&($('download').hidden=true)}for(const id of ['scan','runtime','launch'])$(id).disabled=j.status==='running';$('install').disabled=j.status==='running'||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
+renderDownload(j);for(const id of ['scan','runtime','launch'])$(id).disabled=j.status==='running';$('install').disabled=j.status==='running'||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
 poll();setInterval(poll,1500);
 
 // ── 删除：单模型 / 整个铸想 ──
@@ -470,7 +502,8 @@ function pollQuickDownload(){
       const s = await api('status'), j = s.job || {};
       if(j.status === 'running' || j.status === 'queued'){
         const dl=downloadProgress(j);
-        msg.textContent = dl ? `${j.label||'正在安装'} · 最近文件 ${dl.percent.toFixed(0)}%（并非总进度）` : `${j.label||'正在安装'} · 进度请查看详细记录`;
+        const info=parallelDownloadInfo(j);
+        msg.textContent = info ? `${j.label||'正在安装'} · ${info.summary}` : dl ? `${j.label||'正在安装'} · 最近文件 ${dl.percent.toFixed(0)}%（并非总进度）` : `${j.label||'正在安装'} · 进度请查看详细记录`;
         return;
       }
       clearInterval(_qsTimer);

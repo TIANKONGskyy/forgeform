@@ -71,7 +71,7 @@ def test_ui_only_missing_setup_returns_actionable_failure_without_writes(tmp_pat
         thread.join()
 
 
-def test_download_progress_resets_when_next_step_starts(tmp_path):
+def test_download_progress_resets_when_next_step_starts(tmp_path, monkeypatch):
     app = Studio(tmp_path)
     (tmp_path / '.venv').mkdir()
     (tmp_path / '.venv' / '.deps-ok').touch()
@@ -87,7 +87,8 @@ def test_download_progress_resets_when_next_step_starts(tmp_path):
             app.job.update(file='first.safetensors', percent=100.0, downloaded_mb=10,
                            size_mb=10, speed_mbps=1, eta_sec=5)
         else:
-            app.cancelled.set()  # No calibration or external calls in this test.
+            from types import SimpleNamespace
+            monkeypatch.setattr('backend.studio.subprocess.run', lambda *a, **k: SimpleNamespace(stdout=''))
     app.command = command
     app.install('test')
     second = seen[1]

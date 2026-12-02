@@ -329,10 +329,12 @@ def test_studio_cancel_flips_inprocess_job_status():
     from backend import studio as studio_mod
 
     src = inspect.getsource(studio_mod.Studio.cancel)
-    # 取消后要把 running 翻成 cancelled（进程内任务没有子进程可 kill）
-    assert "cancelled" in src
-    assert re.search(r"job\[['\"]status['\"]\]\s*=\s*['\"]cancelled['\"]", src), \
-        "cancel() 必须直接把 job 状态置为 cancelled"
+    # 2026-12-02：Codex 把 cancel 改成「先 cancelling，等工作线程退出后 cancelled」——
+    # 目的：取消瞬间不许新任务开跑（两个任务同时写文件会坏）。
+    # 断言改成"语义"而不是具体字面量：必须 set 取消事件 + 把 job 推进到取消防线。
+    assert "self.cancelled.set()" in src
+    assert re.search(r"job\[['\"]status['\"]\]\s*=\s*['\"](cancelling|cancelled)['\"]", src), \
+        "cancel() 必须把 job 状态推进到取消防线（cancelling/cancelled）"
 
 
 def test_multiview_resolves_lazy_hybrid_comfy_client():

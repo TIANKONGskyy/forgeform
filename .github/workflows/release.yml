@@ -86,6 +86,13 @@ jobs:
           ls -lh "$BOOT"
           echo "ASSET_BOOT=$BOOT" >> "$GITHUB_ENV"
 
+      - name: Package single-file setup (double-click, no unzip)
+        # 用户要求：下载下来双击就装，不要再解压一次
+        run: |
+          python3 tools/make_setup_bat.py --boot boot --out forgeform-setup.bat
+          ls -lh forgeform-setup.bat
+          echo "ASSET_SETUP=forgeform-setup.bat" >> "$GITHUB_ENV"
+
       - name: Create or update release
         uses: softprops/action-gh-release@v2
         with:
@@ -95,6 +102,7 @@ jobs:
             ${{ env.ASSET_ZIP }}
             ${{ env.ASSET_TAR }}
             ${{ env.ASSET_BOOT }}
+            ${{ env.ASSET_SETUP }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |

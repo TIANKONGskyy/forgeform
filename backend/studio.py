@@ -12,9 +12,64 @@ import sys
 import threading
 import time
 import urllib.request
+from contextlib import contextmanager
+from functools import wraps
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
+
+_INSTALL_LOCK_STATE = threading.local()
+
+
+@contextmanager
+def _installation_lock(root):
+    """Non-blocking per-installation OS lock; the OS releases it on process exit."""
+    key = str(Path(root).resolve()).casefold()
+    held = getattr(_INSTALL_LOCK_STATE, 'held', set())
+    if key in held:
+        yield
+        return
+    lock_dir = Path(root) / 'runtime'
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    stream = (lock_dir / 'installation-lock.log').open('a+b')
+    locked = False
+    try:
+        stream.seek(0, os.SEEK_END)
+        if stream.tell() == 0:
+            stream.write(b'0')
+            stream.flush()
+        stream.seek(0)
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError as exc:
+            raise RuntimeError('另一窗口正在安装或修改配置，请等待完成后重试') from exc
+        _INSTALL_LOCK_STATE.held = held | {key}
+        yield
+    finally:
+        if locked:
+            _INSTALL_LOCK_STATE.held = held
+            stream.seek(0)
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        stream.close()
+
+
+def _exclusive_install(fn):
+    @wraps(fn)
+    def wrapped(self, *args, **kwargs):
+        with _installation_lock(self.root):
+            return fn(self, *args, **kwargs)
+    return wrapped
 
 
 # ── 国内 pip 源 ────────────────────────────────────────────
@@ -117,6 +172,23 @@ class Studio:
         line = line or ""
         with self.lock:
             self.job['tick'] = time.time()
+            prefix = 'FF_PROGRESS_JSON '
+            if line.startswith(prefix) and len(line) <= 16384:
+                try:
+                    data = json.loads(line[len(prefix):])
+                    completed, total, failed = (data[k] for k in ('completed', 'total', 'failed'))
+                    preparing = data.get('preparing', 0)
+                    active = data['active']
+                    if (not all(type(v) is int and 0 <= v <= 100000 for v in (completed, total, failed, preparing))
+                            or completed > total or failed > total or not isinstance(active, list)
+                            or len(active) > 32 or not all(isinstance(x, str) and len(x) <= 512 for x in active)):
+                        return
+                    self.job.update(download_completed=completed, download_total=total,
+                                    download_active=active, download_files=len(active),
+                                    download_failed=failed, download_preparing=preparing)
+                except (ValueError, TypeError, KeyError):
+                    pass
+                return
             m = self._PROGRESS_RE.search(line)
             if m:
                 pct, done, size, speed, name = m.groups()
@@ -158,7 +230,7 @@ class Studio:
 
     def start_job(self, label, fn):
         with self.lock:
-            if self.job['status'] == 'running':
+            if self.job['status'] in ('running', 'cancelling'):
                 raise ValueError('已有任务运行，请等待完成或取消')
             # 注意：这里必须无条件清掉上一步的取消标记 —— 用户"取消后再点检测/安装"
             # 是正常操作，如果留着标记，新任务会被当成已取消而不执行
@@ -183,24 +255,21 @@ class Studio:
         return {'ok': True}
 
     def cancel(self):
-        self.cancelled.set()
-        child = self.child
+        with self.lock:
+            self.cancelled.set()
+            child = self.child
+            if self.job.get('status') == 'running':
+                # Codex 2026-12-02：统一标 cancelling —— 新任务会被挡住，
+                # 等工作线程自己退出后由 run() 翻成 cancelled（避免两个任务同时写文件）。
+                self.job['status'] = 'cancelling'
+                self.job['label'] = '正在取消'
+                self.log('正在取消任务，等待工作线程退出')
         if child and child.poll() is None:
             if os.name == 'nt':
                 subprocess.run(['taskkill', '/PID', str(child.pid), '/T', '/F'], capture_output=True,
                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             else:
                 child.terminate()
-        # ★ 2026-11-27 实测修：环境扫描 / 耗时校准这类**进程内**任务没有子进程，
-        #   原来 cancel() 只 set 了事件，job 状态一直卡在 running →
-        #   前端显示"还在跑"，后续 POST /api/config 也被
-        #   "请等待当前安装完成后再保存" 拦住（实测就是这个把 test_basic 的
-        #   取消任务 / 保存配置两项打红的）。这里直接翻状态，用户点了取消就该立刻看到。
-        with self.lock:
-            if self.job.get('status') == 'running':
-                self.job['status'] = 'cancelled'
-                self.job['label'] = '已取消'
-                self.log('用户取消了当前任务')
         return {'ok': True}
 
     def scan(self, model_root=''):
@@ -238,6 +307,7 @@ class Studio:
         p = self.root / 'config.json'
         return json.loads((p if p.exists() else self.root / 'config.example.json').read_text(encoding='utf-8-sig'))
 
+    @_exclusive_install
     def runtime_install(self):
         venv = self.root / '.venv'
         if not (venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')).exists():
@@ -266,6 +336,7 @@ class Studio:
         if launch and not self.cancelled.is_set():
             self.launch()
 
+    @_exclusive_install
     def install(self, key, llm=""):
         # 调试/自检用：把"下载"跳过去，只走流程。默认关闭。
         # 加这个是因为"一键开始会不会真的开下载"只能这样验 —— 否则测一次要下 14 GB。
@@ -301,7 +372,9 @@ class Studio:
         for i, item in enumerate(plan.downloads):
             # A completed file's metrics must never be shown for the next step.
             self.job.update(step=i, label='正在准备 ' + item.repo, file='', percent=0.0,
-                            downloaded_mb=0.0, size_mb=0.0, speed_mbps=0.0, eta_sec=0)
+                            downloaded_mb=0.0, size_mb=0.0, speed_mbps=0.0, eta_sec=0,
+                            download_completed=0, download_total=0, download_active=[],
+                            download_files=0, download_failed=0, download_preparing=0)
             if item.kind == 'framework':
                 if item.plugin_id == 'ollama':
                     exe = shutil.which('ollama') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Ollama/ollama.exe')
@@ -384,7 +457,10 @@ class Studio:
                 except RuntimeError as exc:
                     raise RuntimeError('3D 权重或 DINOv2 运行环境兼容性检查失败，配置未保存；请查看详细记录') from exc
         # Commit only after every step succeeded. Failed downloads never become active.
-        save_config(self.root, plan.config_patch)
+        with self.lock:
+            if self.cancelled.is_set():
+                raise RuntimeError('任务已取消，配置未保存')
+            save_config(self.root, plan.config_patch)
         self.job['step'] = self.job['total']
         self.log('模型及配置已保存。可以进入创作。')
 
@@ -421,9 +497,10 @@ class Studio:
                 'unavailable_reason': p.unavailable_reason, 'path': ref, 'installed': bool(ref and Path(ref).exists()), 'vram_hint': p.vram_hint})
         return entries
 
+    @_exclusive_install
     def configure(self, data):
         # UI accepts only supported fields, never arbitrary config or shell commands.
-        if self.job['status'] == 'running':
+        if self.job['status'] in ('running', 'cancelling'):
             raise ValueError('请等待当前安装完成后再保存')
         mode = data.get('mode', 'auto')
         quant = data.get('quant', 'auto')
@@ -583,6 +660,7 @@ class Studio:
             return True, ''
         return False, '没有这个模型'
 
+    @_exclusive_install
     def remove_model(self, model_id: str):
         with self.lock:
             return self._remove_model(model_id)
@@ -657,6 +735,7 @@ class Studio:
         return {'items': items,
                 'total_gb': round(sum(i['size_gb'] for i in items), 2)}
 
+    @_exclusive_install
     def purge(self, scope: str = 'all'):
         """删掉铸想自己装的东西。scope: all | runtime | models | outputs。
 
@@ -888,7 +967,8 @@ def make_server(studio, port=7861):
                     # 界面此刻已经能用，下载在后台跑，跑完再自动应用配置。
                     from backend import firstrun
                     mode = (data.get('mode') or 'auto').strip()
-                    result = firstrun.auto() if mode == 'auto' else firstrun.apply(mode)
+                    with _installation_lock(studio.root):
+                        result = firstrun.auto() if mode == 'auto' else firstrun.apply(mode)
                     if (result.get('need_download') and result.get('ok')
                             and data.get('start_download', True)
                             and studio.job.get('status') not in ('running', 'queued')):
@@ -960,7 +1040,8 @@ def make_server(studio, port=7861):
                             if data.get(k) is not None:
                                 section[k] = data[k]
                         section['enabled'] = bool(data.get('enabled', True))
-                    save_config(studio.root, {'cloud': cloud_cfg})
+                    with _installation_lock(studio.root):
+                        save_config(studio.root, {'cloud': cloud_cfg})
                     result = {'ok': True, 'cloud': cloud.status()}
                 elif self.path == '/api/maintenance':
                     from backend import maintenance as mt

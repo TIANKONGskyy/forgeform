@@ -12,7 +12,7 @@ from backend.studio import Studio
 
 
 @pytest.mark.parametrize('changed, succeeds', [(True, False), (False, True)])
-def test_install_checks_downloaded_weights_with_target_runtime(tmp_path, changed, succeeds):
+def test_install_checks_downloaded_weights_with_target_runtime(tmp_path, monkeypatch, changed, succeeds):
     root = tmp_path / 'app'
     root.mkdir()
     (root / 'config.json').write_text('{"backend": {"mode": "old"}}', encoding='utf-8')
@@ -36,11 +36,12 @@ def test_install_checks_downloaded_weights_with_target_runtime(tmp_path, changed
     def fake_command(argv):
         commands.append(argv)
         if len(argv) > 2 and argv[1] == '-c' and 'legacy_dinov2_mismatch' in argv[2]:
-            env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(packages), str(Path(__file__).resolve().parents[1]))))
+            env = dict(os.environ, PYTHONUTF8='1', PYTHONPATH=os.pathsep.join((str(packages), str(Path(__file__).resolve().parents[1]))))
             result = subprocess.run([sys.executable, *argv[1:]], cwd=root, env=env, capture_output=True, text=True, encoding='utf-8')
             if result.returncode:
                 raise RuntimeError(result.stderr)
-            app.cancelled.set()  # Skip calibration; no real environment or network is touched.
+            from types import SimpleNamespace
+            monkeypatch.setattr('backend.studio.subprocess.run', lambda *a, **k: SimpleNamespace(stdout=''))
     app.command = fake_command
     if succeeds:
         app.install('test')

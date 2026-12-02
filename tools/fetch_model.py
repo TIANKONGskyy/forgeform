@@ -28,6 +28,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 # 下载链路：多留几个源。国内直连 HF 经常在最后几 MB 断掉或者返回 5xx，
@@ -55,13 +56,13 @@ def _get(url: str, timeout: int = 30) -> bytes:
         return r.read()
 
 
-def list_files(repo: str, base: str) -> list[tuple[str, int]]:
+def list_files(repo: str, base: str, revision: str = "main") -> list[tuple[str, int]]:
     """返回 [(rfilename, size)]。
 
     HF 的 tree API 有的镜像不支持 expand / recursive 参数，会直接 400；
     所以逐个降级，最后回落到 `/api/models/<repo>` 的 siblings（只有名字、没有大小）。
     """
-    api = f"{base}/api/models/{repo}/tree/main"
+    api = f"{base}/api/models/{repo}/tree/{revision}"
     last = None
     for qs in ("?recursive=true&expand=true", "?recursive=true", ""):
         try:
@@ -83,6 +84,8 @@ def list_files(repo: str, base: str) -> list[tuple[str, int]]:
     # 最后一条路：siblings（只有文件名，大小靠下载时 HEAD 补）
     try:
         info = json.loads(_get(f"{base}/api/models/{repo}"))
+        if revision != "main" and info.get("sha") != revision:
+            raise ValueError("仓库版本已变化，不能使用未固定版本的文件列表")
         sib = info.get("siblings") or []
         out = [(s["rfilename"], 0) for s in sib if s.get("rfilename")]
         if out:
@@ -92,6 +95,16 @@ def list_files(repo: str, base: str) -> list[tuple[str, int]]:
         last = exc
 
     raise RuntimeError(f"列文件失败: {last}")
+
+
+def resolve_revision(repo: str, base: str) -> str:
+    """Return a verified commit id, or empty when the mirror cannot supply one."""
+    try:
+        info = json.loads(_get(f"{base}/api/models/{repo}", timeout=8))
+        revision = str(info.get("sha") or "")
+        return revision if re.fullmatch(r"[a-fA-F0-9]{40,64}", revision) else ""
+    except Exception:
+        return ""
 
 
 def probe_mirrors(repo: str, timeout: int = 8) -> tuple[str, float]:
@@ -129,6 +142,12 @@ def _content_length(url: str) -> int:
     req = urllib.request.Request(url, headers={"User-Agent": UA}, method="HEAD")
     with urllib.request.urlopen(req, timeout=20) as r:
         return int(r.headers.get("Content-Length") or 0)
+
+
+def _publish_new_file(source: Path, dest: Path) -> None:
+    """Publish atomically without replacing a destination created by another job."""
+    os.link(source, dest)
+    source.unlink()
 
 
 def _identity(url: str) -> tuple[int, str]:
@@ -309,14 +328,10 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10,
         finally:
             stop_wd.set()
         if not size or part.stat().st_size == size:
-            if dest.exists():
-                raise FileExistsError("目标文件在下载期间出现，保留原文件")
-            part.replace(dest)
+            _publish_new_file(part, dest)
             return True
     if part.exists() and (not size or part.stat().st_size == size):
-        if dest.exists():
-            raise FileExistsError("目标文件在下载期间出现，保留原文件")
-        part.replace(dest)
+        _publish_new_file(part, dest)
         return True
     print(f"    ✗ 未完成 {part.stat().st_size if part.exists() else 0}/{size} 字节")
     return False
@@ -384,6 +399,7 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
                 time.sleep(1.5)
 
     t0 = time.time()
+    initial_done = sum(p.stat().st_size for p in part_dir.iterdir() if p.is_file())
     ts = [threading.Thread(target=job, args=(i,), daemon=True) for i in range(threads)]
     for t in ts:
         t.start()
@@ -397,7 +413,7 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
         pct = done / size * 100 if size else 0
         bucket = int(pct // 5)
         if bucket != last_bucket:
-            sp = done / max(now - t0, 0.1) / 1024 / 1024
+            sp = max(0, done - initial_done) / max(now - t0, 0.1) / 1024 / 1024
             print(f"    {pct:5.1f}%  {done/1024/1024:8.1f}/{size/1024/1024:.1f} MB  "
                   f"{sp:5.2f} MB/s  ({dest.name})", flush=True)
             last_bucket = bucket
@@ -426,9 +442,7 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
                         shutil.copyfileobj(segment, out, length=1024 * 1024)
         if tmp_path.stat().st_size != size:
             raise RuntimeError("合并文件大小不符")
-        if dest.exists():
-            raise FileExistsError("目标文件在下载期间出现，保留原文件")
-        os.replace(tmp_path, dest)
+        _publish_new_file(tmp_path, dest)
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
@@ -463,12 +477,15 @@ def main() -> int:
     ap.add_argument("--include", action="append", default=[], help="只下匹配这个正则的文件")
     ap.add_argument("--exclude", action="append", default=[], help="排除匹配这个正则的文件")
     ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--file-workers", type=int, default=2, help="同时下载的文件数（1 到 4）")
     ap.add_argument("--mirror", default="auto", choices=["auto", "hf", "mirror", "mirror2"],
                     help="auto=优先使用可用源，失败时尝试其他源（不保证最快）")
     ap.add_argument("--dry-run", action="store_true", help="只列文件，不下")
     args = ap.parse_args()
     if not 1 <= args.threads <= 16:
         ap.error('--threads 必须在 1 到 16 之间')
+    if not 1 <= args.file_workers <= 4:
+        ap.error('--file-workers 必须在 1 到 4 之间')
     try:
         for pattern in args.include + args.exclude:
             re.compile(pattern)
@@ -488,9 +505,11 @@ def main() -> int:
         base = MIRRORS[args.mirror]
     bases = list(dict.fromkeys([base, *MIRRORS.values()])) if args.mirror == "auto" else [base]
     files = None
+    revision = ""
     for candidate in bases:
         try:
-            files = list_files(args.repo, candidate)
+            revision = resolve_revision(args.repo, candidate)
+            files = list_files(args.repo, candidate, revision or "main")
             base = candidate
             break
         except Exception as exc:
@@ -499,14 +518,26 @@ def main() -> int:
         print("所有候选源均无法列出文件")
         return 1
     bases = [base] + [candidate for candidate in bases if candidate != base]
+    if not revision:
+        # Cannot prove that another mirror has the same object revision.
+        bases = [base]
+        print("无法确定仓库提交版本，本次不跨镜像切换；文件一致性需要另行验证。")
+    else:
+        print(f"仓库版本: {revision}")
     print(f"使用: {base}\n")
 
     picked = [(p, s) for p, s in files if _match(p, args.include, args.exclude)]
+    targets = set()
     for path, _ in picked:
         target = dest / path
         if ':' in path or '\\' in path or '..' in Path(path).parts or not target.resolve().is_relative_to(dest.resolve()) or target.resolve() == dest.resolve():
             print(f'拒绝不安全的仓库文件路径：{path}')
             return 1
+        target_key = str(target.resolve()).casefold()
+        if target_key in targets:
+            print(f'拒绝重复的仓库文件路径：{path}')
+            return 1
+        targets.add(target_key)
     if not picked:
         print("未找到匹配的模型文件，请检查仓库与过滤条件。")
         return 1
@@ -523,8 +554,10 @@ def main() -> int:
         free = shutil.disk_usage(str(probe)).free
     except Exception:
         pass
-    if free and total and free < total * 1.1:
-        print(f"✗ 磁盘不够：需要 {total/1024**3:.1f} GB，可用 {free/1024**3:.1f} GB")
+    extra = sum(sorted((s for _, s in picked if s), reverse=True)[:args.file_workers])
+    required = total * 1.1 + extra
+    if free and total and free < required:
+        print(f"✗ 磁盘不够：含分片合并预计需要 {required/1024**3:.1f} GB，可用 {free/1024**3:.1f} GB")
         return 1
     if free:
         print(f"磁盘可用 {free/1024**3:.1f} GB（够）\n")
@@ -535,23 +568,47 @@ def main() -> int:
         return 0
 
     t0 = time.time()
-    ok = 0
-    for i, (path, size) in enumerate(picked, 1):
-        print(f"[{i}/{len(picked)}] {path}  ({size/1024**2:.1f} MB)")
-        for candidate in bases:
-            url = f"{candidate}/{args.repo}/resolve/main/{path}"
-            try:
-                if download_file(url, dest / path, size, threads=args.threads):
-                    ok += 1
-                    break
-            except Exception as exc:
-                print(f"    ✗ {type(exc).__name__}: {exc}")
-            if candidate != bases[-1]:
-                print("    当前源下载失败，保留已有分片并尝试下一来源。")
+    status_lock = threading.Lock()
+    progress = {"completed": 0, "total": len(picked), "active": [], "failed": 0}
+
+    def report():
+        sys.stdout.write("FF_PROGRESS_JSON " + json.dumps(progress, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+    def fetch_one(index, path, size):
+        with status_lock:
+            progress["active"].append(path)
+            report()
+        success = False
+        try:
+            print(f"[{index}/{len(picked)}] {path}  ({size/1024**2:.1f} MB)", flush=True)
+            for candidate in bases:
+                url = f"{candidate}/{args.repo}/resolve/{revision or 'main'}/{path}"
+                try:
+                    if download_file(url, dest / path, size, threads=args.threads):
+                        success = True
+                        break
+                except Exception as exc:
+                    print(f"    ✗ {path}: {type(exc).__name__}: {exc}", flush=True)
+                if candidate != bases[-1]:
+                    print(f"    {path}：当前源失败，尝试下一来源。", flush=True)
+            return success
+        finally:
+            with status_lock:
+                progress["active"].remove(path)
+                progress["completed" if success else "failed"] += 1
+                report()
+
+    with status_lock:
+        report()
+    with ThreadPoolExecutor(max_workers=args.file_workers) as pool:
+        futures = [pool.submit(fetch_one, i, path, size) for i, (path, size) in enumerate(picked, 1)]
+        for future in as_completed(futures):
+            future.result()
+    ok = progress["completed"]
 
     el = time.time() - t0
-    got = sum((p.stat().st_size for p in dest.rglob("*") if p.is_file()), 0)
-    print(f"\n完成 {ok}/{len(picked)} 个文件，{got/1024**3:.2f} GB，耗时 {el/60:.1f} 分钟")
+    print(f"\n完成 {ok}/{len(picked)} 个文件，耗时 {el/60:.1f} 分钟")
     return 0 if ok == len(picked) else 1
 
 

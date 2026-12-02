@@ -103,7 +103,9 @@ def test_auto_mirror_falls_back_per_file_without_changing_explicit_choice(tmp_pa
     from tools import fetch_model as fetch
     monkeypatch.setattr(fetch, 'MIRRORS', {'mirror': 'https://first.invalid', 'hf': 'https://second.invalid'})
     monkeypatch.setattr(fetch, 'probe_mirrors', lambda repo: ('https://first.invalid', 0.1))
-    monkeypatch.setattr(fetch, 'list_files', lambda repo, base: [('weights.safetensors', 3)])
+    commit = 'a' * 40
+    monkeypatch.setattr(fetch, 'resolve_revision', lambda repo, base: commit)
+    monkeypatch.setattr(fetch, 'list_files', lambda repo, base, revision: [('weights.safetensors', 3)])
     calls = []
     def download(url, dest, size, threads):
         calls.append(url)
@@ -112,7 +114,88 @@ def test_auto_mirror_falls_back_per_file_without_changing_explicit_choice(tmp_pa
     monkeypatch.setattr(sys, 'argv', ['fetch_model.py', '--repo', 'org/model', '--dest', str(tmp_path)])
     assert fetch.main() == 0
     assert len(calls) == 2 and calls[1].startswith('https://second.invalid')
+    assert all('/resolve/' + commit + '/' in url for url in calls)
     calls.clear()
     monkeypatch.setattr(sys, 'argv', ['fetch_model.py', '--repo', 'org/model', '--dest', str(tmp_path), '--mirror', 'mirror'])
     assert fetch.main() == 1
     assert len(calls) == 1 and calls[0].startswith('https://first.invalid')
+
+
+def test_unknown_commit_does_not_fall_back_to_another_mirror(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setattr(fetch, "MIRRORS", {"mirror": "https://one.invalid", "hf": "https://two.invalid"})
+    monkeypatch.setattr(fetch, "probe_mirrors", lambda repo: ("https://one.invalid", 0.1))
+    monkeypatch.setattr(fetch, "resolve_revision", lambda repo, base: "")
+    monkeypatch.setattr(fetch, "list_files", lambda repo, base, revision: [("file", 3)])
+    calls = []
+    monkeypatch.setattr(fetch, "download_file", lambda url, *args, **kwargs: calls.append(url) or False)
+    monkeypatch.setattr(sys, "argv", ["fetch_model.py", "--repo", "org/model", "--dest", str(tmp_path)])
+    assert fetch.main() == 1
+    assert len(calls) == 1 and calls[0].startswith("https://one.invalid")
+
+
+def test_multiple_files_run_in_parallel_and_emit_progress(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+    barrier = threading.Barrier(2)
+    monkeypatch.setattr(fetch, "resolve_revision", lambda repo, base: "a" * 40)
+    monkeypatch.setattr(fetch, "list_files", lambda repo, base, revision: [("a.bin", 1), ("b.bin", 1)])
+    def run(url, dest, size, threads):
+        barrier.wait(timeout=5)
+        dest.write_bytes(b"x")
+        return True
+    monkeypatch.setattr(fetch, "download_file", run)
+    monkeypatch.setattr(sys, "argv", ["fetch_model.py", "--repo", "org/model", "--dest", str(tmp_path),
+                                      "--mirror", "hf", "--file-workers", "2"])
+    assert fetch.main() == 0
+    lines = [line.removeprefix("FF_PROGRESS_JSON ") for line in capsys.readouterr().out.splitlines()
+             if line.startswith("FF_PROGRESS_JSON ")]
+    rows = [json.loads(line) for line in lines]
+    assert any(len(row["active"]) == 2 for row in rows)
+    assert rows[-1] == {"completed": 2, "total": 2, "active": [], "failed": 0}
+
+
+def test_cancelled_process_keeps_original_and_does_not_publish_partial(tmp_path):
+    import subprocess
+    import sys
+    started = threading.Event()
+    release = threading.Event()
+    payload = b"test" * (5 * 1024 * 1024)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("ETag", '"cancel-test"')
+            self.end_headers()
+        def do_GET(self):
+            started.set()
+            release.wait(timeout=10)
+            self.send_error(503)
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{http.server_port}/file"
+    dest = tmp_path / "model.bin"
+    original = tmp_path / "original.bin"
+    original.write_bytes(b"preserve")
+    script = "import sys; from pathlib import Path; from tools.fetch_model import download_file; download_file(sys.argv[1], Path(sys.argv[2]), int(sys.argv[3]), threads=2)"
+    proc = subprocess.Popen([sys.executable, "-c", script, url, str(dest), str(len(payload))],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert started.wait(timeout=15)
+        proc.terminate()
+        proc.wait(timeout=10)
+        assert not dest.exists()
+        assert original.read_bytes() == b"preserve"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+        release.set()
+        http.shutdown()
+        http.server_close()
+        thread.join()
