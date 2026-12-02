@@ -52,3 +52,24 @@ process.stdout.write(result ? result.summary : 'null');
         str(Path(__file__).resolve().parents[1] / 'ui' / 'studio.js'), json.dumps(job)],
         check=True, capture_output=True, text=True, encoding='utf-8')
     assert result.stdout == expected
+def test_install_tasks_are_visible_and_rendered_as_text():
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+    import pytest
+    if not shutil.which('node'):
+        pytest.skip('Node.js required')
+    script = r'''
+const src=require('fs').readFileSync(process.argv[1],'utf8');
+const a=src.indexOf('function renderInstallTasks(j)');
+const b=src.indexOf('function renderDownload(j)',a);
+const box={hidden:true,replaceChildren(...x){this.children=x}};
+const doc={createElement(){return {children:[],append(...x){this.children.push(...x)}}}};
+const render=new Function('$','document',src.slice(a,b)+';return renderInstallTasks;')(()=>box,doc);
+render({install_tasks:[{label:'<模型>',state:'running'},{label:'环境',state:'done'}]});
+process.stdout.write(JSON.stringify({hidden:box.hidden,rows:box.children.map(x=>x.children.map(y=>y.textContent))}));
+'''
+    path = Path(__file__).resolve().parents[1] / 'ui' / 'studio.js'
+    result = subprocess.run([shutil.which('node'), '-e', script, str(path)], capture_output=True, text=True, encoding='utf-8', check=True)
+    assert json.loads(result.stdout) == {'hidden': False, 'rows': [['<模型>', '进行中'], ['环境', '已完成']]}

@@ -41,6 +41,7 @@ def test_studio_downloads_models_during_dependency_install_and_commits_on_succes
     bundle = next(i for i, cmd in enumerate(commands) if any(str(x).endswith('fetch_bundle.py') for x in cmd))
     assert any('transformers==5.14.1' in cmd for cmd in commands)
     assert commands[bundle][commands[bundle].index('--threads') + 1] == '4'
+    assert commands[bundle][commands[bundle].index('--file-workers') + 1] == '3'
     assert json.loads((tmp_path / 'config.json').read_text(encoding='utf-8'))['backend']['mode'] == 'direct'
     assert not list((tmp_path / 'temp').glob('ff-download-*.json'))
 
@@ -55,6 +56,49 @@ def test_failed_bundle_does_not_commit_config(tmp_path):
         app.install('laptop')
     assert json.loads((tmp_path / 'config.json').read_text(encoding='utf-8')) == {'before': True}
     assert not list((tmp_path / 'temp').glob('ff-download-*.json'))
+
+
+def test_environment_chat_and_models_run_concurrently(tmp_path, monkeypatch):
+    import threading
+    app = _studio(tmp_path)
+    app.plans['laptop'].downloads[0:0] = [Download('framework', 'ollama', 'installer'),
+                                          Download('llm', 'chat', 'test-model')]
+    barrier = threading.Barrier(3, timeout=5)
+    seen = []
+    def prerequisites(items):
+        if not items:
+            return
+        lane = 'chat' if items[0].plugin_id == 'ollama' else 'environment'
+        seen.append(lane)
+        barrier.wait()
+    def models(items):
+        seen.append('models')
+        barrier.wait()
+    app._install_prerequisites = prerequisites
+    app._download_models = models
+    monkeypatch.setattr('backend.studio.subprocess.run', lambda *a, **k: SimpleNamespace(stdout=''))
+    app.install('laptop')
+    assert set(seen) == {'environment', 'chat', 'models'}
+    assert all(task['state'] == 'done' for task in app.job['install_tasks'])
+
+
+def test_background_failure_stops_other_work_and_keeps_config(tmp_path, monkeypatch):
+    import threading
+    app = _studio(tmp_path)
+    env_started = threading.Event()
+    stopped = threading.Event()
+    def env(items):
+        env_started.set()
+        assert stopped.wait(5)
+    def models(items):
+        assert env_started.wait(5)
+        raise RuntimeError('model source failed')
+    app._install_prerequisites = env
+    app._download_models = models
+    monkeypatch.setattr(app, '_stop_children', lambda *a: stopped.set())
+    with pytest.raises(RuntimeError, match='model source failed'):
+        app.install('laptop')
+    assert json.loads((tmp_path / 'config.json').read_text(encoding='utf-8')) == {'before': True}
 
 
 def test_cancel_cannot_miss_child_between_launch_and_registration(tmp_path, monkeypatch):

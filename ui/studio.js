@@ -123,6 +123,16 @@ function parallelDownloadInfo(j){
   else if(preparing===null) parts.push('文件清单状态未知，总数可能增加');
   return {summary:parts.join(' · '), names};
 }
+function renderInstallTasks(j){
+  const box=$('install-tasks'); if(!box)return;
+  const tasks=Array.isArray(j.install_tasks)?j.install_tasks:[];
+  box.hidden=!tasks.length;
+  const label={waiting:'等待中',running:'进行中',done:'已完成',failed:'未完成'};
+  box.replaceChildren(...tasks.map(task=>{const row=document.createElement('div');row.className='install-task';
+    const name=document.createElement('span');name.textContent=String(task.label||'');
+    const state=document.createElement('b');state.textContent=label[task.state]||'等待中';
+    row.append(name,state);return row;}));
+}
 function renderDownload(j){
   const card=$('download'), parallel=$('parallel-download');
   const dl=j.status==='running' ? downloadProgress(j) : null;
@@ -145,7 +155,7 @@ async function poll(){try{const s=await api('status'),j=s.job;window.connectionE
   try{if(launchPending&&!s.ready){const el=document.querySelector('#create-empty p');if(el)el.textContent='创作空间正在启动（约 10-20 秒，首次加载更久）…'}}catch(_){}
   await syncWorkspace(s);renderScan(s.snapshot);$('top-status').textContent=jobBusy?(j.status==='cancelling'?'正在取消，等待任务退出':j.label):s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle';$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',cancelling:'正在取消，等待任务退出',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=!jobBusy;$('cancel').disabled=j.status!=='running';$('cancel').textContent=j.status==='cancelling'?'正在取消…':'取消任务';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=jobBusy?'正在处理，详细记录会持续更新。':''}
 // 下载中的文件级进度：只显示"第几步"时，30 GB 的模型看着像卡死
-if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;if(lastAction?.name==='update'&&j.status==='done'){versionAvailable=false;$('version-update').disabled=true;$('version-message').textContent='更新完成，请关闭并重新打开铸想。';}renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
+if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;if(lastAction?.name==='update'&&j.status==='done'){versionAvailable=false;$('version-update').disabled=true;$('version-message').textContent='更新完成，请关闭并重新打开铸想。';}renderInstallTasks(j);renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
 poll();setInterval(poll,1500);
 
 // ── 删除：单模型 / 整个铸想 ──

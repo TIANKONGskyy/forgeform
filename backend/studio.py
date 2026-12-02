@@ -365,7 +365,7 @@ class Studio:
         try:
             self.command([*requirements, *PIP_ARGS])
         except RuntimeError:
-            if self.cancelled.is_set():
+            if self.cancelled.is_set() or self.install_abort.is_set():
                 raise
             self.log('镜像安装失败，改用 PyPI 官方源重试。')
             self.command([*requirements, '--index-url', 'https://pypi.org/simple',
@@ -375,9 +375,7 @@ class Studio:
 
     def _install_prerequisites(self, serial_items):
         for i, item in enumerate(serial_items):
-            # A completed file's metrics must never be shown for the next step.
-            self.job.update(step=i, label='正在准备 ' + item.repo, file='', percent=0.0,
-                            downloaded_mb=0.0, size_mb=0.0, speed_mbps=0.0, eta_sec=0)
+            self.log('正在准备 ' + item.repo)
             if item.kind == 'framework':
                 if item.plugin_id == 'ollama':
                     exe = shutil.which('ollama') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Ollama/ollama.exe')
@@ -416,7 +414,7 @@ class Studio:
                     try:
                         self.command([self.python, '-m', 'pip', 'install', _hy, *PIP_ARGS])
                     except Exception:
-                        if self.cancelled.is_set():
+                        if self.cancelled.is_set() or self.install_abort.is_set():
                             raise RuntimeError('任务已取消，可重试续传')
                         self.log('gh-proxy failed for hy3dgen, falling back to GitHub direct...')
                         self.command([self.python, '-m', 'pip', 'install',
@@ -437,7 +435,7 @@ class Studio:
                     subprocess.Popen([exe, 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
                     for _ in range(30):
-                        if self.cancelled.wait(.5):
+                        if self.cancelled.wait(.5) or self.install_abort.is_set():
                             raise RuntimeError('任务已取消')
                         try:
                             urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=1).close()
@@ -464,7 +462,7 @@ class Studio:
                     json.dump(manifest, output, ensure_ascii=False)
                 self.command([sys.executable, '-u', str(self.root / 'tools/fetch_bundle.py'),
                               '--manifest', str(manifest_path), '--workers', '2',
-                              '--file-workers', '2', '--threads', '4'])
+                              '--file-workers', '3', '--threads', '4'])
             finally:
                 if manifest_path is not None:
                     manifest_path.unlink(missing_ok=True)
@@ -510,20 +508,58 @@ class Studio:
                 'fallback_model': llm, 'think': False, 'models': {llm: {'num_ctx': 2048 if hw['ram_gb'] < 20 else 4096}}}
         serial_items = [d for d in plan.downloads if d.kind in ('framework', 'llm')]
         model_items = [d for d in plan.downloads if d.kind not in ('framework', 'llm')]
-        self.job['total'] = len(serial_items) + bool(model_items) + 1
+        chat_items = [d for d in serial_items if d.kind == 'llm' or d.plugin_id == 'ollama']
+        env_items = [d for d in serial_items if d not in chat_items]
+        need_runtime = not (self.root / '.venv' / '.deps-ok').exists()
+        tasks = ([{'key': 'environment', 'label': '基础环境与推理组件', 'state': 'waiting'}]
+                 if need_runtime or env_items else [])
+        if chat_items:
+            tasks.append({'key': 'chat', 'label': '对话环境与模型', 'state': 'waiting'})
+        if model_items:
+            tasks.append({'key': 'models', 'label': '图片与建模模型', 'state': 'waiting'})
+        self.job['install_tasks'] = tasks
+        self.job['total'] = len(tasks) + 1
         self.job.update(file='', percent=0.0, downloaded_mb=0.0, size_mb=0.0,
-                        speed_mbps=0.0, eta_sec=0)
-        # Weight downloads use the desktop interpreter and do not depend on the
-        # inference venv. Run them while serial dependency installation proceeds.
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(self._download_models, model_items) if model_items else None
+                        speed_mbps=0.0, eta_sec=0, label='正在并行准备所选内容')
+
+        def task_state(key, state):
+            with self.lock:
+                self.job['install_tasks'] = [dict(t, state=state) if t['key'] == key else t
+                                             for t in self.job['install_tasks']]
+                self.job['step'] = sum(t['state'] == 'done' for t in self.job['install_tasks'])
+
+        failures = []
+
+        def run_task(key, fn):
+            task_state(key, 'running')
             try:
-                if not (self.root / '.venv' / '.deps-ok').exists():
-                    self.job['label'] = '正在安装基础环境（模型同步下载）' if future else '正在安装基础环境'
-                    self.runtime_install()
-                self._install_prerequisites(serial_items)
-                if future:
-                    self.job['label'] = '等待模型下载完成'
+                fn()
+            except BaseException as exc:
+                task_state(key, 'failed')
+                with self.lock:
+                    if not failures:
+                        failures.append(exc)
+                        self.install_abort.set()
+                self._stop_children()
+                raise
+            task_state(key, 'done')
+
+        # Ollama and model downloads do not need the inference venv. Keep pip
+        # installs on one thread to avoid concurrent writes to that environment.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = []
+            if model_items:
+                futures.append(pool.submit(run_task, 'models', lambda: self._download_models(model_items)))
+            if chat_items:
+                futures.append(pool.submit(run_task, 'chat', lambda: self._install_prerequisites(chat_items)))
+            try:
+                def prepare_environment():
+                    if need_runtime:
+                        self.runtime_install()
+                    self._install_prerequisites(env_items)
+                if need_runtime or env_items:
+                    run_task('environment', prepare_environment)
+                for future in futures:
                     future.result()
             except BaseException:
                 # Prevent late child launches and terminate every owned process;
@@ -531,11 +567,13 @@ class Studio:
                 with self.lock:
                     self.install_abort.set()
                 self._stop_children()
-                if future:
+                for future in futures:
                     try:
                         future.result()
                     except BaseException:
                         pass
+                if failures:
+                    raise failures[0]
                 raise
             finally:
                 self.install_abort.clear()
