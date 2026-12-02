@@ -161,6 +161,18 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
                                  p["temperature"], timeout * 2, p.get("num_ctx"),
                                  json_mode=json_mode, json_schema=json_schema)
         except Exception as e:
+            # 2026-12-02：老版本 Ollama 不认 schema（400）→ 退回普通 json 模式再试一次，
+            # 保证"结构化输出"是增强而不是硬依赖。
+            if json_schema:
+                try:
+                    print(f"[DSH] schema 不被接受（{type(e).__name__}），退回 json 模式")
+                    out = _generate_once(prompt, OLLAMA_MODEL, p["think"], p["num_predict"],
+                                         p["temperature"], timeout, p.get("num_ctx"),
+                                         json_mode=json_mode, json_schema=None)
+                    if out:
+                        return out
+                except Exception as e2:
+                    return f"[描述生成失败: {e2}]"
             return f"[描述生成失败: {e}]"
     if out:
         return out
