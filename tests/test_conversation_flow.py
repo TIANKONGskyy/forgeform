@@ -933,7 +933,8 @@ class TestAgentLayer(unittest.TestCase):
                 '"actions":[{"name":"answer","args":{}}]}')
         cut = full.index("你") + 1
 
-        def fake_stream(prompt, model, think, np_, temp, timeout, status, num_ctx=None, json_mode=False):
+        def fake_stream(prompt, model, think, np_, temp, timeout, status, num_ctx=None,
+                        json_mode=False, json_schema=None):
             for upto in (cut, len(full)):
                 status["thinking"] = status.get("thinking", 0) + 5
                 # 真实 _stream_once 会把思考原文留在 _thinking_text（收尾即判断依据）

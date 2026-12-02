@@ -746,8 +746,10 @@ def check_agent_layer() -> None:
     ck("agent_provider_switch",
        "def _provider" in src_ag and "def _call_model" in src_ag and "def _stream_model" in src_ag
        and "def unload_tuned" in src_ag)
-    ck("plan_uses_provider", "_call_model(ask, timeout=timeout)" in src_ag
-       and "_stream_model(prompt, timeout=timeout, status=status)" in src_ag)
+    ck("plan_uses_provider",
+       # 2026-12-02：规划调用带上 JSON Schema（_call_model 多了一个 kwarg）
+       "_call_model(ask, timeout=timeout" in src_ag
+       and "_stream_model(prompt, timeout=timeout, status=status" in src_ag)
     ck("compact_prompt_available",
        "def _build_compact_prompt" in src_ag and "_COMPACT_SYS" in src_ag
        and "def prompt_style" in src_ag)

@@ -76,9 +76,25 @@ def llm_info() -> dict:
 LAST_THINKING = ""   # 最近一次推理模型吐出的思考文本（think 档开启时 Ollama 会单独给）
 
 
+def _response_format(json_schema: dict | None) -> dict:
+    """OpenAI 兼容接口的 response_format：有 schema 用 json_schema，否则 json_object。"""
+    if json_schema:
+        return {"type": "json_schema",
+                "json_schema": {"name": "plan", "schema": json_schema, "strict": False}}
+    return {"type": "json_object"}
+
+
+def _format_payload(json_mode: bool, json_schema: dict | None) -> dict:
+    """Ollama 的 format 参数：有 schema 用 schema，否则退回 "json"。"""
+    if json_schema:
+        return {"format": json_schema}
+    return {"format": "json"} if json_mode else {}
+
+
 def _generate_once(prompt: str, model: str, think, num_predict: int,
                    temperature: float, timeout: int, num_ctx: int = None,
-                   json_mode: bool = False) -> str:
+                   json_mode: bool = False,
+                     json_schema: dict | None = None) -> str:
     """单次非流式调用，返回 response 文本（可能为空——推理模型吃光预算时）"""
     global LAST_THINKING
     import urllib.request
@@ -97,7 +113,7 @@ def _generate_once(prompt: str, model: str, think, num_predict: int,
             "think": think,
             "keep_alive": -1,
             "options": opts,
-            **({"format": "json"} if json_mode else {}),
+            **_format_payload(json_mode, json_schema),
         }).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
@@ -111,7 +127,8 @@ def _generate_once(prompt: str, model: str, think, num_predict: int,
     return (d.get("response") or "").strip()
 
 
-def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False) -> str:
+def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
+                 json_schema: dict | None = None) -> str:
     """调用本地对话模型，返回文本响应（配置驱动 + 空正文自愈）。
 
     provider=strata → 走 OpenAI 兼容的 Strata（Qwen3.8-Flash-Next 125B）；
@@ -124,23 +141,25 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False) -> str
         return "[训练进行中，对话模型暂时不可用]"
     prov = _agent_cfg_light().get("provider") or ""
     if prov == "remote" or (prov in ("", "auto") and remote_ready()):
-        out = _call_remote(prompt, timeout=timeout, json_mode=json_mode)
+        out = _call_remote(prompt, timeout=timeout, json_mode=json_mode,
+                          json_schema=json_schema)
         if out:
             return out
         # 远程不通就继续走本地降级（没装本地时最终会返回安全模板，不会崩）
     if prov == "strata":
-        return _call_strata(prompt, timeout=timeout, json_mode=json_mode)
+        return _call_strata(prompt, timeout=timeout, json_mode=json_mode,
+                        json_schema=json_schema)
     p = _profile()
     try:
         out = _generate_once(prompt, OLLAMA_MODEL, p["think"], p["num_predict"],
                              p["temperature"], timeout, p.get("num_ctx"),
-                             json_mode=json_mode)
+                             json_mode=json_mode, json_schema=json_schema)
     except Exception:
         # 冷启动重试一次（模型加载中）
         try:
             out = _generate_once(prompt, OLLAMA_MODEL, p["think"], p["num_predict"],
                                  p["temperature"], timeout * 2, p.get("num_ctx"),
-                                 json_mode=json_mode)
+                                 json_mode=json_mode, json_schema=json_schema)
         except Exception as e:
             return f"[描述生成失败: {e}]"
     if out:
@@ -150,7 +169,7 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False) -> str
     try:
         out = _generate_once(prompt, OLLAMA_MODEL, _SAFE_RETRY["think"],
                              _SAFE_RETRY["num_predict"], p["temperature"], timeout,
-                             json_mode=json_mode)
+                             json_mode=json_mode, json_schema=json_schema)
         if out:
             print(f"[DSH] ⚠️ {OLLAMA_MODEL} 首轮正文为空，安全档重试成功")
             return out
@@ -163,7 +182,7 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False) -> str
         try:
             fp = _profile(fb)
             out = _generate_once(prompt, fb, fp["think"], fp["num_predict"],
-                                 fp["temperature"], timeout, json_mode=json_mode)
+                                 fp["temperature"], timeout, json_mode=json_mode, json_schema=json_schema)
             if out:
                 print(f"[DSH] ⚠️ {OLLAMA_MODEL} 仍无正文，已回退 {fb}")
                 return out
@@ -322,7 +341,8 @@ def remote_ready() -> bool:
     return bool(rc.get("base_url") and rc.get("model"))
 
 
-def _call_remote(prompt: str, timeout: int = 120, json_mode: bool = False) -> str:
+def _call_remote(prompt: str, timeout: int = 120, json_mode: bool = False,
+                 json_schema: dict | None = None) -> str:
     """OpenAI 兼容 /chat/completions。失败返回空串，让上层走降级。"""
     rc = _remote_cfg()
     base = (rc.get("base_url") or "").rstrip("/")
@@ -337,7 +357,7 @@ def _call_remote(prompt: str, timeout: int = 120, json_mode: bool = False) -> st
         "stream": False,
     }
     if json_mode:
-        body["response_format"] = {"type": "json_object"}
+        body["response_format"] = _response_format(json_schema)
     headers = {"Content-Type": "application/json"}
     key = _remote_key(rc)
     if key:
@@ -1253,7 +1273,7 @@ def _strata_request(prompt: str, timeout: int, stream: bool,
         "reasoning_effort": "none",
     }
     if json_mode:
-        body["response_format"] = {"type": "json_object"}
+        body["response_format"] = _response_format(json_schema)
     req = urllib.request.Request(
         f"{base}/chat/completions",
         data=json.dumps(body).encode("utf-8"),
@@ -1263,7 +1283,8 @@ def _strata_request(prompt: str, timeout: int, stream: bool,
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def _call_strata(prompt: str, timeout: int = 180, json_mode: bool = False) -> str:
+def _call_strata(prompt: str, timeout: int = 180, json_mode: bool = False,
+                 json_schema: dict | None = None) -> str:
     global LAST_THINKING
     try:
         with _strata_request(prompt, timeout, False, json_mode) as resp:
@@ -1577,7 +1598,8 @@ def is_model_resident() -> bool:
 
 def _stream_once(prompt: str, model: str, think, num_predict: int,
                  temperature: float, timeout: int, status: dict, num_ctx: int = None,
-                 json_mode: bool = False):
+                 json_mode: bool = False,
+                 json_schema: dict | None = None):
     """单次流式调用，逐块 yield「累积文本」。出没出正文记在 status['chars']。"""
     if _training_lock_active():
         # 训练期间不流式加载模型（会把 12.9GB 拉回显存）。产出非 JSON 文本，
@@ -1598,7 +1620,7 @@ def _stream_once(prompt: str, model: str, think, num_predict: int,
             "model": model, "prompt": prompt, "stream": True,
             "think": think, "keep_alive": -1,
             "options": opts,
-            **({"format": "json"} if json_mode else {}),
+            **_format_payload(json_mode, json_schema),
         }).encode("utf-8"),
         headers={"Content-Type": "application/json"}, method="POST"
     )

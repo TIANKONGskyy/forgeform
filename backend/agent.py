@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import describer
+from .plan_schema import PLAN_SCHEMA
 
 ROOT = Path(__file__).parent.parent
 
@@ -714,10 +715,17 @@ def tuned_url() -> str:
     return _agent_cfg().get("tuned_url", "http://127.0.0.1:8082")
 
 
-def _call_model(prompt: str, timeout: int = 180) -> str:
+def _use_schema() -> bool:
+    """config.json → agent.structured_outputs（默认开）。"""
+    v = _agent_cfg().get("structured_outputs", True)
+    return bool(v)
+
+
+def _call_model(prompt: str, timeout: int = 180, json_schema: dict | None = None) -> str:
     """取一次完整回复：默认走 Ollama（大模型）；配了 provider=tuned 就走微调模型服务。"""
     if _provider() != "tuned":
-        return describer._call_ollama(prompt, timeout=timeout, json_mode=True)
+        return describer._call_ollama(prompt, timeout=timeout, json_mode=True,
+                                  json_schema=json_schema if _use_schema() else None)
     body = json.dumps({"messages": [{"role": "user", "content": prompt}]}).encode("utf-8")
     req = urllib.request.Request(f"{tuned_url()}/api/chat", data=body,
                                  headers={"Content-Type": "application/json"}, method="POST")
@@ -726,7 +734,8 @@ def _call_model(prompt: str, timeout: int = 180) -> str:
     return ((d.get("message") or {}).get("content") or "").strip()
 
 
-def _stream_model(prompt: str, timeout: int = 600, status: dict = None):
+def _stream_model(prompt: str, timeout: int = 600, status: dict = None,
+                  json_schema: dict | None = None):
     """流式取回复，逐块 yield「累积文本」（Strata / Ollama / 微调服务，接口一致）。
 
     ★ 2026-11-15 修：原来只区分 tuned / 非 tuned。provider=strata 时也掉进
@@ -740,7 +749,8 @@ def _stream_model(prompt: str, timeout: int = 600, status: dict = None):
     """
     if _provider() == "strata":
         st = status if status is not None else {}
-        for acc in describer._stream_strata(prompt, timeout, st, json_mode=True):
+        for acc in describer._stream_strata(prompt, timeout, st, json_mode=True,
+                                                    json_schema=json_schema if _use_schema() else None):
             yield acc
         return
     if _provider() != "tuned":
@@ -748,7 +758,8 @@ def _stream_model(prompt: str, timeout: int = 600, status: dict = None):
         for acc in describer._stream_once(prompt, describer.OLLAMA_MODEL, p["think"],
                                           p["num_predict"], p["temperature"], timeout,
                                           status if status is not None else {}, p.get("num_ctx"),
-                                          json_mode=True):
+                                          json_mode=True,
+                                          json_schema=json_schema if _use_schema() else None):
             yield acc
         return
     body = json.dumps({"messages": [{"role": "user", "content": prompt}]}).encode("utf-8")
@@ -901,7 +912,7 @@ def plan(user_text: str, state: dict, timeout: int = 75) -> Optional[dict]:
             prompt + "\n\n（上一次的输出不是合法 JSON。这次**只**输出那一个 JSON 对象，"
                      "不要思考过程、不要解释、不要代码围栏。）")
         try:
-            raw = _call_model(ask, timeout=timeout)
+            raw = _call_model(ask, timeout=timeout, json_schema=PLAN_SCHEMA)
         except Exception as e:
             print(f"[agent] 规划调用失败: {e!r}")
             return None

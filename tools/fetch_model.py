@@ -15,15 +15,19 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import queue
 import re
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 # 下载链路：多留几个源。国内直连 HF 经常在最后几 MB 断掉或者返回 5xx，
@@ -127,7 +131,21 @@ def _content_length(url: str) -> int:
         return int(r.headers.get("Content-Length") or 0)
 
 
-def _fetch_range(url: str, start: int, end: int, part: Path, stop: threading.Event) -> None:
+def _identity(url: str) -> tuple[int, str]:
+    """HEAD metadata used to bind partial data to one remote object revision."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA}, method="HEAD")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            length = int(response.headers.get("Content-Length") or 0)
+            etag = (response.headers.get("ETag") or "").strip()
+            # Weak validators cannot establish byte-for-byte identity.
+            return length, "" if etag.startswith("W/") else etag
+    except (OSError, ValueError):
+        return 0, ""
+
+
+def _fetch_range(url: str, start: int, end: int, part: Path, stop: threading.Event,
+                 total: int = 0, etag: str = "") -> None:
     """下 [start, end] 到 part，支持从 part 已有长度续传。"""
     have = part.stat().st_size if part.exists() else 0
     want = end - start + 1
@@ -137,10 +155,17 @@ def _fetch_range(url: str, start: int, end: int, part: Path, stop: threading.Eve
     if have == want:
         return
     rng = f"bytes={start + have}-{end}"
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Range": rng})
+    headers = {"User-Agent": UA, "Range": rng}
+    if etag:
+        headers["If-Match"] = etag
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=60) as r:
+        if etag and r.headers.get("ETag", "").strip() != etag:
+            raise RuntimeError("服务器文件标识已变化，拒绝续传")
         if r.status == 206:
-            if not r.headers.get('Content-Range', '').startswith(f'bytes {start + have}-{end}/'):
+            expected = f'bytes {start + have}-{end}/{total}' if total else f'bytes {start + have}-{end}/'
+            value = r.headers.get('Content-Range', '')
+            if (value != expected if total else not value.startswith(expected)):
                 raise RuntimeError('服务器返回了错误的分片范围')
         elif r.status != 200 or start + have != 0 or r.headers.get('Content-Length') != str(want):
             raise RuntimeError('服务器不支持此断点范围，保留分片等待重试')
@@ -156,7 +181,8 @@ def _fetch_range(url: str, start: int, end: int, part: Path, stop: threading.Eve
                 raise RuntimeError('分片传输提前结束')
 
 
-def _stream_download(url: str, dest: Path, size: int, retries: int = 10) -> bool:
+def _stream_download(url: str, dest: Path, size: int, retries: int = 10,
+                     part: Path | None = None, etag: str = "") -> bool:
     """单线程流式下载（不用多线程分片，但**会用 Range 续传**）。
 
     ## 为什么不用多线程分片
@@ -185,7 +211,7 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10) -> bool
     如果镜像不支持 Range（返回 200），只重试 1 次就放弃换镜像 ——
     否则会陷入"每次从头开始 → 又被掐断 → 又从头"的死循环。
     """
-    part = dest.with_suffix(dest.suffix + ".stream")
+    part = part or dest.with_suffix(dest.suffix + ".stream")
 
     # ★ 2026-11-15：加"无数据看门狗"。
     #
@@ -199,11 +225,18 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10) -> bool
     STALL_SECONDS = 30
     for attempt in range(retries):
         have = part.stat().st_size if part.exists() else 0
+        if have and not etag:
+            # With no strong validator even a reconnect in this run might
+            # return a different revision of the object.
+            part.write_bytes(b"")
+            have = 0
         if size and have >= size:
             break
         headers = {"User-Agent": UA}
         if have:
             headers["Range"] = f"bytes={have}-"
+        if etag:
+            headers["If-Match"] = etag
         resp_holder = {"r": None, "last": time.time(), "closed": False}
         stop_wd = threading.Event()
 
@@ -228,6 +261,12 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10) -> bool
             wd.start()
             with urllib.request.urlopen(req, timeout=STALL_SECONDS) as r:
                 resp_holder["r"] = r
+                if etag and r.headers.get("ETag", "").strip() != etag:
+                    raise RuntimeError("服务器文件标识已变化，拒绝续传")
+                if r.status == 206:
+                    expected = f"bytes {have}-{size - 1}/{size}"
+                    if not have or r.headers.get("Content-Range", "") != expected:
+                        raise RuntimeError("服务器返回了错误的续传范围")
                 # 服务器忽略 Range 时只能从头写，把已有分片清掉。
                 # ★ 2026-11-15：这时**必须把重试次数降到 1**，否则会死循环 ——
                 #   每次重连都从头开始、又被看门狗掐断、又从头开始，
@@ -235,7 +274,6 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10) -> bool
                 #   三次全失败，.stream 还是 0 字节。
                 if have and r.status != 206:
                     have = 0
-                    part.unlink(missing_ok=True)
                     if attempt == 0:
                         print("    ℹ 服务器不支持断点续传，本次只能一次下完"
                               "（断了就得从头来）", flush=True)
@@ -271,9 +309,13 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10) -> bool
         finally:
             stop_wd.set()
         if not size or part.stat().st_size == size:
+            if dest.exists():
+                raise FileExistsError("目标文件在下载期间出现，保留原文件")
             part.replace(dest)
             return True
     if part.exists() and (not size or part.stat().st_size == size):
+        if dest.exists():
+            raise FileExistsError("目标文件在下载期间出现，保留原文件")
         part.replace(dest)
         return True
     print(f"    ✗ 未完成 {part.stat().st_size if part.exists() else 0}/{size} 字节")
@@ -284,23 +326,45 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
                   retries: int = 3) -> bool:
     """多线程分片下载一个文件。断点续传靠 .part/<index> 目录里的小块。"""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists() and size and dest.stat().st_size == size:
-        print(f"    skip  {dest.name} (已完整)")
-        return True
+    if dest.exists():
+        if dest.is_file() and size and dest.stat().st_size == size:
+            print(f"    skip  {dest.name} (大小相符，未验证文件身份)")
+            return True
+        print(f"    ✗ 已有文件 {dest.name} 大小不符，保留原文件，请先处理")
+        return False
 
-    part_dir = dest.parent / (dest.name + ".parts")
-    part_dir.mkdir(exist_ok=True)
-
+    remote_size, etag = _identity(url)
     if not size:
-        size = _content_length(url)
+        size = remote_size or _content_length(url)
     if size <= 0:
         raise RuntimeError(f"拿不到文件大小: {url}")
+    if remote_size and remote_size != size:
+        raise RuntimeError(f"服务器大小 {remote_size} 与清单大小 {size} 不一致")
+
+    threads = max(1, min(threads, 16))
+    if not etag:
+        # Multiple independent requests cannot be tied to one revision.
+        threads = 1
+        print("    服务器未提供强 ETag，本次使用单连接且中断后从头下载。")
+    # Never reuse legacy unverified partials; without a strong ETag each run
+    # receives a fresh directory and cannot combine data from two revisions.
+    identity = f"{url}\n{etag}\n{size}\n{threads}" if etag else uuid.uuid4().hex
+    suffix = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+    part_dir = dest.parent / (dest.name + ".parts-" + suffix)
+    if part_dir.is_symlink() or getattr(part_dir, "is_junction", lambda: False)():
+        raise ValueError("分片目录是链接，拒绝使用")
+    part_dir.mkdir(exist_ok=True)
 
     # 2026-11-13：单线程走流式（不用 Range）。大文件优先用这个，
     # 因为 hf-mirror 的 Range 在 4 GB 以上不稳（实测分片涨到 170%）。
     if threads <= 1 or size < 16 << 20:
-        return _stream_download(url, dest, size)
-    threads = min(threads, 16)
+        result = _stream_download(url, dest, size, part=part_dir / "stream", etag=etag)
+        if result:
+            try:
+                part_dir.rmdir()
+            except OSError:
+                pass
+        return result
     chunk = size // threads + 1
     stop = threading.Event()
     procs = []
@@ -312,7 +376,7 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
             return
         for attempt in range(retries):
             try:
-                _fetch_range(url, s, e, part_dir / f"{i:03d}", stop)
+                _fetch_range(url, s, e, part_dir / f"{i:03d}", stop, total=size, etag=etag)
                 return
             except Exception as exc:
                 if attempt == retries - 1:
@@ -349,15 +413,31 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
         print(f"    ✗ 不完整 {done}/{size} 字节，保留 .parts 下次续传")
         return False
 
-    # 拼起来
-    with open(dest, "wb") as out:
-        for i in range(threads):
-            p = part_dir / f"{i:03d}"
-            if p.exists():
-                out.write(p.read_bytes())
-    for p in part_dir.iterdir():
-        p.unlink()
-    part_dir.rmdir()
+    # Assemble into a same-directory temporary file; keep parts and any old
+    # destination if interrupted or if copying fails.
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=".ff-assemble-", delete=False) as out:
+            tmp_path = Path(out.name)
+            for i in range(threads):
+                p = part_dir / f"{i:03d}"
+                if p.exists():
+                    with p.open("rb") as segment:
+                        shutil.copyfileobj(segment, out, length=1024 * 1024)
+        if tmp_path.stat().st_size != size:
+            raise RuntimeError("合并文件大小不符")
+        if dest.exists():
+            raise FileExistsError("目标文件在下载期间出现，保留原文件")
+        os.replace(tmp_path, dest)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+    for i in range(threads):
+        (part_dir / f"{i:03d}").unlink(missing_ok=True)
+    try:
+        part_dir.rmdir()
+    except OSError:
+        pass
 
     el = time.time() - t0
     print(f"    ✓ {dest.name}  {size/1024/1024:.1f} MB  {el:.0f}s  "

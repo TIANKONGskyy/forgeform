@@ -97,12 +97,21 @@ async function syncWorkspace(s) {
     workspaceProbing = false;
   }
 }
-async function poll(){try{const s=await api('status'),j=s.job;
+function downloadProgress(j){
+  const size=Number(j.size_mb), done=Number(j.downloaded_mb), speed=Number(j.speed_mbps);
+  if(!j.file || !Number.isFinite(size) || size<=0 || !Number.isFinite(done) || done<0) return null;
+  const percent=Math.max(0,Math.min(100,Number.isFinite(Number(j.percent)) ? Number(j.percent) : done/size*100));
+  const eta=Number(j.eta_sec);
+  const etaText=Number.isFinite(eta)&&eta>0 ? ` · 此文件约剩 ${Math.ceil(eta/60)} 分钟` : '';
+  return {percent, detail:`最近报告文件：${done.toFixed(0)} / ${size.toFixed(0)} MB · ${Number.isFinite(speed)&&speed>=0 ? speed.toFixed(2)+' MB/s' : '速度未知'}${etaText}`};
+}
+async function poll(){try{const s=await api('status'),j=s.job;window.connectionError=false;
+  const showJob=$('show-job'); if(showJob) showJob.hidden=j.status==='idle';
   try{if(launchPending&&!s.ready){const el=document.querySelector('#create-empty p');if(el)el.textContent='创作空间正在启动（约 10-20 秒，首次加载更久）…'}}catch(_){}
   await syncWorkspace(s);renderScan(s.snapshot);$('top-status').textContent=j.status==='running'?j.label:s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle';$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=j.status!=='running';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=j.status==='running'?'正在处理，详细记录会持续更新。':''}
 // 下载中的文件级进度：只显示"第几步"时，30 GB 的模型看着像卡死
-if(j.status==='running'&&j.file){$('download').hidden=false;$('download-name').textContent=j.file;$('download-pct').textContent=(j.percent||0).toFixed(1)+'%';{const eta=j.eta_sec||0;const etaTxt=eta>0?` · 剩余约 ${eta>=60?Math.floor(eta/60)+' 分 '+(eta%60)+' 秒':eta+' 秒'}`:'';
-$('download-detail').textContent=`${(j.downloaded_mb||0).toFixed(0)} / ${(j.size_mb||0).toFixed(0)} MB · ${(j.speed_mbps||0).toFixed(2)} MB/s${etaTxt}`};$('download-bar').style.width=Math.min(100,j.percent||0)+'%'}else{$('download')&&($('download').hidden=true)}for(const id of ['scan','runtime','launch'])$(id).disabled=j.status==='running';$('install').disabled=j.status==='running'||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
+const dl=j.status==='running' ? downloadProgress(j) : null;
+if(dl){$('download').hidden=false;$('download-name').textContent=j.file;$('download-pct').textContent=dl.percent.toFixed(1)+'%';$('download-detail').textContent=dl.detail;$('download-bar').style.width=dl.percent+'%'}else{$('download')&&($('download').hidden=true)}for(const id of ['scan','runtime','launch'])$(id).disabled=j.status==='running';$('install').disabled=j.status==='running'||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
 poll();setInterval(poll,1500);
 
 // ── 删除：单模型 / 整个铸想 ──
@@ -172,6 +181,7 @@ function installationEstimate(){
   $('install-estimate').textContent=`当前组合预计下载 ${size.toFixed(2)} GB（卡片为默认组合）`;
 }
 $('install-llm').onchange=installationEstimate;
+$('show-job')?.addEventListener('click',()=> $('job')?.scrollIntoView({behavior:'smooth',block:'start'}));
 
 // ── 硬件实时监控（overview 页）──────────────────────────────
 // 每 2 秒拉 /api/hardware。monitor.py 那边维护滚动历史，这里只负责画。
@@ -308,7 +318,7 @@ $('net-launch')?.addEventListener('click', async () => {
   setText('net-msg', '正在启动 Steam++…');
   try {
     const r = await api('netboost', {});
-    setText('net-msg', r.ok ? (r.already ? 'Steam++ 已经在运行' : '已启动，等它连上再测一次速度') : ('启动失败：' + r.error));
+    setText('net-msg', r.ok ? (r.already ? 'Steam++ 已在运行，请在其界面检查加速状态并重新测速' : '已启动 Steam++，请在其界面检查加速状态并重新测速') : ('启动失败：' + r.error));
   } catch (e) { setText('net-msg', '启动失败：' + e.message); }
 });
 
@@ -459,9 +469,8 @@ function pollQuickDownload(){
     try{
       const s = await api('status'), j = s.job || {};
       if(j.status === 'running' || j.status === 'queued'){
-        const pct = (j.percent||0).toFixed(0);
-        const eta = j.eta_sec ? ` · 约 ${Math.ceil(j.eta_sec/60)} 分钟` : '';
-        msg.textContent = `${j.label||'下载中'} ${pct}%${eta}`;
+        const dl=downloadProgress(j);
+        msg.textContent = dl ? `${j.label||'正在安装'} · 最近文件 ${dl.percent.toFixed(0)}%（并非总进度）` : `${j.label||'正在安装'} · 进度请查看详细记录`;
         return;
       }
       clearInterval(_qsTimer);

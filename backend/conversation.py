@@ -5,6 +5,7 @@ from enum import Enum
 from typing import Optional
 
 from . import project_manager as pm
+from . import reproducible as _repro
 from . import model_policy as _mp
 from . import phase_machine as _phase
 from . import intent_classifier as ic
@@ -1425,6 +1426,7 @@ class ConversationManager:
                           .get("preview_candidates", 1) or 1)
             stage_results = pipe.generate_images(
                 prompt, count=_n_cand,
+                seed=_repro.apply(-1) if _repro.enabled() else -1,   # 2026-12-02 可复现
                 resolution=_PREVIEW_RES,
                 quality_name="快速",           # 预览档：始终快速，高精度留给主图
                 model_key=_pick_image_model(state),
@@ -1701,7 +1703,8 @@ class ConversationManager:
             #   而旧版三档全是 512 等于没差；现在"标准"已降到 384，
             #   默认仍要落在 512 这档，否则会比他原来看到的更糊 ✗
             _quality = (state.get("auto_params") or {}).get("quality_3d") or "高质量"
-            result = pipe.generate_3d(model_key=td_key, quality_name=_quality, image_path=selected_img)
+            result = pipe.generate_3d(model_key=td_key, quality_name=_quality, image_path=selected_img,
+                                  seed=_repro.apply(-1) if _repro.enabled() else -1)
             if getattr(self, '_interactive', True):
                 _rewarm_tuned_async()
             _elapsed = _t.time() - _t0

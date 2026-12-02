@@ -241,9 +241,18 @@ class Studio:
         venv = self.root / '.venv'
         if not (venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')).exists():
             self.command([sys.executable, '-m', 'venv', str(venv)])
-        # 走国内源；失败再回退默认（回退在 command 的调用方看退出码处理）
-        self.command([self.python, '-m', 'pip', 'install', '-r',
-                      str(self.root / 'requirements.txt'), *PIP_ARGS])
+        # Retry the official index if the selected mirror fails; cancellation
+        # must stop immediately rather than start another installation.
+        requirements = [self.python, '-m', 'pip', 'install', '-r',
+                        str(self.root / 'requirements.txt')]
+        try:
+            self.command([*requirements, *PIP_ARGS])
+        except RuntimeError:
+            if self.cancelled.is_set():
+                raise
+            self.log('镜像安装失败，改用 PyPI 官方源重试。')
+            self.command([*requirements, '--index-url', 'https://pypi.org/simple',
+                          '--timeout', '60', '--retries', '3'])
         self.command([self.python, '-c', 'import gradio,fastapi,trimesh; print("基础环境验证通过")'])
         (venv / '.deps-ok').touch()
 
@@ -289,7 +298,9 @@ class Studio:
             self.runtime_install()
         self.job['total'] = len(plan.downloads) + 1
         for i, item in enumerate(plan.downloads):
-            self.job.update(step=i, label='正在准备 ' + item.repo)
+            # A completed file's metrics must never be shown for the next step.
+            self.job.update(step=i, label='正在准备 ' + item.repo, file='', percent=0.0,
+                            downloaded_mb=0.0, size_mb=0.0, speed_mbps=0.0, eta_sec=0)
             if item.kind == 'framework':
                 if item.plugin_id == 'ollama':
                     exe = shutil.which('ollama') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Ollama/ollama.exe')
@@ -886,6 +897,17 @@ def make_server(studio, port=7861):
                         result['download_started'] = bool(job)
                         result['download_profile'] = prof
                     result['status'] = firstrun.status()
+                    if (data.get('launch') and result.get('key') == 'ui-only'
+                            and result.get('ok') and not result.get('need_download')):
+                        missing = []
+                        if not (studio.root / '.venv' / '.deps-ok').is_file():
+                            missing.append('基础环境')
+                        if not (studio.root / 'config.json').is_file():
+                            missing.append('配置文件')
+                        if missing:
+                            return self.send({'ok': False, 'key': 'ui-only',
+                                'error': '创作界面尚未启动：缺少' + '、'.join(missing)
+                                + '。请先在「安装与环境」中安装基础环境并完成配置。'}, 409)
                     if data.get('launch') and result.get('ok') and not result.get('need_download'):
                         studio.launch()
                     result['ok'] = bool(result.get('ok', True))
