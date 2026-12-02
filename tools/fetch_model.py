@@ -30,6 +30,10 @@ import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+try:
+    from network_route import urlopen as _route_open
+except ImportError:
+    from tools.network_route import urlopen as _route_open
 
 # 下载链路：多留几个源。国内直连 HF 经常在最后几 MB 断掉或者返回 5xx，
 # 只配一个镜像的话就只能整段重下。这里按优先级排，探测到哪个通用哪个。
@@ -52,7 +56,7 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) forgeform-fetch/1.0"
 # ────────────────────────────────────────────────────────────────
 def _get(url: str, timeout: int = 30) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _route_open(req, timeout=timeout) as r:
         return r.read()
 
 
@@ -140,7 +144,7 @@ def probe_mirrors(repo: str, timeout: int = 8) -> tuple[str, float]:
 # ────────────────────────────────────────────────────────────────
 def _content_length(url: str) -> int:
     req = urllib.request.Request(url, headers={"User-Agent": UA}, method="HEAD")
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with _route_open(req, timeout=20) as r:
         return int(r.headers.get("Content-Length") or 0)
 
 
@@ -154,7 +158,7 @@ def _identity(url: str) -> tuple[int, str]:
     """HEAD metadata used to bind partial data to one remote object revision."""
     req = urllib.request.Request(url, headers={"User-Agent": UA}, method="HEAD")
     try:
-        with urllib.request.urlopen(req, timeout=20) as response:
+        with _route_open(req, timeout=20) as response:
             length = int(response.headers.get("Content-Length") or 0)
             etag = (response.headers.get("ETag") or "").strip()
             # Weak validators cannot establish byte-for-byte identity.
@@ -178,7 +182,7 @@ def _fetch_range(url: str, start: int, end: int, part: Path, stop: threading.Eve
     if etag:
         headers["If-Match"] = etag
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with _route_open(req, timeout=60) as r:
         if etag and r.headers.get("ETag", "").strip() != etag:
             raise RuntimeError("服务器文件标识已变化，拒绝续传")
         if r.status == 206:
@@ -278,7 +282,7 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10,
             req = urllib.request.Request(url, headers=headers)
             wd = threading.Thread(target=_watchdog, daemon=True)
             wd.start()
-            with urllib.request.urlopen(req, timeout=STALL_SECONDS) as r:
+            with _route_open(req, timeout=STALL_SECONDS) as r:
                 resp_holder["r"] = r
                 if etag and r.headers.get("ETag", "").strip() != etag:
                     raise RuntimeError("服务器文件标识已变化，拒绝续传")

@@ -45,9 +45,10 @@ def log(msg: str) -> None:
 
 
 try:
-    import requests  # 有就用（更好用）
-except Exception:  # pragma: no cover
-    requests = None
+    from network_route import urlopen as _route_open
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from tools.network_route import urlopen as _route_open
 
 
 class _Resp:
@@ -95,15 +96,12 @@ def _req(url: str, method: str = "GET", headers=None, stream: bool = False, time
     h = dict(UA)
     if headers:
         h.update(headers)
-    if requests is not None:
-        return requests.request(method, url, headers=h, stream=stream, timeout=timeout)
-
-    # urllib 兜底（不依赖第三方包）
+    # Keep the boot path independent of third-party packages.
     import urllib.error
     import urllib.request
     req = urllib.request.Request(url, headers=h, method=method)
     try:
-        r = urllib.request.urlopen(req, timeout=timeout if isinstance(timeout, (int, float)) else 60)
+        r = _route_open(req, timeout=timeout if isinstance(timeout, (int, float)) else 60)
         if stream:
             return _Resp(r.status, dict(r.headers), raw=r)
         body = r.read()

@@ -83,6 +83,7 @@ jobs:
         run: |
           BOOT="forgeform-boot.zip"
           (cd boot && zip -q -r "../$BOOT" .)
+          zip -q -j "$BOOT" tools/network_route.py
           ls -lh "$BOOT"
           echo "ASSET_BOOT=$BOOT" >> "$GITHUB_ENV"
 

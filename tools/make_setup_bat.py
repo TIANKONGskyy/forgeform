@@ -96,6 +96,7 @@ def build_payload(boot_dir: Path) -> bytes:
             p = boot_dir / name
             if p.is_file():
                 z.write(p, arcname=name)
+        z.write(ROOT / 'tools' / 'network_route.py', arcname='network_route.py')
     return buf.getvalue()
 
 

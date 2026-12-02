@@ -30,6 +30,10 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+try:
+    from network_route import urlopen as _route_open
+except ImportError:
+    from tools.network_route import urlopen as _route_open
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO = "TIANKONGskyy/forgeform"
@@ -79,7 +83,7 @@ def check_update(timeout: int = 3) -> dict:
         try:
             req = urllib.request.Request(url, headers={
                 "User-Agent": "ForgeForm-launcher", "Accept": "application/vnd.github+json"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with _route_open(req, timeout=timeout) as r:
                 d = json.loads(r.read().decode())
             with lock:
                 if not result["done"]:
@@ -125,7 +129,7 @@ def _old_check_update_removed():
         try:
             req = urllib.request.Request(url, headers={
                 "User-Agent": "ForgeForm-launcher", "Accept": "application/vnd.github+json"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with _route_open(req, timeout=timeout) as r:
                 d = json.loads(r.read().decode())
             latest = (d.get("tag_name") or "").lstrip("v")
             return {
@@ -233,7 +237,7 @@ def auto_update(quiet: bool = False) -> dict:
     for u in urls:
         try:
             req = urllib.request.Request(u, headers={"User-Agent": "ForgeForm-updater"})
-            with urllib.request.urlopen(req, timeout=180) as r, open(tmp, "wb") as f:
+            with _route_open(req, timeout=180) as r, open(tmp, "wb") as f:
                 while True:
                     chunk = r.read(1024 * 256)
                     if not chunk:
