@@ -192,25 +192,9 @@ $doctor = Join-Path $Dest 'tools\doctor.py'
 if ((Test-Path $doctor) -and (-not $NoDoctor)) { Say ''; Say '  自检：' 'White'; & $script:PyExe $doctor --fix }
 
 # ---------------------------------------------------------------- 启动器 + 桌面图标
-function New-Launcher {
-    param([string]$dir)
-    $bat = Join-Path $dir '启动铸想.bat'
-    if (-not (Test-Path $bat)) {
-        $body = @'
-@echo off
-chcp 65001 >nul
-title ForgeForm
-cd /d "%~dp0"
-start "" /b "$PYEXE" desktop.py
-'@
-        $body = $body.Replace('$PYEXE', $script:PyExe)
-        Set-Content -Path $bat -Value $body -Encoding ASCII
-    }
-    return $bat
-}
-
 function New-Shortcut([string]$target, [string]$lnkDir, [string]$name, [string]$workDir) {
     try {
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { return $null }
         if (-not (Test-Path $lnkDir)) { New-Item -ItemType Directory -Force -Path $lnkDir | Out-Null }
         $lnk = Join-Path $lnkDir ($name + '.lnk')
         $ws = New-Object -ComObject WScript.Shell
@@ -227,12 +211,12 @@ function New-Shortcut([string]$target, [string]$lnkDir, [string]$name, [string]$
 }
 
 try {
-    $launcher = New-Launcher $Dest
+    $launcher = Join-Path $Dest '启动.bat'
     $desktop = if ($ShortcutDir) { $ShortcutDir } else { [Environment]::GetFolderPath('Desktop') }
     $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
-    $l1 = New-Shortcut $launcher $desktop '铸想 ForgeForm' $Dest
-    $l2 = New-Shortcut $launcher $startMenu '铸想 ForgeForm' $Dest
-    if ($l1) { Ok "桌面图标：$l1" } else { Warn "桌面图标没建成（可手动把 启动铸想.bat 拖到桌面）" }
+    $l1 = New-Shortcut $launcher $desktop 'ZYKT铸想' $Dest
+    $l2 = New-Shortcut $launcher $startMenu 'ZYKT铸想' $Dest
+    if ($l1) { Ok "桌面图标：$l1" } else { Warn "桌面快捷方式创建失败，请从安装目录双击 启动.bat" }
     if ($l2) { Ok "开始菜单：$l2" }
 } catch {
     Warn "创建快捷方式失败：$($_.Exception.Message)"
@@ -241,8 +225,7 @@ try {
 Say ''
 Say '  安装完成！' 'Green'
 Say "  目录：$Dest"
-Say '  启动：双击桌面「铸想 ForgeForm」图标（或目录里的 启动铸想.bat）'
-Say '  浏览器打开：http://127.0.0.1:7860'
+Say '  启动：双击桌面「ZYKT铸想」图标（或目录里的 启动.bat）'
 Say ''
 Say '  下一步（可选）：装出图/建模权重' 'White'
 Say "  cd `"$Dest`""

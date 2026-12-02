@@ -1,0 +1,35 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows shortcut integration')
+def test_installer_shortcut_points_to_desktop_launcher_with_unicode_path(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    source = (root / 'boot' / 'install.ps1').read_text(encoding='utf-8-sig')
+    start = source.index('function New-Shortcut(')
+    end = source.index('\ntry {\n    $launcher', start)
+    function = source[start:end]
+    install = tmp_path / '用户 安装目录'
+    desktop = tmp_path / '用户 桌面'
+    install.mkdir()
+    target = install / '启动.bat'
+    target.write_text('@echo off\r\n', encoding='ascii')
+    script = tmp_path / 'check.ps1'
+    script.write_text('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n' + function + r'''
+$link = New-Shortcut $env:FF_TEST_TARGET $env:FF_TEST_DESKTOP 'ZYKT铸想' $env:FF_TEST_INSTALL
+if (-not $link) { throw 'Shortcut creation failed' }
+$sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+@{ path=$link; target=$sc.TargetPath; workdir=$sc.WorkingDirectory } | ConvertTo-Json -Compress
+''', encoding='utf-8-sig')
+    env = dict(os.environ, FF_TEST_TARGET=str(target), FF_TEST_DESKTOP=str(desktop), FF_TEST_INSTALL=str(install))
+    result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
+                            env=env, capture_output=True, check=True)
+    data = json.loads(result.stdout.decode('utf-8-sig', errors='replace'))
+    assert Path(data['path']).is_file()
+    assert Path(data['target']) == target
+    assert Path(data['workdir']) == install
+    assert "$launcher = Join-Path $Dest '启动.bat'" in source
