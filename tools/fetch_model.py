@@ -139,6 +139,40 @@ def probe_mirrors(repo: str, timeout: int = 8) -> tuple[str, float]:
     return "", 999.0
 
 
+def rank_file_sources(repo: str, revision: str, files: list[tuple[str, int]], bases: list[str]) -> list[str]:
+    """Compare bounded real-file ranges concurrently; retain unmeasured fallbacks."""
+    sample = max(files, key=lambda item: item[1], default=None)
+    if not revision or len(bases) < 2 or not sample or sample[1] < 1024 * 1024:
+        return bases
+    path, total = sample
+    size = 256 * 1024
+
+    def probe(base):
+        url = f"{base}/{repo}/resolve/{revision}/{path}"
+        req = urllib.request.Request(url, headers={'User-Agent': UA, 'Range': f'bytes=0-{size - 1}'})
+        t0 = time.monotonic()
+        try:
+            with _route_open(req, timeout=6) as response:
+                status = getattr(response, 'status', 200)
+                content_range = response.headers.get('Content-Range', '')
+                if status != 206 or content_range != f'bytes 0-{size - 1}/{total}':
+                    return None
+                data = response.read(size)
+            if len(data) != size:
+                return None
+            return size / max(time.monotonic() - t0, .001)
+        except (OSError, ValueError):
+            return None
+
+    with ThreadPoolExecutor(max_workers=min(4, len(bases))) as pool:
+        rates = list(pool.map(probe, bases))
+    ranked = sorted(range(len(bases)), key=lambda i: (rates[i] is None, -(rates[i] or 0), i))
+    for i in ranked:
+        if rates[i] is not None:
+            print(f"  下载源 {bases[i]}：抽样 {rates[i] / 1024**2:.2f} MiB/s", flush=True)
+    return [bases[i] for i in ranked]
+
+
 # ────────────────────────────────────────────────────────────────
 # 分片下载
 # ────────────────────────────────────────────────────────────────
@@ -545,6 +579,8 @@ def main() -> int:
     if not picked:
         print("未找到匹配的模型文件，请检查仓库与过滤条件。")
         return 1
+    if args.mirror == 'auto' and not args.dry_run:
+        bases = rank_file_sources(args.repo, revision, picked, bases)
     total = sum(s for _, s in picked)
     print(f"待下载 {len(picked)} 个文件，合计 {total/1024**3:.2f} GB\n")
 

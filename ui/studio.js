@@ -132,6 +132,11 @@ function renderInstallTasks(j){
     const name=document.createElement('span');name.textContent=String(task.label||'');
     const state=document.createElement('b');state.textContent=label[task.state]||'等待中';
     row.append(name,state);return row;}));
+  if(Array.isArray(j.chat_downloads)) j.chat_downloads.forEach(model=>{
+    const row=document.createElement('div');row.className='install-task';
+    const name=document.createElement('span');name.textContent='对话模型：'+String(model);
+    const state=document.createElement('b');state.textContent='下载中';row.append(name,state);box.append(row);
+  });
 }
 function renderDownload(j){
   const card=$('download'), parallel=$('parallel-download');

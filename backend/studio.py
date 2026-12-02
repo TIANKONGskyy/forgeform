@@ -1,7 +1,7 @@
 """Graphical local control service. Standard library only: starts before pip installs."""
 from __future__ import annotations
 import copy
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import re
 import os
@@ -426,23 +426,59 @@ class Studio:
                 else:
                     raise ValueError('不支持的框架安装步骤：' + item.plugin_id)
             elif item.kind == 'llm':
-                exe = shutil.which('ollama') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Ollama/ollama.exe')
-                if not Path(exe).exists():
-                    raise RuntimeError('Ollama 安装未完成')
-                try:
-                    urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=2).close()
-                except OSError:
-                    subprocess.Popen([exe, 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-                    for _ in range(30):
-                        if self.cancelled.wait(.5) or self.install_abort.is_set():
-                            raise RuntimeError('任务已取消')
-                        try:
-                            urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=1).close()
-                            break
-                        except OSError:
-                            continue
+                exe = self._ensure_ollama()
                 self.command([exe, 'pull', item.repo])
+
+    def _ensure_ollama(self):
+        exe = shutil.which('ollama') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Ollama/ollama.exe')
+        if not Path(exe).exists():
+            raise RuntimeError('Ollama 安装未完成')
+        try:
+            urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=2).close()
+            return exe
+        except OSError:
+            subprocess.Popen([exe, 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            for _ in range(30):
+                if self.cancelled.wait(.5) or self.install_abort.is_set():
+                    raise RuntimeError('任务已取消')
+                try:
+                    urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=1).close()
+                    return exe
+                except OSError:
+                    continue
+        raise RuntimeError('Ollama 服务未能启动，请查看安装记录')
+
+    def _install_chat(self, items):
+        frameworks = [item for item in items if item.kind != 'llm']
+        models = [item for item in items if item.kind == 'llm']
+        self._install_prerequisites(frameworks)
+        if not models:
+            return
+        exe = self._ensure_ollama()
+        self.log('Ollama 按自身下载策略拉取模型；多个所选对话模型可并行。')
+        def pull(item):
+            with self.lock:
+                active = list(self.job.get('chat_downloads', []))
+                self.job['chat_downloads'] = [*active, item.repo]
+            try:
+                self.command([exe, 'pull', item.repo])
+            finally:
+                with self.lock:
+                    active = list(self.job.get('chat_downloads', []))
+                    if item.repo in active:
+                        active.remove(item.repo)
+                    self.job['chat_downloads'] = active
+        with ThreadPoolExecutor(max_workers=min(4, len(models))) as pool:
+            futures = [pool.submit(pull, item) for item in models]
+            try:
+                for future in as_completed(futures):
+                    future.result()
+            except BaseException:
+                with self.lock:
+                    self.install_abort.set()
+                self._stop_children()
+                raise
 
     def _download_models(self, model_items):
         if model_items:
@@ -460,9 +496,11 @@ class Studio:
                                                  prefix='ff-download-', dir=temp_dir, delete=False) as output:
                     manifest_path = Path(output.name)
                     json.dump(manifest, output, ensure_ascii=False)
+                workers = min(4, len(manifest))
+                file_workers = 2 if workers > 2 else 3
                 self.command([sys.executable, '-u', str(self.root / 'tools/fetch_bundle.py'),
-                              '--manifest', str(manifest_path), '--workers', '2',
-                              '--file-workers', '3', '--threads', '4'])
+                              '--manifest', str(manifest_path), '--workers', str(workers),
+                              '--file-workers', str(file_workers), '--threads', '4'])
             finally:
                 if manifest_path is not None:
                     manifest_path.unlink(missing_ok=True)
@@ -551,7 +589,7 @@ class Studio:
             if model_items:
                 futures.append(pool.submit(run_task, 'models', lambda: self._download_models(model_items)))
             if chat_items:
-                futures.append(pool.submit(run_task, 'chat', lambda: self._install_prerequisites(chat_items)))
+                futures.append(pool.submit(run_task, 'chat', lambda: self._install_chat(chat_items)))
             try:
                 def prepare_environment():
                     if need_runtime:

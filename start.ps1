@@ -38,7 +38,7 @@ if (Test-Path $bootstrap) {
     $sysPy = (Get-Command python -ErrorAction SilentlyContinue).Source
     if ($sysPy) {
         try {
-            $bj = & $sysPy $bootstrap --quiet 2>$null | Out-String
+            $bj = & $sysPy $bootstrap --quiet --no-update 2>$null | Out-String
             if ($bj -match '\{.*\}') {
                 $info = $bj.Substring($bj.IndexOf('{')) | ConvertFrom-Json
                 $upd = $info.update

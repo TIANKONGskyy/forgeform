@@ -75,6 +75,7 @@ def test_environment_chat_and_models_run_concurrently(tmp_path, monkeypatch):
         seen.append('models')
         barrier.wait()
     app._install_prerequisites = prerequisites
+    app._install_chat = prerequisites
     app._download_models = models
     monkeypatch.setattr('backend.studio.subprocess.run', lambda *a, **k: SimpleNamespace(stdout=''))
     app.install('laptop')
@@ -99,6 +100,30 @@ def test_background_failure_stops_other_work_and_keeps_config(tmp_path, monkeypa
     with pytest.raises(RuntimeError, match='model source failed'):
         app.install('laptop')
     assert json.loads((tmp_path / 'config.json').read_text(encoding='utf-8')) == {'before': True}
+
+
+def test_multiple_ollama_models_are_pulled_concurrently(tmp_path, monkeypatch):
+    import threading
+    app = Studio(tmp_path)
+    barrier = threading.Barrier(2, timeout=5)
+    seen = []
+    monkeypatch.setattr(app, '_ensure_ollama', lambda: 'ollama')
+    def command(argv):
+        seen.append(argv[2])
+        barrier.wait()
+    app.command = command
+    app._install_chat([Download('llm', 'chat', 'model-one'), Download('llm', 'chat', 'model-two')])
+    assert set(seen) == {'model-one', 'model-two'}
+
+
+def test_four_repositories_use_four_model_workers(tmp_path):
+    app = Studio(tmp_path)
+    calls = []
+    app.command = calls.append
+    items = [Download('image', str(i), 'org/model' + str(i), str(tmp_path / str(i))) for i in range(4)]
+    app._download_models(items)
+    assert calls[0][calls[0].index('--workers') + 1] == '4'
+    assert calls[0][calls[0].index('--file-workers') + 1] == '2'
 
 
 def test_cancel_cannot_miss_child_between_launch_and_registration(tmp_path, monkeypatch):

@@ -134,6 +134,31 @@ def test_unknown_commit_does_not_fall_back_to_another_mirror(tmp_path, monkeypat
     assert len(calls) == 1 and calls[0].startswith("https://one.invalid")
 
 
+def test_rank_sources_measures_real_ranges_and_keeps_fallbacks(monkeypatch):
+    import io
+    import time
+    class Response(io.BytesIO):
+        status = 206
+        headers = {'Content-Range': 'bytes 0-262143/1048576'}
+    def open_url(req, timeout):
+        assert req.get_header('Range') == 'bytes=0-262143'
+        assert '/resolve/' + 'a' * 40 + '/' in req.full_url
+        if 'unavailable' in req.full_url:
+            raise OSError('offline')
+        if 'slow' in req.full_url:
+            time.sleep(.08)
+        return Response(b'x' * 262144)
+    monkeypatch.setattr(fetch, '_route_open', open_url)
+    ranked = fetch.rank_file_sources('org/model', 'a' * 40, [('weights', 1048576)],
+                                     ['https://slow', 'https://unavailable', 'https://fast'])
+    assert ranked == ['https://fast', 'https://slow', 'https://unavailable']
+
+
+def test_source_ranking_skips_unpinned_revision(monkeypatch):
+    monkeypatch.setattr(fetch, '_route_open', lambda *a, **kw: pytest.fail('must not sample unpinned sources'))
+    assert fetch.rank_file_sources('org/model', '', [('weights', 1048576)], ['a', 'b']) == ['a', 'b']
+
+
 def test_multiple_files_run_in_parallel_and_emit_progress(tmp_path, monkeypatch, capsys):
     import json
     import sys

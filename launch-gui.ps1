@@ -23,35 +23,24 @@ $stderr = Join-Path $logDir 'launcher-error.log'
 $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $iconPath = Join-Path $root 'docs\assets\icon.ico'
 if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
-    $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create([System.Uri]::new($iconPath))
+    try { $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create([System.Uri]::new($iconPath)) } catch { }
 }
 $status = $window.FindName('Status')
 $detail = $window.FindName('Detail')
 $log = $window.FindName('Log')
 $retry = $window.FindName('Retry')
 $progress = $window.FindName('Progress')
-# Update first, then launch. The update keeps user data (config / outputs /
-# models / .venv) and never blocks startup: if it fails we just run the
-# version that is already on disk.
-function Invoke-Update {
-    $bs = Join-Path $root 'tools\bootstrap.py'
-    if (-not (Test-Path $bs)) { return }
-    $py = 'python'
-    $venvPy = Join-Path $root '.venv\Scripts\python.exe'
-    if (Test-Path $venvPy) { $py = $venvPy }
-    $status.Text = '正在检查更新'
-    $progress.IsIndeterminate = $true
-    try {
-        $out = & $py $bs --auto-update 2>&1 | Out-String
-        if (Test-Path $stdout) { Add-Content -Path $stdout -Value $out -Encoding UTF8 }
-    } catch {
-        if (Test-Path $stdout) { Add-Content -Path $stdout -Value ('update skipped: ' + $_.Exception.Message) -Encoding UTF8 }
-    }
-}
-
 function Start-Launcher {
-    Invoke-Update
-    $script:proc = Start-Process powershell -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+(Join-Path $root 'start.ps1')+'"'),'-Desktop') -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    try {
+        $script:proc = Start-Process powershell -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+(Join-Path $root 'start.ps1')+'"'),'-Desktop') -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    } catch {
+        $progress.IsIndeterminate = $false
+        $status.Text = '启动未完成'
+        $detail.Text = '无法启动准备进程，请查看记录并重新尝试。'
+        $log.Text = $_.Exception.Message
+        $retry.Visibility = 'Visible'
+        return
+    }
     $retry.Visibility = 'Collapsed'
     $progress.IsIndeterminate = $true
     $status.Text = '正在准备创作空间'
@@ -63,7 +52,7 @@ $timer.Interval = [TimeSpan]::FromMilliseconds(700)
 $timer.Add_Tick({
     if (Test-Path $stdout) { $log.Text = (Get-Content $stdout -Tail 12 -ErrorAction SilentlyContinue) -join "`r`n"; $log.ScrollToEnd() }
     if ($log.Text -match 'ForgeForm Desktop:') { $timer.Stop(); $window.Close(); return }
-    if ($script:proc.HasExited) {
+    if ($script:proc -and $script:proc.HasExited) {
         $progress.IsIndeterminate = $false
         $status.Text = '启动未完成'
         $detail.Text = '请查看下方记录，检查网络后点击“重新尝试”。'
@@ -71,7 +60,12 @@ $timer.Add_Tick({
         $retry.Visibility = 'Visible'
     }
 })
-Start-Launcher
-$timer.Start()
+$window.Add_ContentRendered({
+    if (-not $script:started) {
+        $script:started = $true
+        Start-Launcher
+        $timer.Start()
+    }
+})
 $window.Add_Closed({ $timer.Stop() })
 $window.ShowDialog() | Out-Null

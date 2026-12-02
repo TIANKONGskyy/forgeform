@@ -38,3 +38,33 @@ def test_gui_powershell_uses_bom_and_chinese_status():
     text = content.decode('utf-8-sig')
     assert '正在准备创作空间' in text
     assert '启动未完成' in text
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows batch launch behavior')
+def test_batch_starts_launcher_from_unicode_and_apostrophe_path(tmp_path):
+    import shutil
+    import time
+    root = Path(__file__).resolve().parents[1]
+    folder = tmp_path / "用户 O'Brien"
+    folder.mkdir()
+    shutil.copy2(root / '启动.bat', folder / '启动.bat')
+    (folder / 'launch-gui.ps1').write_text(
+        "[IO.File]::WriteAllText($env:FF_TEST_MARKER, 'started')", encoding='utf-8-sig')
+    marker = tmp_path / 'marker.txt'
+    env = dict(os.environ, FF_TEST_MARKER=str(marker))
+    result = subprocess.run(['cmd', '/d', '/c', 'call', str(folder / '启动.bat')],
+                            env=env, capture_output=True, timeout=10)
+    assert result.returncode == 0
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and not marker.exists():
+        time.sleep(.1)
+    assert marker.read_text() == 'started'
+
+
+def test_start_window_does_not_wait_for_network_update():
+    root = Path(__file__).resolve().parents[1]
+    gui = (root / 'launch-gui.ps1').read_text(encoding='utf-8-sig')
+    start = (root / 'start.ps1').read_text(encoding='utf-8-sig')
+    assert '--auto-update' not in gui
+    assert '$window.Add_ContentRendered' in gui
+    assert '--quiet --no-update' in start
