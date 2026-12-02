@@ -31,6 +31,25 @@ def test_packages_and_directories_alone_do_not_hide_starter(tmp_path, monkeypatc
     assert not (tmp_path / 'config.json').exists()
 
 
+def test_starter_profile_uses_detected_frameworks(tmp_path, monkeypatch):
+    from backend.backends import detect, recommend
+    from types import SimpleNamespace
+    observed = {}
+    frameworks = [SimpleNamespace(key='diffusers', alive=False)]
+    local = SimpleNamespace(key='diffusers', alive=True)
+    monkeypatch.setattr(firstrun, 'ROOT', tmp_path)
+    monkeypatch.setattr(recommend, 'probe_hardware', lambda path: object())
+    monkeypatch.setattr(detect, 'probe_all', lambda comfy_dir=None: frameworks)
+    monkeypatch.setattr(detect, 'probe_local_diffusers', lambda roots: local)
+    monkeypatch.setattr(recommend, 'summarize_assets', lambda f: observed.update(frameworks=f) or {})
+    profile = SimpleNamespace(key='minimal', name='Existing', fits=True,
+                              downloads=[SimpleNamespace(kind='image', size_gb=2)])
+    monkeypatch.setattr(recommend, 'build_profiles', lambda *args: [profile])
+    result = firstrun._starter_profile({'comfyui': ''})
+    assert observed['frameworks'] == [local]
+    assert result == {'key': 'minimal', 'name': 'Existing', 'gb': 2}
+
+
 def test_partial_reuse_does_not_override_config(tmp_path, monkeypatch):
     p = probe(tmp_path)
     image = tmp_path / 'image'

@@ -51,6 +51,15 @@ class ProfileTest(unittest.TestCase):
         self.assertIn('缺少目标权重', reuse.reason)
         self.assertNotEqual(pick_default(plans).key, 'reuse')
 
+    def test_incomplete_comfy_still_offers_independent_setup(self):
+        a = assets(comfy=True, comfy3d=True, chat=True)
+        a.update(comfyui_reuse_ready=False, comfyui_reuse_reason='缺少目标权重')
+        plans = build_profiles(hw(6, ram=16), a)
+        starter = next(p for p in plans if p.key == 'starter')
+        assert starter.fits
+        assert {d.kind for d in starter.downloads} >= {'framework', 'image', 'mesh'}
+        assert pick_default(plans).key == 'starter'
+
     def test_full_comfy_machine_prefers_zero_download(self):
         """已经有 ComfyUI + 3D-Pack 的机器，第一推荐应该是"零下载"。"""
         ps = build_profiles(hw(32), assets(comfy=True, comfy3d=True, chat=True))
@@ -219,6 +228,13 @@ class ProfileTest(unittest.TestCase):
         a = summarize_assets(fws)
         self.assertTrue(a["comfyui"])
         self.assertTrue(a["comfyui_3d"])
+
+    def test_chat_endpoint_without_models_does_not_suppress_install(self):
+        from backend.backends.detect import Framework
+        fws = [Framework('llama-local', 'llama', alive=True, caps={'text'}, models=[])]
+        a = summarize_assets(fws)
+        self.assertFalse(a['chat'])
+        self.assertTrue(any(d.kind == 'llm' for d in build_profiles(hw(6, ram=16), a)[-1].downloads))
 
 
 if __name__ == "__main__":

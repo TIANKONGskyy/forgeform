@@ -136,6 +136,7 @@ def summarize_assets(frameworks) -> dict:
     diffusers = next((f for f in frameworks if f.key == "diffusers"), None)
     hy3d = next((f for f in frameworks if f.key == "hy3dgen"), None)
     ollama = next((f for f in frameworks if f.key == "ollama" and f.alive), None)
+    chat_endpoints = [f.to_dict() for f in frameworks if f.alive and "text" in f.caps and f.models]
     return {
         "comfyui": comfy_ready,
         "comfyui_3d": comfy_3d,
@@ -144,9 +145,8 @@ def summarize_assets(frameworks) -> dict:
         "diffusers_models": (diffusers.models if diffusers else [])[:8],
         "hy3dgen": bool(hy3d and hy3d.alive),
         "ollama": bool(ollama),
-        "chat": bool(ollama and ollama.models) or bool(first_alive("llama")) or bool(first_alive("vllm"))
-                or bool(first_alive("lmstudio")),
-        "chat_endpoints": [f.to_dict() for f in frameworks if f.alive and "text" in f.caps and f.models],
+        "chat": bool(chat_endpoints),
+        "chat_endpoints": chat_endpoints,
     }
 
 
@@ -458,7 +458,9 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
     # ── 从零开始：什么都没有的机器 ──
     # 这是最容易被漏掉的一类用户：新装的 Windows、只有显卡驱动。
     # 四个东西都得装：Ollama（对话）+ LLM + 出图模型 + 建模模型，走直连不装 ComfyUI。
-    if not has_comfy and not has_diffusers and not has_hy3d:
+    # An incomplete ComfyUI installation does not provide a direct runtime.
+    # Offer a complete independent setup even when that service is present.
+    if not has_diffusers and not has_hy3d:
         sd15_boot = Download("image", "sd15", "stable-diffusion-v1-5/stable-diffusion-v1-5",
                              "D:/models/sd15",
                              ["model_index.json", "vae/", "unet/", "text_encoder/",

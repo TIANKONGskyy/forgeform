@@ -223,8 +223,12 @@ def _starter_profile(p: dict) -> dict:
     try:
         from backend.backends.recommend import (probe_hardware, build_profiles,
                                                 summarize_assets)
+        from backend.backends.detect import probe_all, probe_local_diffusers
         hw = probe_hardware(str(ROOT / 'models'))
-        assets = summarize_assets([])
+        frameworks = probe_all(comfy_dir=p.get('comfyui') or None)
+        local = probe_local_diffusers([str(ROOT / 'models')])
+        frameworks = [local if f.key == 'diffusers' else f for f in frameworks]
+        assets = summarize_assets(frameworks)
         plans = build_profiles(hw, assets, str(ROOT / "models"))
         # 优先 starter，其次任何"同时含 image 与 mesh"的方案
         for want in ("starter", "minimal"):
