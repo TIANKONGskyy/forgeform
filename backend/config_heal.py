@@ -32,7 +32,14 @@ def heal(config_path: Path) -> list[str]:
         rows = _inst if isinstance(_inst, dict) else {r["key"]: r for r in _inst}
         if cur and rows.get(cur, {}).get("installed"):
             continue
-        alt = model_policy.usable_key(kind)
+        # 2026-12-02：按 quality_rank 选"最强的可用模型"，而不是字典里第一个
+        rank = ((cfg.get("quality_rank") or {}).get(kind) or [])
+        alt = ""
+        for cand in rank:
+            if rows.get(cand, {}).get("installed"):
+                alt = cand
+                break
+        alt = alt or model_policy.usable_key(kind)
         if alt and alt != cur:
             node["default_model"] = alt
             changed.append(f"{stage}: {cur or '未设置'} → {alt}")

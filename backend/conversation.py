@@ -202,6 +202,20 @@ MODEL_HINTS = {
 }
 
 
+def _default_image_quality() -> str:
+    """出图默认精度档（config stages.image.default_quality，默认 高质量）。
+
+    2026-12-02：原来两处硬编码 "标准"，配置里改不了；用户反馈图片太糙，
+    这里开始统一从配置读，默认给 高质量。
+    """
+    try:
+        cfg = json.loads((Path(__file__).resolve().parent.parent / "config.json")
+                         .read_text(encoding="utf-8-sig"))
+        return (cfg.get("stages", {}).get("image", {}).get("default_quality") or "高质量")
+    except Exception:
+        return "高质量"
+
+
 def _ff_pick_usable(kind: str, wanted: str) -> str:
     """薄封装：真正的策略在 backend/model_policy.py（2026-11-29 收口）。"""
     try:
@@ -1277,7 +1291,7 @@ class ConversationManager:
             try:
                 stage_results = pipe.generate_images(
                     zh_prompt, count=1,
-                    resolution=_HD_RES, quality_name=(state.get("quality") or "标准"),
+                    resolution=_HD_RES, quality_name=(state.get("quality") or _default_image_quality()),
                     model_key="qwen21_ref", skip_cache=True,
                     reference_image=_ref or None,
                 )
@@ -1607,7 +1621,7 @@ class ConversationManager:
             hd = pipe.enhance_image(
                 cur, prompt,
                 model_key=_pick_image_model(state),
-                quality_name=(state.get("quality") or "标准"),
+                quality_name=(state.get("quality") or _default_image_quality()),
                 resolution=_HD_RES,
             )
             if getattr(self, '_interactive', True):
