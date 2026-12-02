@@ -161,7 +161,7 @@ Say '[3/5] 查询最新版本' 'White'
 $enginePath = Join-Path $Root 'ff_boot.py'
 if (-not (Test-Path $enginePath)) { $enginePath = Join-Path $Root 'boot\ff_boot.py' }
 $tag = (& $script:PyExe $enginePath tag 2>$null)
-if (-not $tag) { $tag = 'v3.14.3'; Warn "查不到最新 tag，用内置版本 $tag" } else { Ok "最新版本：$tag" }
+if (-not $tag) { Bad "无法通过 GitHub 或加速源查询最新版本，请检查网络后重试"; exit 1 } else { Ok "最新版本：$tag" }
 
 # ---------------------------------------------------------------- 4. 下载 + 解压
 Say ''

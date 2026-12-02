@@ -3,13 +3,13 @@
 
 为什么要单独一个 Python 文件
 ---------------------------
-Windows 上"双击即装"要同时满足：并行下载（多连接）、边下边解、镜像回退、断点续传。
+Windows 上"双击即装"需要并行下载（多连接）、边下边解与镜像回退。
 PowerShell 写这些会很啰嗦，而且路径/编码坑多；用 Python 写清楚得多。
 
 模式
 ----
     python ff_boot.py plan                 # 只做环境探测，输出 JSON 给 ps1 读
-    python ff_boot.py install --tag v3.14.3 --dest D:\ff [--mirror URL ...] [--local FILE]
+    python ff_boot.py install --tag v3.14.3 --dest D:\ff [--local FILE]
                                           # 下载 + 边下边解 + 解压到 dest
 
 设计要点
@@ -22,6 +22,7 @@ PowerShell 写这些会很啰嗦，而且路径/编码坑多；用 Python 写清
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shutil
@@ -158,18 +159,18 @@ def probe() -> dict:
     return info
 
 
-def resolve_tag(mirror: str = "") -> str:
+def resolve_tag(mirror: str | None = None) -> str:
     """通过镜像拿最新 tag（失败就返回空，由调用方决定用哪个版本）。"""
-    api = f"{mirror}https://api.github.com/repos/{REPO}/releases?per_page=5" if mirror else \
-          f"https://api.github.com/repos/{REPO}/releases?per_page=5"
-    try:
-        r = _req(api)
-        if r.status_code == 200:
-            for rel in r.json():
-                if not rel.get("draft") and not rel.get("prerelease") and rel.get("tag_name"):
-                    return rel["tag_name"]
-    except Exception:
-        pass
+    base = f"https://api.github.com/repos/{REPO}/releases?per_page=5"
+    for prefix in ([mirror] if mirror is not None else MIRRORS):
+        try:
+            r = _req(prefix + base, timeout=12)
+            if r.status_code == 200:
+                for rel in r.json():
+                    if not rel.get("draft") and not rel.get("prerelease") and rel.get("tag_name"):
+                        return rel["tag_name"]
+        except Exception:
+            continue
     return ""
 
 
@@ -178,8 +179,9 @@ def _head(url: str) -> tuple[int, bool]:
         r = _req(url, "HEAD", timeout=30)
         if r.status_code >= 400:
             return -1, False
-        size = int(r.headers.get("Content-Length") or 0)
-        return size, (r.headers.get("Accept-Ranges") or "").lower() == "bytes"
+        headers = {k.lower(): v for k, v in r.headers.items()}
+        size = int(headers.get("content-length") or 0)
+        return size, (headers.get("accept-ranges") or "").lower() == "bytes"
     except Exception:
         return -1, False
 
@@ -205,42 +207,50 @@ def _pick_asset(tag: str, dest_dir: Path, local: str = "") -> Path:
             if out.is_file() and out.stat().st_size == size:
                 log("  已存在且大小一致，直接用")
                 return out
-            _download(url, out, size, ranges, conns=int(os.environ.get("FF_CONNS", "8")))
-            return out
+            try:
+                _download(url, out, size, ranges, conns=int(os.environ.get("FF_CONNS", "8")))
+                return out
+            except Exception as exc:
+                log(f"  下载失败（{type(exc).__name__}），切换下载源")
     raise SystemExit("所有镜像都拿不到主包（检查网络或换时间重试）")
 
 
 def _download(url: str, dest: Path, size: int, ranges: bool, conns: int = 8) -> None:
     tmp = dest.with_suffix(dest.suffix + ".part")
     tmp.parent.mkdir(parents=True, exist_ok=True)
-    if tmp.exists() and tmp.stat().st_size != size:
-        tmp.unlink()
-    if not tmp.exists():
-        tmp.write_bytes(b"")
+    # A previous sparse or interrupted file is not proof of completed ranges.
+    tmp.write_bytes(b"")
 
     done = [0]
     lock = threading.Lock()
     t0 = time.time()
 
     def worker(start: int, end: int) -> None:
-        headers = {"Range": f"bytes={start}-{end}"} if end > 0 else {}
-        pos = start
+        headers = {"Range": f"bytes={start}-{end}"} if end >= 0 else {}
         for attempt in range(3):
             try:
                 with _req(url, headers=headers, stream=True, timeout=(20, 120)) as r:
-                    if r.status_code not in (200, 206):
+                    if end >= 0:
+                        content_range = r.headers.get('content-range', '')
+                        if r.status_code != 206 or content_range != f'bytes {start}-{end}/{size}':
+                            raise RuntimeError('服务器未返回请求的分片')
+                    elif r.status_code != 200:
                         raise RuntimeError(f"HTTP {r.status_code}")
+                    pos = start
                     with open(tmp, "r+b") as f:
                         f.seek(pos)
                         for chunk in r.iter_content(CHUNK):
                             if not chunk:
                                 continue
+                            limit = end + 1 if end >= 0 else size
+                            if pos + len(chunk) > limit:
+                                raise RuntimeError('服务器返回的数据超出预期')
                             f.write(chunk)
                             pos += len(chunk)
                             with lock:
                                 done[0] += len(chunk)
-                            if end > 0 and pos > end:
-                                return
+                    if pos != (end + 1 if end >= 0 else size):
+                        raise RuntimeError('下载内容不完整')
                 return
             except Exception:
                 if attempt == 2:
@@ -251,31 +261,22 @@ def _download(url: str, dest: Path, size: int, ranges: bool, conns: int = 8) -> 
         step = size // conns
         spans = [(i * step, size - 1 if i == conns - 1 else (i + 1) * step - 1)
                  for i in range(conns)]
-        threads = [threading.Thread(target=worker, args=(s, e), daemon=True) for s, e in spans]
     else:
-        threads = [threading.Thread(target=worker, args=(0, -1), daemon=True)]
-
-    for t in threads:
-        t.start()
-
-    last = 0.0
-    while any(t.is_alive() for t in threads):
-        time.sleep(0.5)
-        now = time.time()
-        if now - last > 1.0:
-            last = now
-            mb = done[0] / 1024 / 1024
-            speed = mb / max(now - t0, 0.1)
-            pct = (done[0] / size * 100) if size else 0
-            sys.stdout.write(f"\r  下载 {mb:7.1f} / {size/1024/1024:.1f} MB  {speed:5.1f} MB/s  {pct:5.1f}%")
+        spans = [(0, -1)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(spans)) as pool:
+        futures = [pool.submit(worker, start, end) for start, end in spans]
+        pending = set(futures)
+        while pending:
+            _, pending = concurrent.futures.wait(pending, timeout=1)
+            mb = min(done[0], size) / 1024 / 1024
+            sys.stdout.write(f"\r  下载 {mb:.1f} / {size/1024/1024:.1f} MB")
             sys.stdout.flush()
-
-    for t in threads:
-        t.join()
+        for future in futures:
+            future.result()
     sys.stdout.write("\n")
     got = tmp.stat().st_size
     if size and got != size:
-        raise SystemExit(f"下载字节不符：{got:,} / {size:,}")
+        raise RuntimeError(f"下载字节不符：{got:,} / {size:,}")
     os.replace(tmp, dest)
     log(f"  ✓ 下载完成：{dest.name}（{(time.time()-t0):.0f}s）")
 
@@ -326,6 +327,8 @@ def _stream_tar(url: str, size: int, dest: Path) -> Path:
     sys.stdout.write("\n")
     if err:
         raise err[0]
+    if size and done[0] != size:
+        raise RuntimeError(f"下载字节不符：{done[0]:,} / {size:,}")
     kids = [q for q in dest.iterdir() if q.is_dir()]
     return next((q for q in kids if (q / "VERSION").is_file()), kids[0] if kids else dest)
 
