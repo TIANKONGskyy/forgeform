@@ -408,14 +408,16 @@ async function refreshQuick(){
       return `<span class="qs-chip ${v.ready?'on':''}">${v.ready?'✓':'✗'} ${label}
         <em>${esc((v.how||'').slice(0,42))}</em></span>`;
     }).join('');
-    // 说明"最快能怎样"
-    const fastest = (s.candidates||[]).find(c=>c.ok && c.stages && c.stages.length);
+    // Match firstrun.auto(): an incomplete image-only or mesh-only route is
+    // not a complete one-click generation path.
+    const fastest = (s.candidates||[]).find(c=>c.ok && c.key!=='ui-only' &&
+      Array.isArray(c.stages) && c.stages.includes('image') && c.stages.includes('mesh'));
     if(fastest){
       sub.textContent = fastest.gb > 0
         ? `最快路径：${fastest.name}（要下载约 ${fastest.gb} GB）`
         : `最快路径：${fastest.name}（0 下载，直接可用）`;
     }else{
-      sub.textContent = '没有能直接生成的后端 —— 可以先开界面，再在「安装与环境」里补模型。';
+      sub.textContent = '没有完整的出图和建模方案，一键开始将只打开界面；可在「安装与环境」中配置模型。';
     }
     window.__qs = s;
   }catch(e){ sub.textContent = '检查失败：' + (e.message||e); }

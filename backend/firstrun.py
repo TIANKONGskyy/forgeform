@@ -11,8 +11,8 @@
     有显卡但啥都没有 → 最小方案 ~10 GB（SD1.5 + 2mini + 2B 对话）
     没显卡 → 只开界面 + 云端（本地生成跑不动，别让人白等）
 
-`auto()` 按这个顺序挑第一个**真能跑通**的，写好配置，返回一句话说明。
-失败不抛，退回"界面可用"状态。
+`auto()` 只自动选择有完整出图和建模证据的方案；部分能力展示为候选，
+没有完整路径时保留原配置并退回界面模式。文件与依赖检查不等同于推理验证。
 
 ## 三种就绪度要分开看
 
@@ -53,6 +53,7 @@ def _has_keys() -> dict:
 def _probe() -> dict:
     """摸一遍这台机器手上有什么。"""
     p = {"comfyui": "", "comfy3d": False, "hy3dgen": False, "diffusers": 0,
+         "direct_image_runtime": False,
          "ollama": False, "strata": False, "gpu": "", "vram_gb": 0.0,
          "models": {"image": [], "mesh": []}, "cloud": _has_keys()}
     try:
@@ -78,9 +79,18 @@ def _probe() -> dict:
             for pat in patterns:
                 found += [str(x.relative_to(md)) for x in md.glob(pat)]
             p["models"][kind] = sorted(set(found))[:8]
+    # Studio can run in .desktop-venv; probe the inference venv instead.
     try:
-        import importlib.util
-        p["hy3dgen"] = importlib.util.find_spec("hy3dgen") is not None
+        import os, subprocess
+        python = ROOT / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+        if python.is_file():
+            result = subprocess.run([str(python), '-c',
+                'import importlib.util,json; print(json.dumps({x: importlib.util.find_spec(x) is not None for x in ("hy3dgen", "diffusers", "torch")}))'],
+                capture_output=True, text=True, timeout=8,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            modules = json.loads(result.stdout) if result.returncode == 0 else {}
+            p['hy3dgen'] = bool(modules.get('hy3dgen') and modules.get('torch'))
+            p['direct_image_runtime'] = bool(modules.get('diffusers') and modules.get('torch'))
     except Exception:
         pass
     for probe_dir in (ROOT / "models", Path("D:/models"), Path("C:/models")):
@@ -118,6 +128,92 @@ def _probe() -> dict:
 # ══════════════════════════════════════════════════════════════════
 # 候选路径
 # ══════════════════════════════════════════════════════════════════
+def _comfy_ready(p: dict, cfg: dict) -> tuple[bool, str]:
+    if not p.get('comfyui'):
+        return False, '未检测到 ComfyUI'
+    try:
+        from backend.backends.detect import probe_all
+        from backend.backends.recommend import inspect_comfy_reuse
+        frameworks = probe_all(comfy_dir=p['comfyui'])
+        ok, note = inspect_comfy_reuse(p['comfyui'], cfg, frameworks)
+        if not ok:
+            return ok, note
+        root = Path(p['comfyui']) / 'models'
+        model = (((cfg.get('models') or {}).get('image') or {}).get('qwen21_ref') or {})
+        files = [model.get(k) for k in ('checkpoint', 'clip_l', 'vae')]
+        if any(not name or not any(f.is_file() and f.stat().st_size > 0
+                                  for f in root.rglob(Path(name).name)) for name in files):
+            return False, 'ComfyUI 模型权重为空或不可读'
+        shape = root / 'checkpoints' / 'tencent' / 'Hunyuan3D-2_1'
+        if any((shape / part / 'model.fp16.ckpt').stat().st_size <= 0 for part in
+               ('hunyuan3d-dit-v2-1', 'hunyuan3d-vae-v2-1')):
+            return False, 'ComfyUI 建模权重为空'
+        return True, note
+    except Exception:
+        return False, '无法验证 ComfyUI 的服务、节点和权重'
+
+
+def _has_weight(folder: Path) -> bool:
+    try:
+        return any(f.is_file() and f.stat().st_size > 0
+                   for pattern in ('*.safetensors', '*.bin') for f in folder.glob(pattern))
+    except OSError:
+        return False
+
+
+def _model_ready(kind: str, key: str, cfg: dict, p: dict, allow_comfy: bool = True) -> tuple[bool, str]:
+    section = '3d' if kind == 'mesh' else kind
+    mc = (((cfg.get('models') or {}).get(section) or {}).get(key) or {})
+    if not isinstance(mc, dict) or not mc:
+        return False, '配置里没有这个模型'
+    if mc.get('cloud'):
+        if not allow_comfy:
+            return False, '云端模型不属于本地直连'
+        ok = bool((p.get('cloud') or {}).get(kind))
+        return ok, '已配置云端密钥，连接未验证' if ok else '云端没填 key'
+    path = str(mc.get('path') or '')
+    if path:
+        folder = Path(path).expanduser()
+        if not folder.is_absolute():
+            folder = ROOT / folder
+        if kind == 'mesh':
+            if not p.get('hy3dgen'):
+                return False, '推理环境未安装 hy3dgen 和 torch'
+            subfolder = str(mc.get('subfolder') or 'hunyuan3d-dit-v2-0')
+            if subfolder != 'hunyuan3d-dit-v2-mini':
+                return False, '尚未验证该建模模型的运行配置'
+            dit, vae = folder / subfolder, folder / 'hunyuan3d-vae-v2-mini'
+            if not all((d / 'config.yaml').is_file() and _has_weight(d) for d in (dit, vae)):
+                return False, '建模配置或权重文件不完整'
+        elif kind == 'image':
+            if not p.get('direct_image_runtime'):
+                return False, '推理环境未安装 diffusers 和 torch'
+            denoiser = folder / ('unet' if (folder / 'unet').is_dir() else 'transformer')
+            if not ((folder / 'model_index.json').is_file() and _has_weight(denoiser)
+                    and _has_weight(folder / 'vae') and _has_weight(folder / 'text_encoder')
+                    and all((d / 'config.json').is_file() for d in
+                            (denoiser, folder / 'vae', folder / 'text_encoder'))
+                    and (folder / 'tokenizer').is_dir() and (folder / 'scheduler').is_dir()):
+                return False, '出图模型配置或权重文件不完整'
+            try:
+                index = json.loads((folder / 'model_index.json').read_text(encoding='utf-8'))
+                if not isinstance(index, dict):
+                    return False, '出图模型配置无法解析'
+                if index.get('safety_checker') and not _has_weight(folder / 'safety_checker'):
+                    return False, '出图模型的 safety_checker 权重不完整'
+                if index.get('feature_extractor') and not (folder / 'feature_extractor' / 'preprocessor_config.json').is_file():
+                    return False, '出图模型的 feature_extractor 配置不完整'
+            except (OSError, ValueError, TypeError):
+                return False, '出图模型配置无法解析'
+        return True, f'本地文件和运行库已找到：{key}（推理待验证）'
+    if not allow_comfy:
+        return False, '未配置本地直连路径'
+    # Only the verified Qwen + Hunyuan 2.1 combination is currently probed.
+    if (kind, key) in (('image', 'qwen21_ref'), ('mesh', 'hunyuan21')):
+        return _comfy_ready(p, cfg)
+    return False, '未验证该模型的 ComfyUI 服务、节点及权重'
+
+
 def _starter_profile(p: dict) -> dict:
     """从 recommend 里挑一个"装完能出图 + 能建模"的方案，取它的真实体积。
 
@@ -125,28 +221,25 @@ def _starter_profile(p: dict) -> dict:
     """
     fallback = {"key": "starter", "name": "下载最小方案", "gb": 14.4}
     try:
-        from backend.backends.recommend import (Hardware, build_profiles,
+        from backend.backends.recommend import (probe_hardware, build_profiles,
                                                 summarize_assets)
-        hw = Hardware(vram_gb=float(p.get("vram_gb") or 0),
-                      vram_free_gb=float(p.get("vram_gb") or 0) * 0.87,
-                      ram_gb=16.0, disk_free_gb=120.0,
-                      gpu_name=str(p.get("gpu") or ""))
+        hw = probe_hardware(str(ROOT / 'models'))
         assets = summarize_assets([])
         plans = build_profiles(hw, assets, str(ROOT / "models"))
         # 优先 starter，其次任何"同时含 image 与 mesh"的方案
         for want in ("starter", "minimal"):
             hit = next((x for x in plans if x.key == want), None)
-            if hit:
+            if hit and hit.fits:
                 gb = sum(d.size_gb for d in hit.downloads)
                 return {"key": hit.key, "name": hit.name, "gb": round(gb, 1)}
         for x in plans:
             kinds = {d.kind for d in x.downloads}
-            if {"image", "mesh"} <= kinds:
+            if x.fits and {"image", "mesh"} <= kinds:
                 return {"key": x.key, "name": x.name,
                         "gb": round(sum(d.size_gb for d in x.downloads), 1)}
     except Exception:
         pass
-    return fallback
+    return {**fallback, "gb": 0.0}
 
 
 def plan() -> list[dict]:
@@ -155,14 +248,14 @@ def plan() -> list[dict]:
     out = []
 
     # ① 复用已有 ComfyUI —— 0 GB
-    if p["comfyui"]:
-        stages = ["image"] + (["mesh"] if p["comfy3d"] else [])
+    comfy_ok, comfy_note = _comfy_ready(p, _cfg())
+    if comfy_ok:
+        stages = ["image", "mesh"]
         out.append({
             "key": "reuse-comfyui", "name": "复用现有 ComfyUI",
             "gb": 0.0, "ok": True, "stages": stages,
             "how": f'{p["comfyui"]}',
-            "note": ("出图 + 建模都能用（3D-Pack 已装）" if p["comfy3d"]
-                     else "只能出图；建模要 3D-Pack 或另装模型"),
+            "note": comfy_note,
         })
 
     # ② 云端 —— 0 GB
@@ -177,12 +270,19 @@ def plan() -> list[dict]:
         })
 
     # ③ 本地直连（hy3dgen / diffusers 已有权重）—— 0 GB
-    if p["hy3dgen"] or p["diffusers"] or p["models"]["mesh"]:
+    cfg = _cfg()
+    stages_cfg = cfg.get('stages') or {}
+    direct_stages = []
+    for label, section in (("image", "image"), ("mesh", "3d")):
+        key = (stages_cfg.get(section) or {}).get('default_model', '')
+        ready, _ = _model_ready(label, key, cfg, p, allow_comfy=False)
+        if ready:
+            direct_stages.append(label)
+    if direct_stages:
         out.append({
             "key": "reuse-direct", "name": "复用本地直连模型",
             "gb": 0.0, "ok": True,
-            "stages": (["mesh"] if (p["hy3dgen"] or p["models"]["mesh"]) else [])
-                      + (["image"] if p["diffusers"] else []),
+            "stages": direct_stages,
             "how": f'hy3dgen={p["hy3dgen"]} · diffusers={p["diffusers"]} 个',
             "note": "直连模式，不需要 ComfyUI",
         })
@@ -206,7 +306,9 @@ def plan() -> list[dict]:
         "how": "不需要任何模型",
         "note": "能看界面、能聊（如果有对话服务），不能出图/建模",
     })
-    return out
+    # The UI displays the first usable candidate as the one-click route.
+    # Keep this order consistent with auto(), putting incomplete reuse last.
+    return sorted(out, key=lambda c: 0 if {'image', 'mesh'} <= set(c['stages']) else 1)
 
 
 def _patch_for(key: str) -> dict:
@@ -215,7 +317,10 @@ def _patch_for(key: str) -> dict:
     if key in ("reuse-comfyui", "reuse-direct"):
         mode = "comfyui" if key == "reuse-comfyui" else "direct"
         patch = {"backend": {"mode": mode}}
-        if p["comfyui"]:
+        if key == 'reuse-comfyui':
+            patch['stages'] = {'image': {'default_model': 'qwen21_ref'},
+                               '3d': {'default_model': 'hunyuan21'}}
+        if key == 'reuse-comfyui' and p["comfyui"]:
             patch["paths"] = {"comfyui": p["comfyui"],
                               "models": str(Path(p["comfyui"]) / "models")}
         return patch
@@ -250,7 +355,6 @@ def apply(key: str) -> dict:
         return {"ok": True, "key": key, "name": c["name"],
                 "need_download": True, "gb": c["gb"], "note": c["note"],
                 "stages": c["stages"], "profile": c.get("profile") or "starter"}
-    healed = heal_defaults()
     cfg = _cfg()
     new = _merge(cfg, _patch_for(key))
     try:
@@ -260,18 +364,21 @@ def apply(key: str) -> dict:
         return {"ok": False, "error": f"写配置失败: {exc}"}
     return {"ok": True, "key": key, "name": c["name"], "gb": c["gb"],
             "need_download": False, "note": c["note"], "stages": c["stages"],
-            "healed": healed}
+            "healed": []}
 
 
 def auto() -> dict:
-    """挑第一个真能用的应用。永远返回 ok=True（最差也能开界面）。"""
+    """优先完整方案；没有完整方案时保留配置并只开界面。"""
     cands = plan()
     tried = []
+    # Prefer a complete generation path. Partial reuse remains selectable, but
+    # must not hide an available complete installation plan.
+    cands = sorted(cands, key=lambda c: 0 if {'image', 'mesh'} <= set(c['stages']) else 1)
     for c in cands:
         if not c["ok"]:
             tried.append({"key": c["key"], "why": "跑不动"})
             continue
-        if c["stages"] and c["key"] != "ui-only":
+        if {'image', 'mesh'} <= set(c['stages']) and c["key"] != "ui-only":
             r = apply(c["key"])
             if r.get("ok"):
                 r["tried"] = tried
@@ -296,51 +403,7 @@ def _comfy_models_dir() -> Path | None:
 
 def model_ready(kind: str, key: str) -> tuple[bool, str]:
     """某个模型现在到底能不能跑。按 backend 分别判，不搞"一刀切"。"""
-    cfg = _cfg()
-    cfg_key = "3d" if kind == "mesh" else kind
-    mc = (((cfg.get("models") or {}).get(cfg_key) or {}).get(key) or {})
-    if not mc:
-        return False, "配置里没有这个模型"
-    p = _probe()
-
-    if mc.get("cloud"):
-        ok = p["cloud"].get(kind if kind != "mesh" else "mesh") is True
-        return ok, ("云端已配 key" if ok else "云端没填 key")
-
-    backend = str(mc.get("backend") or "").lower()
-    path = str(mc.get("path") or "")
-    ckpt = str(mc.get("checkpoint") or mc.get("model") or "")
-
-    # ① 直连 diffusers / hy3dgen：看 path 在不在
-    if path:
-        if not Path(path).exists():
-            return False, f"路径不存在: {path}"
-        if backend == "hy3dgen" or kind == "mesh":
-            return (p["hy3dgen"], "hy3dgen 未安装" if not p["hy3dgen"] else f"直连 {path}")
-        if kind == "image":
-            return True, f"diffusers {path}"
-        return True, path
-
-    # ② 交给 ComfyUI 的（按文件名）：要求 ComfyUI 在 + 3D-Pack（建模时）+ 文件真在
-    if ckpt:
-        if not p["comfyui"]:
-            return False, "没装 ComfyUI"
-        if kind == "mesh" and not p["comfy3d"]:
-            return False, "ComfyUI 没装 3D-Pack"
-        md = _comfy_models_dir()
-        if md and md.is_dir():
-            hits = list(md.rglob(ckpt))
-            if hits:
-                return True, f"ComfyUI {hits[0].name}"
-            # 2.1 的权重可能被硬链到子目录，名字带 fp16 等后缀
-            stem = Path(ckpt).stem.split("_")[0].lower()
-            loose = [x for x in md.rglob("*") if x.is_file() and stem and stem in x.name.lower()]
-            if loose:
-                return True, f"ComfyUI {loose[0].name}"
-            return False, f"权重不在 ComfyUI models 里: {ckpt}"
-        return True, f"ComfyUI {ckpt}（目录读不到，按已装算）"
-
-    return False, "没写 path 也没写 checkpoint"
+    return _model_ready(kind, key, _cfg(), _probe())
 
 
 def usable_models(kind: str) -> list[str]:
@@ -393,27 +456,6 @@ def status() -> dict:
     cfg = _cfg()
     stages_cfg = cfg.get("stages") or {}
     models = cfg.get("models") or {}
-
-    def _model_ready(kind: str) -> tuple[bool, str]:
-        # config 里建模叫 "3d"，出图叫 "image"。对外说 mesh 更直白，
-        # 但读配置必须用 "3d" —— 这里曾经读 stages["mesh"] 导致永远报"没就绪"。
-        cfg_key = "3d" if kind == "mesh" else kind
-        key = ((stages_cfg.get(cfg_key) or {}).get("default_model") or "")
-        mc = ((models.get(cfg_key) or {}).get(key) or {})
-        if mc.get("cloud"):
-            return (p["cloud"].get(kind) is True,
-                    f"云端 {key}" if p["cloud"].get(kind) else f"云端 {key}（没 key）")
-        if mc.get("path") and Path(str(mc["path"])).exists():
-            return True, f"本地 {key}"
-        if mc.get("checkpoint") and p["comfyui"] and p["comfy3d"]:
-            return True, f"ComfyUI 3D-Pack · {key}"
-        if mc.get("checkpoint") and p["comfyui"]:
-            return True, f"ComfyUI {key}"
-        if kind == "mesh" and p["hy3dgen"] and mc.get("path"):
-            return True, f"hy3dgen {key}"
-        if kind == "image" and p["diffusers"]:
-            return True, f"diffusers {key}"
-        return False, (f"{key or '未配置'} 没就绪")
 
     _img_key = ((stages_cfg.get("image") or {}).get("default_model") or "")
     _mesh_key = ((stages_cfg.get("3d") or {}).get("default_model") or "")

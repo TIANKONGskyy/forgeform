@@ -1,5 +1,7 @@
 # 模型实测记录
 
+> 本文保留历史实验及当时的代码片段。旧的 `patch_safetensors()` 已移除：把完整 checkpoint 预先放入 GPU 会在 6 GiB 限额下引发加载 OOM。当前方案和 2026-12-02 验证边界请参见 [Windows NVIDIA 轻量方案](WINDOWS-NVIDIA-6GB.md)。
+
 这台机器：Tesla V100 32G（单卡）、EPYC 7R13、128 GB 内存。
 所有数字都是真跑出来的，不是估的。复现命令在每节末尾。
 

@@ -16,6 +16,30 @@ from .prompt_enhancer import enhance_local as llm_enhance, split_sections, is_ol
 logger = get_logger("pipeline")
 
 
+def _limit_3d_octree(requested: int, config: dict) -> tuple[int, int | None]:
+    """Apply a chosen runtime limit, including to explicit quality overrides."""
+    raw = (config.get("runtime") or {}).get("max_3d_octree")
+    try:
+        cap = int(raw)
+    except (TypeError, ValueError):
+        return requested, None
+    if not 64 <= cap <= 1024:
+        return requested, None
+    return min(requested, cap), cap
+
+
+def _limit_image_dimensions(width: int, height: int, config: dict) -> tuple[int, int]:
+    """Scale down to a chosen resource cap while preserving the aspect ratio."""
+    try:
+        cap = int((config.get("runtime") or {}).get("max_image_dimension"))
+    except (TypeError, ValueError):
+        return width, height
+    if cap < 64 or cap > 4096 or max(width, height) <= cap:
+        return width, height
+    factor = cap / max(width, height)
+    return max(64, int(width * factor) // 8 * 8), max(64, int(height * factor) // 8 * 8)
+
+
 def _shared_release_allowed() -> bool:
     """Shared services are never unloaded unless explicitly enabled by operator."""
     from .resource_policy import allow_shared_release
@@ -393,6 +417,11 @@ class Pipeline:
             width, height = res_map[resolution]
         else:
             width, height = 1024, 1024
+
+        chosen = (width, height)
+        width, height = _limit_image_dimensions(width, height, self.config)
+        if (width, height) != chosen:
+            self._log(f"🎨 已按低资源方案限制图片尺寸：{chosen[0]}×{chosen[1]} → {width}×{height}。")
 
         # ── 参考图分支（2026-09-23 新增）──────────────────────────────
         # 有参考图时**必须**用 Qwen-Image-2.1 的参考图工作流：纯文字生图对 IP 角色只能猜 ✗
@@ -1352,6 +1381,11 @@ class Pipeline:
             # ★ 直通覆盖（精度对比/终稿控制）：传了就用传的
             if int(octree_override or 0) > 0:
                 params["octree_resolution"] = int(octree_override)
+            _requested_octree = params["octree_resolution"]
+            params["octree_resolution"], _configured_cap = _limit_3d_octree(_requested_octree, self.config)
+            if _configured_cap is not None and _requested_octree > _configured_cap:
+                self._log(f"🧊 已按低资源方案限制 3D 精度：{_requested_octree} → {_configured_cap}；"
+                          "模型细节会减少，可在配置中调整。")
             if int(max_facenum or 0) > 0:
                 params["max_facenum"] = int(max_facenum)
             self._log(f"🧊 3D 精度档: {quality_name} → octree={params['octree_resolution']} "

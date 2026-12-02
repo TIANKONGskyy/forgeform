@@ -198,14 +198,14 @@ _LLM_TIERS = [
     (24, "qwen3.5:27b-q4_K_M", 16.0, "27B，复杂需求更稳，显存占用大"),
     (16, "qwen3.5:9b-q4_K_M", 5.5, "9B，解析稳定，多数机器够用"),
     (8, "qwen3.5:4b-q4_K_M", 2.5, "4B，8G 卡可跑，响应快"),
-    (5, "qwen3.5:2b-q4_K_M", 1.5, "2B，显存占用小，简单需求够"),
+    (5, "qwen3.5:2b-q4_K_M", 2.0, "2B，显存占用小，简单需求够"),
     (0, "qwen3.5:0.8b-q4_K_M", 0.6, "0.8B，纯 CPU 也能跑"),
 ]
 
 # 可选清单：不只给"按显存自动选"的那一个，让界面能列出跨度更大的备选。
 _LLM_CHOICES = [
     ("qwen3.5:0.8b-q4_K_M", 0.6, 0, "0.8B · 纯 CPU 可用"),
-    ("qwen3.5:2b-q4_K_M", 1.5, 4, "2B · 小显存"),
+    ("qwen3.5:2b-q4_K_M", 2.0, 4, "2B · 小显存"),
     ("qwen3.5:4b-q4_K_M", 2.5, 7, "4B · 8G 卡"),
     ("qwen3.5:9b-q4_K_M", 5.5, 12, "9B · 12G 以上"),
     ("qwen3.5:27b-q4_K_M", 16.0, 22, "27B · 24G 以上"),
@@ -222,7 +222,7 @@ def list_llm_choices(vram_gb: float, ram_gb: float = float("inf")) -> list[dict]
 def pick_llm(vram_gb: float, ram_gb: float) -> tuple[str, float, str]:
     """按显存挑对话模型。没 GPU 时也能退到 1.5B 跑 CPU。"""
     if ram_gb < 20:
-        return ("qwen3.5:2b-q4_K_M", 1.5, "低内存模式：2B Q4，按阶段加载")
+        return ("qwen3.5:2b-q4_K_M", 2.0, "低内存模式：2B Q4；共享服务占用需自行检查")
     for need, name, gb, why in _LLM_TIERS:
         if vram_gb >= need:
             return name, gb, why
@@ -254,9 +254,7 @@ _MESH_CHOICES = [
     ("hunyuan21", 8, "comfyui", "复用已有 ComfyUI 3D-Pack（显存不够时它能自己 offload）"),
     ("trellis2", 16, "any", "尚未接入 TRELLIS 运行时，暂不可用"),
     ("trellis2_gguf", 8, "any", "尚未接入 GGUF 运行时，暂不可用"),
-    # 2026-11-13 实测：256oct 峰值 3.88 GB / 512oct 峰值 5.35 GB，
-    # 所以 6 GB 卡确实能跑 256。门槛从 7 降到 6，别把 6G 卡挡在外面。
-    ("hunyuan_mini", 6, "any", "Hunyuan3D-2mini，支持直连建模（512oct 峰值 5.35 GB）"),
+    ("hunyuan_mini", 5.5, "any", "Hunyuan3D-2mini 直连；6 GB 显卡为实验方案，实际可用性需实机验证"),
 ]
 
 
@@ -266,11 +264,9 @@ def pick_mesh(assets: dict, vram_gb: float, ram_gb: float = 0.0) -> tuple[str, s
     顺序是有意的：ComfyUI 已经装了 3D-Pack 就用它（零下载、最稳），
     否则才考虑直连，最后退到 2mini。
 
-    ⚠️ 内存 < 20 GB 时**不能**选直连：实测 2mini 加载峰值 RSS 10.8 GB，
-    限制到 10 GB 时直接 `DefaultCPUAllocator: not enough memory` 崩掉
-    （见 docs/MODEL-BENCH.md 的低配实测）。hy3dgen 的加载是
-    `load_file(device='cpu')` 一次性读整份权重，没有 offload 可用
-    —— 它的 pipeline 不是 diffusers 的 DiffusionPipeline，不吃 enable_model_cpu_offload。
+    内存不足 20 GB 时优先选已具备条件的 ComfyUI；否则提示 2mini 的低内存风险。
+    历史测量的进程 RSS 为 10.8 GB；16 GB 内存的整机是否足够仍需实测。
+    hy3dgen 不是 diffusers pipeline，不能以 enable_model_cpu_offload 作为保障。
 
     TRELLIS.2 的 runtime adapter 还没实现，所以仍然排除。
     """
@@ -291,8 +287,8 @@ def pick_mesh(assets: dict, vram_gb: float, ram_gb: float = 0.0) -> tuple[str, s
             continue
         return mid, why
     if small_ram and not has_comfy3d:
-        return "hunyuan_mini", ("内存 < 20 GB 且没有 ComfyUI：直连建模会在加载阶段内存不足，"
-                                "建议先只做出图，或装 ComfyUI 再建模")
+        return "hunyuan_mini", ("内存不足 20 GB：可尝试低内存模式，建模前建议至少 11 GB 空闲内存；"
+                                "16 GB 内存及 6 GB 显卡仍需实机验证")
     return "hunyuan_mini", "显存有限，用最小的 2mini（3.6 GB 权重）"
 
 
@@ -378,7 +374,8 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
     if hw.has_gpu and (has_diffusers or has_hy3d):
         sd15 = Download("image", "sd15", "stable-diffusion-v1-5/stable-diffusion-v1-5",
                         "D:/models/sd15", ["model_index.json", "vae/", "unet/", "text_encoder/",
-                                           "tokenizer/", "scheduler/"], [r"\.ckpt$"], 4.2,
+                                           "tokenizer/", "scheduler/", "safety_checker/", "feature_extractor/"],
+                        [r"\.ckpt$", r"\.bin$", r"\.fp16\.safetensors$", r"non_ema"], 5.3,
                         "SD1.5 全精度，8G 显存够")
         mini = Download("mesh", "hunyuan_mini", "tencent/Hunyuan3D-2mini",
                         "D:/models/hy3dgen/hunyuan3d-2mini",
@@ -403,6 +400,8 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
                                               "pipeline": "StableDiffusionPipeline",
                                               "steps": 25, "width": 512, "height": 512}},
                            "3d": {"hunyuan_mini": {"path": "D:/models/hy3dgen/hunyuan3d-2mini",
+                                                   "loader": "hy3dgen.shapegen.Hunyuan3DDiTFlowMatchingPipeline",
+                                                   "subfolder": "hunyuan3d-dit-v2-mini",
                                                    "octree": 192, "steps": 30}}},
             },
         ))
@@ -431,6 +430,8 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
                            "3d": {"default_model": mesh_pick}},
                 "models": {"image": {"flux2klein4b": {"path": "D:/models/flux2klein4b"}},
                            "3d": {"hunyuan_mini": {"path": "D:/models/hy3dgen/hunyuan3d-2mini",
+                                                   "loader": "hy3dgen.shapegen.Hunyuan3DDiTFlowMatchingPipeline",
+                                                   "subfolder": "hunyuan3d-dit-v2-mini",
                                                    "octree": 256, "steps": 30}}},
             },
         ))
@@ -461,7 +462,8 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
         sd15_boot = Download("image", "sd15", "stable-diffusion-v1-5/stable-diffusion-v1-5",
                              "D:/models/sd15",
                              ["model_index.json", "vae/", "unet/", "text_encoder/",
-                              "tokenizer/", "scheduler/"], [r"\.ckpt$"], 4.2,
+                              "tokenizer/", "scheduler/", "safety_checker/", "feature_extractor/"],
+                             [r"\.ckpt$", r"\.bin$", r"\.fp16\.safetensors$", r"non_ema"], 5.3,
                              "SD1.5 全精度，8G 显存够")
         mini_boot = Download("mesh", "hunyuan_mini", "tencent/Hunyuan3D-2mini",
                              "D:/models/hy3dgen/hunyuan3d-2mini",
@@ -469,7 +471,7 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
                               "^config\\.json$"], ["\\.ckpt$"], 3.96,
                              "3.96 GB，hy3dgen 认的目录结构")
         py_deps = Download("framework", "pydeps", "torch + diffusers + hy3dgen", size_gb=4.0,
-                           note="pip install torch diffusers transformers hy3dgen  （约 4 GB，含 CUDA 运行时）")
+                           note="在 Studio 中安装独立推理环境：CUDA 版 PyTorch、diffusers 及 Hunyuan3D 源码（约 4 GB 起）")
         dls = with_llm([py_deps, sd15_boot, mini_boot],
                        need_ollama=not assets.get("ollama"), vram_cap=8)
         total = round(sum(d.size_gb for d in dls), 1)
@@ -482,10 +484,6 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
             backend_mode="direct",
             image_model="sd15", mesh_model=mesh_pick,
             downloads=dls, est_gb=total,
-            # 2026-11-15：7G/17G → 5.5G/15G。实测 2mini 512oct 峰值 5.35 GB 显存、
-            #   1.74 GB 内存；starter 用的是 192 octree，比 512 还省一大截。
-            #   6G 显存 + 16G 内存的笔记本（RTX 3050 Laptop 那一档）实测跑得动，
-            #   却被原门槛挡掉 —— 用户看到"不行"就直接放弃了。
             fits=(hw.vram_gb >= 5.5 and hw.ram_gb >= 15 and hw.disk_free_gb >= total + 10),
             reason=("显存 ≥ 5.5 GB / 内存 ≥ 15 GB / 磁盘 ≥ "
                     f"{total + 10:.0f} GB" if not (hw.vram_gb >= 5.5 and hw.ram_gb >= 15
@@ -500,6 +498,8 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
                                        "pipeline": "StableDiffusionPipeline",
                                        "steps": 25, "width": 512, "height": 512}},
                     "3d": {"hunyuan_mini": {"path": "D:/models/hy3dgen/hunyuan3d-2mini",
+                                            "loader": "hy3dgen.shapegen.Hunyuan3DDiTFlowMatchingPipeline",
+                                            "subfolder": "hunyuan3d-dit-v2-mini",
                                             "octree": 192, "steps": 30}},
                 },
             },
@@ -550,14 +550,33 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
                 continue
             size = 3.6 if d.plugin_id == "hunyuan_mini" else d.size_gb
             hint = recommend_quant(size, hw.vram_gb, hw.ram_gb, kind=d.kind)
+            if d.plugin_id == "hunyuan_mini":
+                # hy3dgen is not a diffusers pipeline: model CPU offload must
+                # not be advertised as a supported fallback for this model.
+                hint.update(offload="", quant="none", vram_need_gb=5.0, ram_need_gb=11.0,
+                            fits=(hw.vram_gb >= 5.5 and hw.ram_gb >= 15),
+                            why="按低内存模式估算，需实机验证；hy3dgen 不支持将 diffusers 的模型卸载方案作为保障。")
             p.quant_hints.append({"model": d.plugin_id, "kind": d.kind, **hint})
-        if p.key in ("starter", "minimal") and hw.vram_gb >= 7 and hw.ram_gb >= 15.5:
-            p.fits = True
-            p.reason = "低内存模式：按阶段加载；建模前需至少 11 GB 空闲内存，先关闭其他大型应用。16 GB 实机待验证。" if hw.ram_gb < 20 else "按阶段加载"
-            p.config_patch.setdefault("runtime", {})["low_memory"] = hw.ram_gb < 20
-            p.config_patch["runtime"]["keep_models"] = False
-            if hw.ram_available_gb is not None and hw.ram_available_gb < 11:
-                p.reason += f" 当前可用内存约 {hw.ram_available_gb:.1f} GB，运行前请先释放内存。"
+        if p.key in ("starter", "minimal"):
+            runtime = p.config_patch.setdefault("runtime", {})
+            runtime["low_memory"] = hw.ram_gb < 20
+            runtime["keep_models"] = False
+            if hw.vram_gb < 8 or hw.ram_gb < 20:
+                runtime["max_3d_octree"] = 192
+                runtime["max_image_dimension"] = 512
+            p.fits = hw.vram_gb >= 5.5 and hw.ram_gb >= 15
+            if not p.fits:
+                p.reason = "需要至少约 5.5 GB 总显存和 15 GB 系统内存，才能尝试本方案。"
+            elif hw.vram_gb < 7 or hw.ram_gb < 20:
+                p.reason = ("实验方案：按阶段加载；建模前建议至少 11 GB 空闲内存。"
+                            "6 GB 显存或 16 GB 内存的机器尚需实机验证，可能仍因资源不足失败。"
+                            "默认 3D 精度最高 192，细节会减少。")
+            else:
+                p.reason = "可尝试按阶段加载；实际可用性仍取决于运行时占用和依赖。"
+            if p.fits and hw.vram_free_gb < 5:
+                p.reason += f" 当前空闲显存约 {hw.vram_free_gb:.1f} GB，运行前建议释放至至少 5 GB。"
+            if p.fits and hw.ram_available_gb is not None and hw.ram_available_gb < 11:
+                p.reason += f" 当前可用内存约 {hw.ram_available_gb:.1f} GB，建模前建议释放至至少 11 GB。"
         total = sum(d.size_gb for d in p.downloads)
         if total and hw.disk_free_gb < total * 1.2 + 5:
             p.fits = False

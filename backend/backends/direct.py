@@ -419,11 +419,11 @@ class DirectBackend:
                 f"模型 {key} 没给 path/repo：config.models.image.{key}.path 或插件的 repo 至少要有一个")
 
         steps = int(params.get("steps") or opts.get("steps") or 20)
-        w = int(opts.get("width") or 1024)
-        h = int(opts.get("height") or 1024)
+        w = int(params.get("width") or opts.get("width") or 1024)
+        h = int(params.get("height") or opts.get("height") or 1024)
         guidance = opts.get("guidance")
         prompt = params.get("prompt") or ""
-        negative = params.get("negative") or ""
+        negative = params.get("negative_prompt") or params.get("negative") or ""
         seed = int(params.get("seed") or -1)
 
         pipe_cls_name = (cfg.get("pipeline") or (plugin.pipeline if plugin else "")
@@ -634,29 +634,23 @@ class DirectBackend:
 
         low_ram = use_low_memory(self.config)
         def build():
-            from .lazy_gpu_load import patch_safetensors, unpatch_safetensors
+            from .lazy_gpu_load import local_checkpoint
 
-            # ── 低内存机器（16 GB 级）的两个关键优化 ──
-            # 实测（8 GB 显存 / 10 GB 内存限制下）：
-            #   原生加载：内存峰值 10.8 GB，直接 DefaultCPUAllocator 崩
-            #   这两个优化之后：加载 20.9s + 推理 12.9s，显存 7.15 GB、内存 1.59 GB
-            #
-            # ① 权重逐层搬到显存（系统内存只留当前那几层）
-            # ② 模型结构也在显存里构建（hy3dgen 的 conditioner/VAE 是
-            #    instantiate_from_config 现场 new 出来的，默认在 CPU 上
-            #    torch.empty 每个 nn.Linear 的参数 —— 11 GB 限制下会崩在
-            #    Dinov2SelfOutput 的 nn.Linear(1024,1024)）
-            patch_safetensors()
-            prev_default = torch.empty(0).device.type
+            # Keep the checkpoint on CPU while constructing fp16 parameters on
+            # the GPU: loading both full checkpoint and model on CUDA doubles
+            # peak VRAM and fails on a 6 GiB limit. CPU RAM use still depends on
+            # the runtime and must be measured on target hardware.
+            prev_default = torch.get_default_device() if hasattr(torch, "get_default_device") else torch.empty(0).device
             prev_dtype = torch.get_default_dtype()
-            if low_ram:
-                self._log("[direct] 低内存模式：权重逐层搬显存 + 结构在显存里构建（fp16）")
-                torch.set_default_device("cuda")
-                # 构建时就用半精度 —— conditioner/VAE 的参数直接省一半。
-                # 实测（6 GB 显存限制）：只设 device 会崩在 DINO 的 nn.Linear(20 MB)，
-                # 加上 dtype 之后显存峰值从 7.15 GB 降到 3.88 GB。
-                torch.set_default_dtype(dtype)
+            low_hy3d = low_ram and loader.startswith("hy3dgen.")
+            if low_hy3d:
+                subfolder = str(opts.get("subfolder") or "hunyuan3d-dit-v2-0")
+                local_checkpoint(str(ref), subfolder)
             try:
+                if low_hy3d:
+                    self._log("[direct] 低内存模式：CPU 权重、GPU fp16 构建；系统内存占用依运行环境而定")
+                    torch.set_default_device("cuda")
+                    torch.set_default_dtype(dtype)
                 mod, _, cls = loader.rpartition(".")
                 if not mod:
                     raise RuntimeError(f"loader 要写完整路径，例如 hy3dgen.shapegen.XXX: {loader}")
@@ -667,11 +661,10 @@ class DirectBackend:
                     load_kw["subfolder"] = opts["subfolder"]
                 return getattr(M, cls).from_pretrained(ref, **load_kw)
             finally:
-                if low_ram and prev_default != "cuda":
+                if low_hy3d:
                     torch.set_default_device(prev_default)
-                if low_ram and torch.get_default_dtype() != prev_dtype:
+                if low_hy3d and torch.get_default_dtype() != prev_dtype:
                     torch.set_default_dtype(prev_dtype)
-                unpatch_safetensors()
 
         pipe = self._keeper.get(f"3d:{loader}:{ref}", build)
         self._log(f"[direct] 3D 生成 {key} steps={steps} octree={octree} …")

@@ -302,7 +302,7 @@ class Studio:
                     self.command([self.python, '-m', 'pip', 'install', 'torch', 'torchvision',
                                   '--index-url', TORCH_INDEX, '--timeout', '120', '--retries', '5',
                                   '--trusted-host', 'download.pytorch.org'])
-                    self.command([self.python, '-m', 'pip', 'install', 'diffusers', 'transformers',
+                    self.command([self.python, '-m', 'pip', 'install', 'diffusers', 'transformers==5.14.1',
                                   'accelerate', 'safetensors', 'sentencepiece',
                                   *PIP_ARGS])
                     # 2026-11-13: GitHub direct often stalls at 0 bytes in China (laptop users
@@ -317,6 +317,9 @@ class Studio:
                         self.log('gh-proxy failed for hy3dgen, falling back to GitHub direct...')
                         self.command([self.python, '-m', 'pip', 'install',
                                       'https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip'])
+                    # The upstream package can change transitive dependencies. Restore
+                    # the DINOv2 implementation verified with Hunyuan3D 2mini.
+                    self.command([self.python, '-m', 'pip', 'install', 'transformers==5.14.1', *PIP_ARGS])
                     self.command([self.python, '-c', 'import torch; from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline; assert torch.cuda.is_available(), "CUDA 不可用，请检查显卡驱动"'])
                 else:
                     raise ValueError('不支持的框架安装步骤：' + item.plugin_id)
@@ -346,6 +349,28 @@ class Studio:
                 for pattern in item.exclude:
                     cmd += ['--exclude', pattern]
                 self.command(cmd)
+        # Test the actual downloaded weights in the environment that will load
+        # them. An import or CUDA check alone cannot detect a DINO key mismatch.
+        for item in plan.downloads:
+            if item.kind == 'mesh' and item.plugin_id == 'hunyuan_mini':
+                checkpoint = Path(item.dest) / 'hunyuan3d-dit-v2-mini' / 'model.fp16.safetensors'
+                probe = (
+                    'import json,struct,sys; from pathlib import Path; '
+                    'from backend.runtime_compat import legacy_dinov2_mismatch; '
+                    'p=Path(sys.argv[1]); '
+                    'f=p.open("rb"); raw=f.read(8); '
+                    'assert len(raw)==8, "3D 权重头不完整"; '
+                    'n=struct.unpack("<Q",raw)[0]; '
+                    'assert 2<=n<=64*1024*1024, "3D 权重头无效"; '
+                    'header=json.loads(f.read(n)); f.close(); '
+                    'assert isinstance(header,dict), "3D 权重头无效"; '
+                    'reason=legacy_dinov2_mismatch(p); '
+                    'assert not reason, reason; print("3D 权重与 DINOv2 命名检查通过")'
+                )
+                try:
+                    self.command([self.python, '-c', probe, str(checkpoint)])
+                except RuntimeError as exc:
+                    raise RuntimeError('3D 权重或 DINOv2 运行环境兼容性检查失败，配置未保存；请查看详细记录') from exc
         # Commit only after every step succeeded. Failed downloads never become active.
         save_config(self.root, plan.config_patch)
         self.job['step'] = self.job['total']

@@ -149,18 +149,17 @@ upload_image(path, stage=...) -> name
 
 ## 5. 低配机器：三个必须保留的开关
 
-这三个是 16 GB 内存笔记本能跑建模的唯一原因，改加载逻辑时**不要删**：
+低内存的 Hunyuan3D 直连会保持 checkpoint 在 CPU、以 fp16 在 GPU 构建模型；退出时恢复默认设备和精度：
 
 ```python
-patch_safetensors()           # 权重逐层搬到显存（内存 10.8G → 4.2G）
-torch.set_default_device("cuda")   # 模型结构在显存里构建
-torch.set_default_dtype(torch.float16)  # 构建时就是半精度（显存 7.15G → 3.88G）
+torch.set_default_device("cuda")
+torch.set_default_dtype(torch.float16)
 ```
 
 位置：`backend/backends/direct.py` 的 `_run_3d → build()`。
-**只在 `available < 20 GB` 时启用**，大内存机器走原路径。
+只对低内存模式的本地 Hunyuan3D 路径启用；应在 `finally` 中恢复原状态。将整个 checkpoint 提前搬进 GPU 会使模型构建时出现双份权重，导致 6 GiB 限额下 OOM。
 
-实测数据见 `docs/MODEL-BENCH.md`。
+当前验证和限制见 `docs/WINDOWS-NVIDIA-6GB.md`；`MODEL-BENCH.md` 保留历史实验。
 
 ---
 

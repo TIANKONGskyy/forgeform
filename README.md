@@ -4,6 +4,8 @@
 
 > **基础能力实测与限制（2026-12-01）**：文生图、参考图近似重绘、单图建模、STL、模板绑骨及资产/项目接口已在本机测试。SDXL 回退编辑可能改变原物体；STL 水密不等于无需切片检查；人形动作仅支持限定模板且需检查变形。环境兼容、详细结果和未验项目见 [基础能力验证记录](docs/BASIC-VALIDATION-2026-12-01.md)。贴图、精修和多视图不属于本次验收范围。
 
+> **Windows NVIDIA 6 GB 显存 / 16 GB 内存**：[轻量方案与验证边界](docs/WINDOWS-NVIDIA-6GB.md)。该组合尚未完成实机安装和推理验收；不能保证所有模型或功能可运行。
+
 本地跑完整链路：LLM 解析需求 → 出图 → 图生 3D → 修水密 → 导出毫米级 STL。不调云端 API。
 
 **官网 / 在线试用**：[zykt.space/foundry](https://zykt.space/foundry) · 作者：[ZYKT studio](https://zykt.space)

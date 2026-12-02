@@ -76,6 +76,72 @@ class ProfileTest(unittest.TestCase):
         keys = {p.key: p for p in ps}
         self.assertTrue(keys["starter"].fits, "8G 显存 + 32G 内存应该可用")
 
+    def test_six_gb_plan_is_experimental_and_sets_safe_runtime(self):
+        h = Hardware(vram_gb=6, vram_free_gb=5.4, ram_gb=16, ram_available_gb=11.5,
+                     disk_free_gb=200, gpu_name="simulated GPU")
+        for a in (assets(), assets(hy3d=True)):
+            p = next(p for p in build_profiles(h, a) if p.key in ("starter", "minimal"))
+            self.assertTrue(p.fits)
+            self.assertIn("实验", p.reason)
+            self.assertIn("尚需实机验证", p.reason)
+            self.assertEqual(p.config_patch["runtime"], {"low_memory": True, "keep_models": False,
+                                                          "max_3d_octree": 192, "max_image_dimension": 512})
+            mesh = next(d for d in p.downloads if d.kind == "mesh")
+            self.assertEqual(mesh.plugin_id, p.config_patch["stages"]["3d"]["default_model"])
+            self.assertTrue(any(d.plugin_id == "pydeps" for d in p.downloads))
+            hint = next(hint for hint in p.quant_hints if hint["model"] == "hunyuan_mini")
+            self.assertEqual(hint["offload"], "")
+            self.assertIn("不支持", hint["why"])
+
+    def test_six_gb_plan_warns_when_running_resources_are_busy(self):
+        for available_ram, available_vram, word in ((10, 5.4, "内存"), (12, 4, "显存")):
+            h = Hardware(vram_gb=6, vram_free_gb=available_vram, ram_gb=16,
+                         ram_available_gb=available_ram, disk_free_gb=200)
+            p = next(p for p in build_profiles(h, assets()) if p.key == "starter")
+            self.assertTrue(p.fits)
+            self.assertIn(word, p.reason)
+            self.assertIn("释放", p.reason)
+
+    def test_six_gb_plan_blocks_insufficient_disk_or_hardware(self):
+        for vram, ram, disk, word in ((6, 16, 5, "磁盘"), (4, 16, 200, "显存"),
+                                      (6, 12, 200, "内存")):
+            h = Hardware(vram_gb=vram, vram_free_gb=4, ram_gb=ram,
+                         ram_available_gb=8, disk_free_gb=disk)
+            p = next(p for p in build_profiles(h, assets()) if p.key == "starter")
+            self.assertFalse(p.fits)
+            self.assertIn(word, p.reason)
+
+    def test_sd15_download_includes_pipeline_components_and_filters_duplicates(self):
+        import re
+        for a in (assets(), assets(hy3d=True)):
+            plan = next(p for p in build_profiles(hw(6, ram=16), a) if p.key in ("starter", "minimal"))
+            dl = next(d for d in plan.downloads if d.plugin_id == "sd15")
+            self.assertEqual(dl.size_gb, 5.3)
+            for name in ("safety_checker/config.json", "safety_checker/model.safetensors",
+                         "feature_extractor/preprocessor_config.json", "unet/diffusion_pytorch_model.safetensors"):
+                self.assertTrue(any(re.search(pattern, name) for pattern in dl.include), name)
+                self.assertFalse(any(re.search(pattern, name) for pattern in dl.exclude), name)
+            for name in ("unet/diffusion_pytorch_model.bin", "model.ckpt",
+                         "unet/diffusion_pytorch_model.fp16.safetensors", "non_ema/model.safetensors"):
+                self.assertTrue(any(re.search(pattern, name) for pattern in dl.exclude), name)
+
+    def test_direct_mesh_resolves_expected_loader_without_plugin(self):
+        from unittest.mock import patch
+        from backend.backends.direct import DirectBackend
+
+        for a in (assets(), assets(hy3d=True)):
+            plan = next(p for p in build_profiles(hw(6, ram=16), a) if p.key in ("starter", "minimal"))
+            direct = DirectBackend.__new__(DirectBackend)
+            direct.config = plan.config_patch
+            with patch("backend.plugins.spec.resolve", return_value=None):
+                key, opts, plugin = direct._resolve("3d", {})
+            self.assertEqual(key, "hunyuan_mini")
+            self.assertIsNone(plugin)
+            self.assertEqual(opts["loader"], "hy3dgen.shapegen.Hunyuan3DDiTFlowMatchingPipeline")
+            self.assertEqual(opts["subfolder"], "hunyuan3d-dit-v2-mini")
+            download = next(d for d in plan.downloads if d.kind == "mesh")
+            self.assertEqual(opts["path"], download.dest)
+
     def test_starter_includes_llm_and_ollama(self):
         """什么都没有的机器必须把对话能力算进去 —— 否则装完还是没法解析需求。"""
         ps = build_profiles(hw(8, ram=32), assets())
