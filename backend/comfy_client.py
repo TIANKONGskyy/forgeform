@@ -737,7 +737,7 @@ class ComfyUIClient:
                 "latent_image": [latent_node, 0],
                 "seed": seed,
                 "steps": steps,
-                "cfg": 1.0,
+                "cfg": float(model.get("cfg", 1.0)),   # 2026-12-02 可配（>1 时负向提示词才生效）
                 "sampler_name": "euler",
                 "scheduler": "simple",
                 "denoise": 1.0,

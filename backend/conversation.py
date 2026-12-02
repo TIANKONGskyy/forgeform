@@ -202,6 +202,21 @@ MODEL_HINTS = {
 }
 
 
+def _negative_prompt(state: dict, prompt: str = "") -> str:
+    """反向提示词：优先 state 里用户给的，否则用扩写模块按主体生成。"""
+    try:
+        user_neg = (state or {}).get("negative_prompt")
+        if user_neg:
+            return str(user_neg)
+    except Exception:
+        pass
+    try:
+        from . import prompt_enhance as _pe
+        return _pe.negative_for(prompt)
+    except Exception:
+        return ""
+
+
 def _default_image_quality() -> str:
     """出图默认精度档（config stages.image.default_quality，默认 高质量）。
 
@@ -1438,8 +1453,9 @@ class ConversationManager:
             #   铸想自己的 Gradio 界面本来就支持多候选（见 select_candidate 的 selected_idx）。
             _n_cand = int(pipe.config.get("stages", {}).get("image", {})
                           .get("preview_candidates", 1) or 1)
+            _neg = _negative_prompt(state, prompt)
             stage_results = pipe.generate_images(
-                prompt, count=_n_cand,
+                prompt, count=_n_cand, negative=_neg,
                 seed=_repro.apply(-1) if _repro.enabled() else -1,   # 2026-12-02 可复现
                 resolution=_PREVIEW_RES,
                 quality_name="快速",           # 预览档：始终快速，高精度留给主图
@@ -1619,7 +1635,7 @@ class ConversationManager:
             pipe = pipe or Pipeline()
             _free_tuned_for_gpu_work("高清重绘")     # img2img 也要 ComfyUI 显存
             hd = pipe.enhance_image(
-                cur, prompt,
+                cur, prompt, negative=_negative_prompt(state, prompt),
                 model_key=_pick_image_model(state),
                 quality_name=(state.get("quality") or _default_image_quality()),
                 resolution=_HD_RES,
