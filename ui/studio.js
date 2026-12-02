@@ -6,7 +6,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('toast').hidden=true,6500)}
 async function api(path,data){const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:data===undefined?undefined:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j}
 function page(id){
-  const labels={overview:'工作台',setup:'安装与环境',models:'模型与配置',create:'创作空间'};
+  const labels={overview:'工作台',setup:'安装与环境',models:'模型与配置',version:'版本与更新',create:'创作空间'};
   if(!Object.prototype.hasOwnProperty.call(labels,id)) return;
   document.querySelectorAll('.page').forEach(e=>e.hidden=e.id!==id);
   document.querySelectorAll('.rail button[data-page]').forEach(e=>{
@@ -33,7 +33,7 @@ $('theme').onclick=()=>{document.body.classList.toggle('light');const theme=docu
 //   · 出错时把错误同时写进顶栏和 toast（不再只有一个转瞬即逝的提示）
 const ACTION_LABEL={scan:'检测环境',runtime:'安装基础环境',install:'安装所选方案',
   launch:'打开创作空间',cancel:'取消任务',keys:'密钥操作',calibrate:'校准本机耗时',
-  location:'安装位置',firstrun:'一键开始',cloud:'云端配置'};
+  location:'安装位置',firstrun:'一键开始',cloud:'云端配置',update:'更新铸想'};
 async function action(name,data={},btn=null){
   const label=ACTION_LABEL[name]||name;
   const old=btn?btn.textContent:'';
@@ -145,7 +145,7 @@ async function poll(){try{const s=await api('status'),j=s.job;window.connectionE
   try{if(launchPending&&!s.ready){const el=document.querySelector('#create-empty p');if(el)el.textContent='创作空间正在启动（约 10-20 秒，首次加载更久）…'}}catch(_){}
   await syncWorkspace(s);renderScan(s.snapshot);$('top-status').textContent=jobBusy?(j.status==='cancelling'?'正在取消，等待任务退出':j.label):s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle';$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',cancelling:'正在取消，等待任务退出',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=!jobBusy;$('cancel').disabled=j.status!=='running';$('cancel').textContent=j.status==='cancelling'?'正在取消…':'取消任务';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=jobBusy?'正在处理，详细记录会持续更新。':''}
 // 下载中的文件级进度：只显示"第几步"时，30 GB 的模型看着像卡死
-renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
+if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;if(lastAction?.name==='update'&&j.status==='done'){versionAvailable=false;$('version-update').disabled=true;$('version-message').textContent='更新完成，请关闭并重新打开铸想。';}renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
 poll();setInterval(poll,1500);
 
 // ── 删除：单模型 / 整个铸想 ──
@@ -318,6 +318,22 @@ function hwStop() {
 }
 
 hwStart();   // 首屏就是 overview，直接开监控（必须在 const HW 之后，否则 TDZ）
+
+let versionAvailable=false;
+$('version-check')?.addEventListener('click',async()=>{
+  const btn=$('version-check'), msg=$('version-message'); btn.disabled=true; versionAvailable=false; $('version-update').disabled=true;
+  msg.textContent='正在检查版本…';
+  try{const r=await api('version'); $('version-current').textContent='v'+(r.current||'未知');
+    if(!r.ok){msg.textContent='检查失败：'+(r.error||'请检查网络后重试'); return;}
+    versionAvailable=!!r.newer; $('version-update').disabled=!versionAvailable||jobBusy;
+    msg.textContent=versionAvailable?'发现新版本 v'+r.latest+'，可以点击更新。':'已经是最新版本 v'+r.current+'。';
+  }catch(e){msg.textContent='检查失败：'+e.message;}finally{btn.disabled=false;}
+});
+$('version-update')?.addEventListener('click',async()=>{
+  if(!versionAvailable||jobBusy)return;
+  $('version-message').textContent='正在更新，请查看下方任务记录。';
+  try{await action('update',{},$('version-update'));}catch(e){$('version-message').textContent='更新失败：'+e.message;}
+});
 
 // ══ API 密钥管理（生成 / 撤销 / 删除）══
 // 安全点：

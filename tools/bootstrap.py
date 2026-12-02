@@ -221,8 +221,12 @@ def auto_update(quiet: bool = False) -> dict:
     # 下载 zip：先试 gh-proxy（国内快），再直连
     import tempfile
     url_name = f"forgeform-{tag}.zip"
-    base = _gh_url(f"https://github.com/{REPO}/releases/download/{tag}/{url_name}")
-    urls = [f"https://gh-proxy.com/{base}", base]
+    base = f"https://github.com/{REPO}/releases/download/{tag}/{url_name}"
+    try:
+        from backend.mirrors import gh_urls
+        urls = gh_urls(base)
+    except ImportError:
+        urls = [f'https://gh-proxy.com/{base}', base]
     tmp = Path(tempfile.mkdtemp()) / url_name
     got = False
     last = ""

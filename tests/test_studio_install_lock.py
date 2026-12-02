@@ -35,6 +35,33 @@ def test_cancel_blocks_new_job_until_worker_exits(tmp_path):
     app.start_job('second', lambda: None)
 
 
+def test_cancel_stops_all_parallel_owned_processes(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    app = Studio(tmp_path)
+    def work():
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(app.command, [sys.executable, '-u', '-c',
+                                                 'import time; print("started",flush=True); time.sleep(60)'])
+                       for _ in range(2)]
+            for future in futures:
+                future.result()
+    app.start_job('parallel', work)
+    for _ in range(200):
+        with app.lock:
+            children = list(app.children)
+        if len(children) == 2:
+            break
+        time.sleep(.02)
+    assert len(children) == 2
+    app.cancel()
+    for _ in range(300):
+        if app.job['status'] == 'cancelled':
+            break
+        time.sleep(.02)
+    assert app.job['status'] == 'cancelled'
+    assert all(child.poll() is not None for child in children)
+
+
 def test_cancel_before_commit_preserves_config(tmp_path):
     app = Studio(tmp_path)
     (tmp_path / '.venv').mkdir()

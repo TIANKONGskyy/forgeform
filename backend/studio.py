@@ -1,6 +1,7 @@
 """Graphical local control service. Standard library only: starts before pip installs."""
 from __future__ import annotations
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import os
@@ -136,6 +137,8 @@ class Studio:
                     'eta_sec': 0, 'tick': 0.0}
         self.cancelled = threading.Event()
         self.child = None
+        self.children = set()
+        self.install_abort = threading.Event()
         self.app = None
         self.snapshot = None
         self.plans = {}
@@ -216,17 +219,19 @@ class Studio:
         # Make cancellation and publishing the owned child atomic: otherwise a
         # cancel between Popen and self.child assignment can miss the process.
         with self.lock:
-            if self.cancelled.is_set():
+            if self.cancelled.is_set() or self.install_abort.is_set():
                 raise RuntimeError('任务已取消，可重试续传')
             proc = subprocess.Popen(argv, cwd=self.root, env=env, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             self.child = proc
+            self.children.add(proc)
         for line in proc.stdout:
             self._parse_progress(line)
             self.log(line)
         code = proc.wait()
         with self.lock:
+            self.children.discard(proc)
             if self.child is proc:
                 self.child = None
         if self.cancelled.is_set():
@@ -243,6 +248,7 @@ class Studio:
             # （2026-11-27 实测：加了"取消先到就不启动"的守卫后，C 区「检测环境」
             #   直接变成 job=cancelled 不干活，属于回归，已撤回）。
             self.cancelled.clear()
+            self.install_abort.clear()
             self.job = {'status': 'running', 'label': label, 'step': 0, 'total': 0, 'logs': [],
                         'file': '', 'percent': 0.0, 'speed_mbps': 0.0,
                         'downloaded_mb': 0.0, 'size_mb': 0.0}
@@ -263,20 +269,27 @@ class Studio:
     def cancel(self):
         with self.lock:
             self.cancelled.set()
-            child = self.child
+            children = list(self.children)
             if self.job.get('status') == 'running':
                 # Codex 2026-12-02：统一标 cancelling —— 新任务会被挡住，
                 # 等工作线程自己退出后由 run() 翻成 cancelled（避免两个任务同时写文件）。
                 self.job['status'] = 'cancelling'
                 self.job['label'] = '正在取消'
                 self.log('正在取消任务，等待工作线程退出')
-        if child and child.poll() is None:
+        self._stop_children(children)
+        return {'ok': True}
+
+    def _stop_children(self, children=None):
+        with self.lock:
+            children = list(self.children) if children is None else children
+        for child in children:
+            if child.poll() is not None:
+                continue
             if os.name == 'nt':
                 subprocess.run(['taskkill', '/PID', str(child.pid), '/T', '/F'], capture_output=True,
                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             else:
                 child.terminate()
-        return {'ok': True}
 
     def scan(self, model_root=''):
         from backend.backends.detect import probe_all, probe_local_diffusers, guess_comfy_dir, _SCAN_CACHE, inspect_configured
@@ -313,6 +326,21 @@ class Studio:
         p = self.root / 'config.json'
         return json.loads((p if p.exists() else self.root / 'config.example.json').read_text(encoding='utf-8-sig'))
 
+    def version_check(self):
+        from tools.bootstrap import check_update
+        return check_update()
+
+    @_exclusive_install
+    def version_update(self):
+        if self.app and self.app.poll() is None:
+            raise RuntimeError('请先关闭铸想并重新打开，再进入版本与更新（暂不打开创作空间）')
+        self.log('正在下载并安装更新；完成后请关闭并重新打开铸想。')
+        code = ('import json,sys; from tools.bootstrap import auto_update; '
+                'r=auto_update(quiet=True); print(json.dumps(r,ensure_ascii=False),flush=True); '
+                'sys.exit(0 if r.get("ok") else 1)')
+        self.command([sys.executable, '-u', '-c', code])
+        self.log('更新完成，请关闭并重新打开铸想。')
+
     @_exclusive_install
     def runtime_install(self):
         venv = self.root / '.venv'
@@ -333,58 +361,11 @@ class Studio:
         self.command([self.python, '-c', 'import gradio,fastapi,trimesh; print("基础环境验证通过")'])
         (venv / '.deps-ok').touch()
 
-    def quick_install(self, key, launch=False):
-        if key not in self.plans:
-            self.scan()
-        if key == 'starter' and key not in self.plans and 'minimal' in self.plans:
-            key = 'minimal'
-        self.install(key)
-        if launch and not self.cancelled.is_set():
-            self.launch()
-
-    @_exclusive_install
-    def install(self, key, llm=""):
-        # 调试/自检用：把"下载"跳过去，只走流程。默认关闭。
-        # 加这个是因为"一键开始会不会真的开下载"只能这样验 —— 否则测一次要下 14 GB。
-        if os.environ.get("FORGEFORM_INSTALL_DRYRUN") == "1":
-            self.log(f"[dry-run] 跳过下载，方案 = {key}")
-            self.job["step"] = self.job["total"]
-            return
-        if key not in self.plans:
-            raise ValueError('请先重新扫描，再选择方案')
-        plan = copy.deepcopy(self.plans[key])
-        if not plan.fits:
-            raise ValueError(plan.reason)
-        if llm:
-            from backend.backends.recommend import Download, list_llm_choices, _ollama_install_download
-            if not self.snapshot:
-                raise ValueError('请重新扫描硬件')
-            hw = self.snapshot['hardware']
-            choice = next((c for c in list_llm_choices(hw['vram_gb'], hw['ram_gb']) if c['model'] == llm), None)
-            if not choice or not choice['fits']:
-                raise ValueError('所选对话模型不适合当前硬件或不在支持清单中')
-            plan.downloads = [d for d in plan.downloads if d.kind != 'llm']
-            if not any(d.plugin_id == 'ollama' for d in plan.downloads):
-                plan.downloads.insert(0, _ollama_install_download())
-            plan.downloads.append(Download('llm', 'chat', llm, size_gb=choice['size_gb']))
-            if hw['disk_free_gb'] < sum(d.size_gb for d in plan.downloads) * 1.2 + 5:
-                raise ValueError('磁盘空间不足以安装所选对话模型与方案')
-            plan.config_patch['agent'] = {'enabled': True, 'provider': 'ollama'}
-            plan.config_patch.setdefault('models', {})['llm'] = {'default_model': llm,
-                'fallback_model': llm, 'think': False, 'models': {llm: {'num_ctx': 2048 if hw['ram_gb'] < 20 else 4096}}}
-        if not (self.root / '.venv' / '.deps-ok').exists():
-            self.runtime_install()
-        # Dependencies and Ollama remain ordered; independent model repositories
-        # download together in one owned subprocess tree after prerequisites.
-        serial_items = [d for d in plan.downloads if d.kind in ('framework', 'llm')]
-        model_items = [d for d in plan.downloads if d.kind not in ('framework', 'llm')]
-        self.job['total'] = len(serial_items) + bool(model_items) + 1
+    def _install_prerequisites(self, serial_items):
         for i, item in enumerate(serial_items):
             # A completed file's metrics must never be shown for the next step.
             self.job.update(step=i, label='正在准备 ' + item.repo, file='', percent=0.0,
-                            downloaded_mb=0.0, size_mb=0.0, speed_mbps=0.0, eta_sec=0,
-                            download_completed=0, download_total=0, download_active=[],
-                            download_files=0, download_failed=0, download_preparing=0)
+                            downloaded_mb=0.0, size_mb=0.0, speed_mbps=0.0, eta_sec=0)
             if item.kind == 'framework':
                 if item.plugin_id == 'ollama':
                     exe = shutil.which('ollama') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Ollama/ollama.exe')
@@ -436,14 +417,15 @@ class Studio:
                         except OSError:
                             continue
                 self.command([exe, 'pull', item.repo])
+
+    def _download_models(self, model_items):
         if model_items:
             manifest = [{'repo': item.repo, 'dest': item.dest,
                          'include': list(item.include), 'exclude': list(item.exclude)}
                         for item in model_items]
-            self.job.update(step=len(serial_items), label='正在并行下载模型', file='', percent=0.0,
-                            downloaded_mb=0.0, size_mb=0.0, speed_mbps=0.0, eta_sec=0,
-                            download_completed=0, download_total=0, download_active=[],
+            self.job.update(download_completed=0, download_total=0, download_active=[],
                             download_files=0, download_failed=0, download_preparing=len(manifest))
+            self.log('与环境安装并行下载图片和建模模型。')
             temp_dir = self.root / 'temp'
             temp_dir.mkdir(parents=True, exist_ok=True)
             manifest_path = None
@@ -452,12 +434,83 @@ class Studio:
                                                  prefix='ff-download-', dir=temp_dir, delete=False) as output:
                     manifest_path = Path(output.name)
                     json.dump(manifest, output, ensure_ascii=False)
-                self.command([self.python, '-u', str(self.root / 'tools/fetch_bundle.py'),
+                self.command([sys.executable, '-u', str(self.root / 'tools/fetch_bundle.py'),
                               '--manifest', str(manifest_path), '--workers', '2',
                               '--file-workers', '2', '--threads', '4'])
             finally:
                 if manifest_path is not None:
                     manifest_path.unlink(missing_ok=True)
+
+    def quick_install(self, key, launch=False):
+        if key not in self.plans:
+            self.scan()
+        if key == 'starter' and key not in self.plans and 'minimal' in self.plans:
+            key = 'minimal'
+        self.install(key)
+        if launch and not self.cancelled.is_set():
+            self.launch()
+
+    @_exclusive_install
+    def install(self, key, llm=""):
+        # 调试/自检用：把"下载"跳过去，只走流程。默认关闭。
+        # 加这个是因为"一键开始会不会真的开下载"只能这样验 —— 否则测一次要下 14 GB。
+        if os.environ.get("FORGEFORM_INSTALL_DRYRUN") == "1":
+            self.log(f"[dry-run] 跳过下载，方案 = {key}")
+            self.job["step"] = self.job["total"]
+            return
+        if key not in self.plans:
+            raise ValueError('请先重新扫描，再选择方案')
+        plan = copy.deepcopy(self.plans[key])
+        if not plan.fits:
+            raise ValueError(plan.reason)
+        if llm:
+            from backend.backends.recommend import Download, list_llm_choices, _ollama_install_download
+            if not self.snapshot:
+                raise ValueError('请重新扫描硬件')
+            hw = self.snapshot['hardware']
+            choice = next((c for c in list_llm_choices(hw['vram_gb'], hw['ram_gb']) if c['model'] == llm), None)
+            if not choice or not choice['fits']:
+                raise ValueError('所选对话模型不适合当前硬件或不在支持清单中')
+            plan.downloads = [d for d in plan.downloads if d.kind != 'llm']
+            if not any(d.plugin_id == 'ollama' for d in plan.downloads):
+                plan.downloads.insert(0, _ollama_install_download())
+            plan.downloads.append(Download('llm', 'chat', llm, size_gb=choice['size_gb']))
+            if hw['disk_free_gb'] < sum(d.size_gb for d in plan.downloads) * 1.2 + 5:
+                raise ValueError('磁盘空间不足以安装所选对话模型与方案')
+            plan.config_patch['agent'] = {'enabled': True, 'provider': 'ollama'}
+            plan.config_patch.setdefault('models', {})['llm'] = {'default_model': llm,
+                'fallback_model': llm, 'think': False, 'models': {llm: {'num_ctx': 2048 if hw['ram_gb'] < 20 else 4096}}}
+        serial_items = [d for d in plan.downloads if d.kind in ('framework', 'llm')]
+        model_items = [d for d in plan.downloads if d.kind not in ('framework', 'llm')]
+        self.job['total'] = len(serial_items) + bool(model_items) + 1
+        self.job.update(file='', percent=0.0, downloaded_mb=0.0, size_mb=0.0,
+                        speed_mbps=0.0, eta_sec=0)
+        # Weight downloads use the desktop interpreter and do not depend on the
+        # inference venv. Run them while serial dependency installation proceeds.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(self._download_models, model_items) if model_items else None
+            try:
+                if not (self.root / '.venv' / '.deps-ok').exists():
+                    self.job['label'] = '正在安装基础环境（模型同步下载）' if future else '正在安装基础环境'
+                    self.runtime_install()
+                self._install_prerequisites(serial_items)
+                if future:
+                    self.job['label'] = '等待模型下载完成'
+                    future.result()
+            except BaseException:
+                # Prevent late child launches and terminate every owned process;
+                # do not report a failed prerequisite as a user cancellation.
+                with self.lock:
+                    self.install_abort.set()
+                self._stop_children()
+                if future:
+                    try:
+                        future.result()
+                    except BaseException:
+                        pass
+                raise
+            finally:
+                self.install_abort.clear()
         # Test the actual downloaded weights in the environment that will load
         # them. An import or CUDA check alone cannot detect a DINO key mismatch.
         for item in plan.downloads:
@@ -863,6 +916,7 @@ def make_server(studio, port=7861):
                                           encoding='utf-8').strip(),
                                       'ts': __import__('time').time()})
                 if self.path == '/api/status': return self.send(studio.status())
+                if self.path == '/api/version': return self.send(studio.version_check())
                 if self.path == '/api/hardware': return self.send(studio.hardware())
                 if self.path == '/api/purge-plan': return self.send(studio.purge_plan())
                 if self.path == '/api/firstrun':
@@ -934,6 +988,7 @@ def make_server(studio, port=7861):
                 if self.path == '/api/scan': result = studio.start_job('检测硬件与已有环境', lambda: studio.scan(data.get('model_root', '')))
                 elif self.path == '/api/install': result = studio.start_job('准备安装方案', lambda: studio.install(data.get('key', ''), data.get('llm', '')))
                 elif self.path == '/api/runtime': result = studio.start_job('安装基础环境', studio.runtime_install)
+                elif self.path == '/api/update': result = studio.start_job('更新铸想', studio.version_update)
                 elif self.path == '/api/launch': result = studio.start_job('启动创作空间', studio.launch)
                 elif self.path == '/api/firstrun':
                     # mode: auto（默认，自己挑最快的） / 指定某个候选 key

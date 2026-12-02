@@ -19,20 +19,27 @@ def _studio(tmp_path):
     return app
 
 
-def test_studio_starts_bundle_after_dependencies_and_commits_on_success(tmp_path, monkeypatch):
+def test_studio_downloads_models_during_dependency_install_and_commits_on_success(tmp_path, monkeypatch):
+    import threading
     app = _studio(tmp_path)
     commands = []; manifests = []
+    dependency_started = threading.Event(); bundle_started = threading.Event()
     def command(argv):
         commands.append(argv)
         if any(str(x).endswith('fetch_bundle.py') for x in argv):
             path = argv[argv.index('--manifest') + 1]
             manifests.append(json.loads(open(path, encoding='utf-8').read()))
+            bundle_started.set()
+            assert dependency_started.wait(5)
+        elif 'torch' in argv:
+            dependency_started.set()
+            assert bundle_started.wait(5)
     app.command = command
     monkeypatch.setattr('backend.studio.subprocess.run', lambda *a, **k: SimpleNamespace(stdout=''))
     app.install('laptop')
     assert len(manifests) == 1 and [x['repo'] for x in manifests[0]] == ['org/image', 'org/mesh']
     bundle = next(i for i, cmd in enumerate(commands) if any(str(x).endswith('fetch_bundle.py') for x in cmd))
-    assert bundle > 0 and any('transformers==5.14.1' in cmd for cmd in commands[:bundle])
+    assert any('transformers==5.14.1' in cmd for cmd in commands)
     assert commands[bundle][commands[bundle].index('--threads') + 1] == '4'
     assert json.loads((tmp_path / 'config.json').read_text(encoding='utf-8'))['backend']['mode'] == 'direct'
     assert not list((tmp_path / 'temp').glob('ff-download-*.json'))
