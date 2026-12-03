@@ -1,6 +1,7 @@
 """Graphical local control service. Standard library only: starts before pip installs."""
 from __future__ import annotations
 import copy
+import hashlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import re
@@ -19,6 +20,7 @@ from functools import wraps
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
+PIP_IDLE_TIMEOUT = 600  # seconds with no output; ordinary long downloads may continue
 
 _INSTALL_LOCK_STATE = threading.local()
 
@@ -195,6 +197,12 @@ class Studio:
         with self.lock:
             self.job['logs'] = (self.job['logs'] + [str(line).strip()])[-150:]
 
+    def _task_detail(self, key, detail):
+        with self.lock:
+            self.job['install_tasks'] = [dict(t, detail=detail) if t.get('key') == key else t
+                                         for t in self.job.get('install_tasks', [])]
+        self.log(detail)
+
     # fetch_model.py 每 5% 打一行：
     #   62.5%  2275.4/3643.0 MB   3.08 MB/s  (model.fp16.safetensors)
     # fetch_model.py：  62.5%  2275.4/3643.0 MB   3.08 MB/s  (model.fp16.safetensors)
@@ -272,16 +280,40 @@ class Studio:
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             self.child = proc
             self.children.add(proc)
-        for line in proc.stdout:
-            self._parse_progress(line)
-            self.log(line)
-        code = proc.wait()
-        with self.lock:
-            self.children.discard(proc)
-            if self.child is proc:
-                self.child = None
+        finished = threading.Event()
+        idle_timeout = threading.Event()
+        activity = [time.monotonic()]
+        is_pip = len(argv) >= 4 and argv[1:3] == ['-m', 'pip'] and argv[3] == 'install'
+        def watch_pip():
+            last_notice = 0
+            while not finished.wait(min(10, max(.05, PIP_IDLE_TIMEOUT / 4))):
+                idle = time.monotonic() - activity[0]
+                if idle >= PIP_IDLE_TIMEOUT:
+                    idle_timeout.set()
+                    self.log('依赖安装长时间没有输出，正在停止以便重试。')
+                    self._stop_children([proc])
+                    return
+                if idle >= 30 and idle - last_notice >= 30:
+                    self.log(f'依赖安装仍在处理（已 {int(idle)} 秒无新输出）。')
+                    last_notice = idle
+        if is_pip:
+            threading.Thread(target=watch_pip, daemon=True).start()
+        try:
+            for line in proc.stdout:
+                activity[0] = time.monotonic()
+                self._parse_progress(line)
+                self.log(line)
+            code = proc.wait()
+        finally:
+            finished.set()
+            with self.lock:
+                self.children.discard(proc)
+                if self.child is proc:
+                    self.child = None
         if self.cancelled.is_set():
             raise RuntimeError('任务已取消，可重试续传')
+        if idle_timeout.is_set():
+            raise RuntimeError('依赖安装连续 10 分钟无输出，已停止；请检查网络和安装日志后重试')
         if code:
             raise RuntimeError(f'此步骤失败（退出码 {code}），请查看详细记录并重试')
 
@@ -528,12 +560,14 @@ class Studio:
     def runtime_install(self):
         venv = self.root / '.venv'
         if not (venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')).exists():
+            self._task_detail('environment', '正在创建 Python 运行环境')
             self.command([sys.executable, '-m', 'venv', str(venv)])
         # Retry the official index if the selected mirror fails; cancellation
         # must stop immediately rather than start another installation.
         requirements = [self.python, '-m', 'pip', 'install', '-r',
                         str(self.root / 'requirements.txt')]
         try:
+            self._task_detail('environment', '正在安装应用基础依赖')
             self.command([*requirements, *PIP_ARGS])
         except RuntimeError:
             if self.cancelled.is_set() or self.install_abort.is_set():
@@ -541,6 +575,7 @@ class Studio:
             self.log('镜像安装失败，改用 PyPI 官方源重试。')
             self.command([*requirements, '--index-url', 'https://pypi.org/simple',
                           '--timeout', '30', '--retries', '2'])
+        self._task_detail('environment', '正在验证应用基础依赖')
         self.command([self.python, '-c', 'import gradio,fastapi,trimesh; print("基础环境验证通过")'])
         (venv / '.deps-ok').touch()
 
@@ -557,9 +592,11 @@ class Studio:
                         if not self._wait_for_ollama_exe():
                             raise RuntimeError('Ollama 运行时安装未完成，请检查日志后重试')
                 elif item.plugin_id == 'pydeps':
+                    self._task_detail('environment', '正在安装 PyTorch 与 NVIDIA 推理组件')
                     self.command([self.python, '-m', 'pip', 'install', 'torch', 'torchvision',
-                                  '--index-url', TORCH_INDEX, '--timeout', '120', '--retries', '5',
+                                  '--index-url', TORCH_INDEX, '--timeout', '30', '--retries', '2',
                                   '--trusted-host', 'download.pytorch.org'])
+                    self._task_detail('environment', '正在安装图片模型依赖')
                     self.command([self.python, '-m', 'pip', 'install', 'diffusers', 'transformers==5.14.1',
                                   'accelerate', 'safetensors', 'sentencepiece',
                                   *PIP_ARGS])
@@ -568,6 +605,7 @@ class Studio:
                     # to direct only if the proxy fails.
                     _hy = 'https://gh-proxy.com/https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip'
                     try:
+                        self._task_detail('environment', '正在安装 Hunyuan3D 建模组件')
                         self.command([self.python, '-m', 'pip', 'install', _hy, *PIP_ARGS])
                     except Exception:
                         if self.cancelled.is_set() or self.install_abort.is_set():
@@ -577,7 +615,9 @@ class Studio:
                                       'https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip'])
                     # The upstream package can change transitive dependencies. Restore
                     # the DINOv2 implementation verified with Hunyuan3D 2mini.
+                    self._task_detail('environment', '正在确认模型依赖版本')
                     self.command([self.python, '-m', 'pip', 'install', 'transformers==5.14.1', *PIP_ARGS])
+                    self._task_detail('environment', '正在验证 CUDA 与建模组件')
                     self.command([self.python, '-c', 'import torch; from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline; assert torch.cuda.is_available(), "CUDA 不可用，请检查显卡驱动"'])
                 else:
                     raise ValueError('不支持的框架安装步骤：' + item.plugin_id)
@@ -686,11 +726,54 @@ class Studio:
     def _install_chat(self, items):
         frameworks = [item for item in items if item.kind != 'llm']
         models = [item for item in items if item.kind == 'llm']
-        self._install_prerequisites(frameworks)
-        if not models:
-            return
-        exe = self._ensure_ollama()
+        names = [item.repo for item in models]
+        cache_key = hashlib.sha256(json.dumps(names, ensure_ascii=False).encode('utf-8')).hexdigest()[:16]
+        cache = Path(self.model_root) / '.forgeform-ollama-prefetch' / cache_key
+        prefetch_cmd = [sys.executable, '-u', str(self.root / 'tools/prefetch_ollama.py'), '--cache', str(cache)]
+        for name in names:
+            prefetch_cmd.extend(['--model', name])
+        def prepare_models():
+            try:
+                self._task_detail('chat', '正在与 Ollama 运行时并行下载对话模型文件')
+                self.command(prefetch_cmd)
+                return True
+            except RuntimeError:
+                if self.cancelled.is_set() or self.install_abort.is_set():
+                    raise
+                self.log('对话模型预下载失败，服务就绪后将使用 Ollama 自身下载。')
+                return False
+        # Prefetch only when the runtime has to be installed; avoid replacing
+        # or redundantly downloading models from an existing Ollama service.
+        try:
+            has_pending = cache.is_dir() and any(cache.iterdir())
+        except OSError:
+            has_pending = False
+        needs_runtime = bool(models and ((frameworks and not self._find_ollama()) or has_pending))
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(prepare_models) if needs_runtime else None
+            try:
+                self._install_prerequisites(frameworks)
+                if not models:
+                    return
+                exe = self._ensure_ollama()
+                if future and not future.done():
+                    self._task_detail('chat', 'Ollama 服务已就绪，正在等待对话模型文件下载')
+                prepared = future.result() if future else False
+            except BaseException:
+                if future:
+                    self.install_abort.set()
+                    self._stop_children()
+                raise
+        if prepared:
+            try:
+                self._task_detail('chat', '正在验证并登记已下载的对话模型')
+                self.command([*prefetch_cmd, '--register'])
+            except RuntimeError:
+                if self.cancelled.is_set() or self.install_abort.is_set():
+                    raise
+                self.log('预下载文件登记失败，改用 Ollama 自身下载。')
         self.log('Ollama 按文件层下载并恢复模型，每层的进度可能从 0% 开始显示。')
+        self._task_detail('chat', '正在由 Ollama 完成模型登记及验证')
         def pull(item):
             with self.lock:
                 active = list(self.job.get('chat_downloads', []))
@@ -818,7 +901,7 @@ class Studio:
 
         def task_state(key, state):
             with self.lock:
-                self.job['install_tasks'] = [dict(t, state=state) if t['key'] == key else t
+                self.job['install_tasks'] = [dict(t, state=state, detail='' if state == 'done' else t.get('detail', '')) if t['key'] == key else t
                                              for t in self.job['install_tasks']]
                 self.job['step'] = sum(t['state'] == 'done' for t in self.job['install_tasks'])
 

@@ -129,7 +129,7 @@ function renderInstallTasks(j){
   box.hidden=!tasks.length;
   const label={waiting:'等待中',running:'进行中',done:'已完成',failed:'未完成'};
   box.replaceChildren(...tasks.map(task=>{const row=document.createElement('div');row.className='install-task';
-    const name=document.createElement('span');name.textContent=String(task.label||'');
+    const name=document.createElement('span');name.textContent=String(task.label||'')+(task.detail?' · '+String(task.detail):'');
     const state=document.createElement('b');state.textContent=label[task.state]||'等待中';
     row.append(name,state);return row;}));
   if(Array.isArray(j.chat_downloads)) j.chat_downloads.forEach(model=>{
