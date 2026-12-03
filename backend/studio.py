@@ -313,9 +313,10 @@ class Studio:
         from backend.diagnostic_client import summary
         with self.lock:
             lines = list(self.job.get('logs', []))
+            job = dict(self.job, logs=lines, install_tasks=[dict(t) for t in self.job.get('install_tasks', [])])
         return {'enabled': bool(getattr(self, '_diagnostic_endpoint', '')),
                 'endpoint': getattr(self, '_diagnostic_endpoint', ''),
-                'summary': summary(self.root, lines)}
+                'summary': summary(self.root, lines, job)}
 
     def diagnostic_enable(self, data):
         from backend.diagnostic_client import validate_endpoint

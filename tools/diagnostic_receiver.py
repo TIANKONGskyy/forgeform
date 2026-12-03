@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.diagnostic_summary import CONDITIONS, LOG_NAMES
+from backend.diagnostic_summary import CONDITIONS, LOG_NAMES, STAGES, PACKAGES, ERRORS
 
 MAX_BODY = 16 * 1024
 MAX_REPORTS = 10000
@@ -27,10 +27,14 @@ ALLOWED_CONDITIONS = frozenset(name for name, _ in CONDITIONS)
 
 def validate_report(data):
     """Rebuild the object from allowed fields; reject extra or malformed data."""
-    if not isinstance(data, dict) or set(data) != {'format', 'version', 'files_checked', 'conditions'}:
+    if not isinstance(data, dict):
+        raise ValueError('invalid report fields')
+    fmt = data.get('format')
+    expected = {'format', 'version', 'files_checked', 'conditions'} | ({'installation'} if fmt == 2 else set())
+    if set(data) != expected:
         raise ValueError('invalid report fields')
     version, files, conditions = data['version'], data['files_checked'], data['conditions']
-    if type(data['format']) is not int or data['format'] != 1:
+    if type(fmt) is not int or fmt not in (1, 2):
         raise ValueError('unsupported report format')
     if not isinstance(version, str) or (version and not re.fullmatch(r'\d+(?:\.\d+){1,3}', version)):
         raise ValueError('invalid version')
@@ -38,7 +42,17 @@ def validate_report(data):
         raise ValueError('invalid files')
     if not isinstance(conditions, dict) or any(k not in ALLOWED_CONDITIONS or type(v) is not int or not 0 <= v <= 100000 for k, v in conditions.items()):
         raise ValueError('invalid conditions')
-    return {'format': 1, 'version': version, 'files_checked': files, 'conditions': conditions}
+    result = {'format': fmt, 'version': version, 'files_checked': files, 'conditions': conditions}
+    if fmt == 2:
+        item = data['installation']
+        if not isinstance(item, dict) or set(item) != {'stage', 'state', 'package', 'last_error'}:
+            raise ValueError('invalid installation fields')
+        if (item['stage'] not in (*STAGES.values(), 'unknown') or
+            item['state'] not in ('waiting', 'running', 'done', 'failed', 'unknown') or
+            item['package'] not in (*PACKAGES, '') or item['last_error'] not in (*ERRORS, '')):
+            raise ValueError('invalid installation values')
+        result['installation'] = dict(item)
+    return result
 
 
 def make_server(host, port, directory, token):

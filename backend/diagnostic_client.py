@@ -20,10 +20,12 @@ def validate_endpoint(value: str) -> str:
     return value if parts.path else value + '/v1/diagnostics'
 
 
-def summary(root, lines):
+def summary(root, lines, job=None):
     report = diagnostic_summary.collect(root)
     for key, value in diagnostic_summary.summarize_lines(lines).items():
         report['conditions'][key] = report['conditions'].get(key, 0) + value
+    report['format'] = 2
+    report['installation'] = diagnostic_summary.installation_snapshot(job or {'logs': lines})
     return report
 
 

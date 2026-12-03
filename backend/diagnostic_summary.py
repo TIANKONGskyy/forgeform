@@ -20,6 +20,49 @@ CONDITIONS = (
     ('cuda_unavailable', re.compile(r'CUDA 不可用|Torch not compiled with CUDA', re.I)),
 )
 
+STAGES = {'正在创建 Python 运行环境': 'venv', '正在安装应用基础依赖': 'base_dependencies',
+          '正在验证应用基础依赖': 'base_verify', '正在安装 PyTorch 与 NVIDIA 推理组件': 'pytorch',
+          '正在安装图片模型依赖': 'image_dependencies', '正在安装 Hunyuan3D 建模组件': 'hunyuan',
+          '正在确认模型依赖版本': 'model_dependencies', '正在验证 CUDA 与建模组件': 'cuda_verify'}
+PACKAGES = ('torchvision', 'torch', 'diffusers', 'transformers', 'accelerate', 'safetensors',
+            'sentencepiece', 'rembg', 'gradio', 'fastapi', 'trimesh', 'onnxruntime', 'pymatting',
+            'opencv-python', 'numpy', 'scipy', 'pillow', 'hy3dgen')
+ERRORS = ('pip_idle_timeout', 'network_timeout', 'network_connection', 'dependency_resolution',
+          'disk_full', 'permission_denied', 'cuda_unavailable', 'process_failed')
+
+def installation_snapshot(job):
+    """Map live installer state to fixed vocabulary; never return raw strings."""
+    job = job if isinstance(job, dict) else {}
+    tasks = job.get('install_tasks') or []
+    env = next((x for x in tasks if isinstance(x, dict) and x.get('key') == 'environment'), {})
+    detail = str(env.get('detail') or '')
+    stage = next((code for prefix, code in STAGES.items() if detail.startswith(prefix)), 'unknown')
+    state = env.get('state') if env.get('state') in ('waiting','running','done','failed') else 'unknown'
+    package = ''
+    error = ''
+    patterns = (
+        ('pip_idle_timeout', r'依赖安装.*(?:连续 10 分钟|长时间没有输出)'),
+        ('network_timeout', r'(?i)timed out|readtimeout|connecttimeout'),
+        ('network_connection', r'(?i)connection (?:refused|reset|aborted)|failed to establish a new connection'),
+        ('dependency_resolution', r'(?i)resolutionimpossible|no matching distribution found|cannot install.*conflicting'),
+        ('disk_full', r'(?i)no space left on device|磁盘空间不足'),
+        ('permission_denied', r'(?i)permission denied|access is denied|拒绝访问'),
+        ('cuda_unavailable', r'(?i)CUDA 不可用|Torch not compiled with CUDA'),
+        ('process_failed', r'(?i)exit code [1-9]|退出码 [1-9]'),
+    )
+    for line in list(job.get('logs') or [])[-150:]:
+        line = str(line)
+        match = re.search(r'(?i)\b(?:collecting|downloading|installing collected packages:)\s+([a-z0-9][a-z0-9_.-]*)', line)
+        if match:
+            name = match.group(1).lower().replace('_', '-')
+            if name in PACKAGES:
+                package = name
+        for code, pattern in patterns:
+            if re.search(pattern, line):
+                error = code
+                break
+    return {'stage': stage, 'state': state, 'package': package, 'last_error': error}
+
 
 def summarize_lines(lines) -> dict:
     """Count only known patterns; discard all input text."""
