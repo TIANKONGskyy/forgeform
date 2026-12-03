@@ -2,6 +2,20 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.46.1 — 双端循环：笔记本采集 ↔ 服务端修铸想
+
+给「笔记本上跑铸想的 DeepSeek Harness」和「改代码这一侧」之间接上回路，靠 zykt.space 中转：
+
+- 新增 `tools/relay.py`：`report`（采集版本/健康检查/日志包并上传）、`inbox`（读消息）、
+  `release`（通知笔记本有新版本）、`fetch`（取附件）、`loop`（上报 → 等发版 →
+  `bootstrap.py --auto-update` + `auto_setup.py` → 再上报，一直往复）。
+- 站点新增 `/api/relay`（消息 ≤64KB）与 `/api/relay/blob`（附件 ≤32MB），仅凭
+  `RELAY_TOKEN` 认证，不碰站点登录态；文件存储在 `data/relay/`。
+- 铸想自带的诊断摘要通道（Studio「上传诊断」）可直接指向 `https://zykt.space`，
+  由站点转发到本机 18761 接收器，落盘在 `%LOCALAPPDATA%\ForgeFormDiagnostics`。
+- 文档 `docs/RELAY-LOOP.md`：两条通道的分工、两把令牌在哪、一轮完整时序，
+  以及给笔记本 DSH 的提示词。
+
 ## v3.46.0 — PyTorch 安装恢复
 
 - PyTorch 镜像请求更快超时重试，连续无可观察活动时切换来源；取消时停止回退。

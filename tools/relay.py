@@ -1,0 +1,422 @@
+# -*- coding: utf-8 -*-
+"""铸想 ↔ 铸想：服务端与笔记本之间的双向信箱（zykt.space 中转）。
+
+场景
+----
+笔记本上跑着铸想 + 一个 DeepSeek Harness。它采集运行数据（版本、健康检查、日志、
+安装状态、显卡/磁盘），贴到 zykt.space 上的信箱；服务端（改代码的那一侧）读走、
+修铸想、发版，再往信箱里投一条 release 通知；笔记本看到新版本就更新 + 装齐，
+然后再采集一次 —— 一直往复。
+
+为什么走 zykt.space 而不是局域网 / 反向隧道
+------------------------------------------
+* 两台机器不在同一个网段，且都没有公网 IP；
+* zykt.space 已经有 Cloudflare 隧道，**只放行浏览器 UA**、单请求 ~100 秒上限，
+  所以这里只做小 JSON + 附件两条通道，长轮询压到 20 秒。
+
+工具（都在本文件）
+------------------
+    # 笔记本侧（采集 → 上传 → 发消息）
+    python tools/relay.py report --node laptop
+
+    # 笔记本侧（一条命令进循环：报告 → 等 release → 更新+装齐 → 再报告）
+    python tools/relay.py loop --node laptop --interval 120
+
+    # 服务端侧（看新消息、取附件、发版通知）
+    python tools/relay.py inbox --node server --follow
+    python tools/relay.py fetch --name report-....zip --out D:\\handoff
+    python tools/relay.py release --version 3.43.2 --note "torch 镜像 + 安装器修复"
+
+环境变量
+--------
+    RELAY_URL   默认 https://zykt.space
+    RELAY_TOKEN 站点端 RELAY_TOKEN（D:\\ZYKT-studio\\data\\relay\\token.txt）
+    RELAY_ROOM  默认 forgeform-loop
+
+退出码：0 正常；2 需要人工（没配令牌 / 版本比线上还新 / 更新失败）。
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import platform
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+URL = (os.environ.get("RELAY_URL") or "https://zykt.space").rstrip("/")
+ROOM = os.environ.get("RELAY_ROOM") or "forgeform-loop"
+TOKEN = (os.environ.get("RELAY_TOKEN") or "").strip()
+CURSOR = ROOT / "runtime" / "relay-cursor.json"
+UA = "Mozilla/5.0 (ForgeForm-Relay; +https://zykt.space)"
+TIMEOUT = 45
+
+
+def say(msg: str = "") -> None:
+    print(msg, flush=True)
+
+
+def _headers(extra: dict | None = None) -> dict:
+    h = {"User-Agent": UA, "x-relay-token": TOKEN}
+    h.update(extra or {})
+    return h
+
+
+def _request(path: str, data: bytes | None = None, ctype: str = "application/json",
+             method: str | None = None, raw: bool = False):
+    url = f"{URL}{path}"
+    req = urllib.request.Request(url, data=data, headers=_headers({"Content-Type": ctype}),
+                                 method=method or ("POST" if data is not None else "GET"))
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        body = resp.read()
+    if raw:
+        return body
+    return json.loads(body.decode("utf-8", "ignore") or "{}")
+
+
+def _require_token() -> None:
+    if TOKEN:
+        return
+    tip = r"D:\ZYKT-studio\data\relay\token.txt"
+    say("没配 RELAY_TOKEN。用站点上那份：")
+    say(f"  PowerShell: $env:RELAY_TOKEN = (Get-Content {tip} -Raw).Trim()")
+    say("  bash:       export RELAY_TOKEN=$(cat /d/ZYKT-studio/data/relay/token.txt)")
+    raise SystemExit(2)
+
+
+# ── 采集 ────────────────────────────────────────────────────────────
+def _sh(argv: list[str], timeout: int = 8) -> str:
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                           encoding="utf-8", errors="replace")
+        return (p.stdout or p.stderr or "").strip()
+    except Exception:
+        return ""
+
+
+def _tail(path: Path, lines: int = 120) -> str:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "\n".join(text[-lines:])
+    except OSError:
+        return ""
+
+
+def collect() -> dict:
+    version = ""
+    try:
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    gpu = _sh(["nvidia-smi", "--query-gpu=name,memory.total,driver_version,temperature.gpu",
+               "--format=csv,noheader"])
+    disk = shutil.disk_usage(str(ROOT))
+    health = {}
+    try:
+        import urllib.request as _u
+        with _u.urlopen("http://127.0.0.1:7860/healthz", timeout=3) as r:
+            health = json.loads(r.read().decode("utf-8", "ignore"))
+    except Exception as exc:
+        health = {"error": type(exc).__name__}
+    install = {}
+    try:
+        install = json.loads((ROOT / "runtime" / "install-session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    bootstrap = {}
+    try:
+        bootstrap = json.loads((ROOT / "logs" / "bootstrap.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    return {
+        "version": version,
+        "host": socket.gethostname(),
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "disk_free_gb": round(disk.free / 1024 ** 3, 1),
+        "gpu": gpu,
+        "healthz": health,
+        "install_session": install,
+        "bootstrap": bootstrap,
+    }
+
+
+def bundle(info: dict, lines: int = 200) -> bytes:
+    """把日志/配置/自检打成一个 zip（≤ 8 MB）。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("summary.json", json.dumps(info, ensure_ascii=False, indent=2))
+        logs = ROOT / "logs"
+        if logs.is_dir():
+            for f in sorted(logs.glob("*"), key=lambda p: p.stat().st_mtime if p.exists() else 0):
+                if not f.is_file() or f.stat().st_size > 4 * 1024 * 1024:
+                    continue
+                if f.suffix.lower() not in (".log", ".json", ".jsonl"):
+                    continue
+                z.writestr(f"logs/{f.name}", _tail(f, lines))
+        for rel in ("config.json", "runtime/install-session.json", "runtime/scan-cache.json"):
+            p = ROOT / rel
+            if p.is_file() and p.stat().st_size < 2 * 1024 * 1024:
+                z.writestr(rel, p.read_text(encoding="utf-8", errors="replace")[:200_000])
+        code = _sh([sys.executable, str(ROOT / "tools" / "doctor.py")], timeout=120)
+        z.writestr("doctor.txt", code[-60_000:])
+    data = buf.getvalue()
+    return data[:8 * 1024 * 1024]
+
+
+# ── 信箱操作 ────────────────────────────────────────────────────────
+def send(node: str, kind: str, payload: dict) -> dict:
+    body = json.dumps({"room": ROOM, "from": node, "kind": kind, "payload": payload},
+                      ensure_ascii=False).encode("utf-8")
+    return _request("/api/relay", body)
+
+
+def inbox(since: int, wait: int = 0) -> dict:
+    q = urllib.parse.urlencode({"room": ROOM, "since": since, "wait": wait})
+    return _request(f"/api/relay?{q}")
+
+
+def upload(name: str, data: bytes) -> dict:
+    q = urllib.parse.urlencode({"room": ROOM, "name": name})
+    return _request(f"/api/relay/blob?{q}", data, ctype="application/octet-stream")
+
+
+def download(name: str) -> bytes:
+    q = urllib.parse.urlencode({"room": ROOM, "name": name})
+    return _request(f"/api/relay/blob?{q}", raw=True)
+
+
+def load_cursor() -> int:
+    try:
+        return int(json.loads(CURSOR.read_text(encoding="utf-8")).get("cursor") or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def save_cursor(value: int) -> None:
+    CURSOR.parent.mkdir(parents=True, exist_ok=True)
+    CURSOR.write_text(json.dumps({"cursor": value, "at": time.strftime("%Y-%m-%d %H:%M:%S")}),
+                      encoding="utf-8")
+
+
+def local_version() -> str:
+    try:
+        return (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _vtuple(text: str) -> tuple:
+    out = []
+    for part in (text or "").split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        out.append(int(digits) if digits else 0)
+    return tuple(out)
+
+
+# ── 子命令 ──────────────────────────────────────────────────────────
+def cmd_report(args) -> int:
+    _require_token()
+    info = collect()
+    up = {}
+    if not getattr(args, "no_bundle", False):
+        data = bundle(info)
+        name = f"report-{info.get('version') or 'unknown'}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+        up = upload(name, data)
+    payload = {
+        "type": "report",
+        "version": info.get("version"),
+        "host": info.get("host"),
+        "gpu": info.get("gpu", "").splitlines()[0] if info.get("gpu") else "",
+        "disk_free_gb": info.get("disk_free_gb"),
+        "healthz_ok": not (info.get("healthz") or {}).get("error"),
+        "install_state": (info.get("install_session") or {}).get("state", ""),
+        "blob": up.get("name"),
+        "bytes": up.get("size"),
+        "notes": (args.note or "")[:800],
+    }
+    res = send(args.node, "report", payload)
+    say(f"已上报 #{res['message']['id']}（{payload['version']} · "
+        f"{payload['bytes'] or 0} B 附件 {payload['blob'] or '无'}）")
+    return 0
+
+
+def cmd_send(args) -> int:
+    _require_token()
+    payload = {"type": args.kind, "text": args.text}
+    if args.data:
+        payload.update(json.loads(Path(args.data).read_text(encoding="utf-8")))
+    res = send(args.node, args.kind, payload)
+    say(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
+def cmd_release(args) -> int:
+    _require_token()
+    payload = {"type": "release", "version": args.version, "note": args.note or "",
+               "channel": args.channel or "stable"}
+    res = send(args.node, "release", payload)
+    say(f"已通知笔记本更新到 {args.version}（消息 #{res['message']['id']}）")
+    return 0
+
+
+def cmd_inbox(args) -> int:
+    _require_token()
+    since = int(args.since) if args.since is not None else load_cursor()
+    seen = since
+    while True:
+        res = inbox(seen, wait=args.wait)
+        for msg in res.get("messages") or []:
+            seen = max(seen, int(msg.get("id") or 0))
+            payload = msg.get("payload") or {}
+            say(f"#{msg['id']} {msg['ts']} [{msg['kind']}] {msg['from']}: "
+                f"{json.dumps(payload, ensure_ascii=False)[:600]}")
+        if not args.follow:
+            break
+        save_cursor(seen)
+        time.sleep(max(2, args.interval))
+    save_cursor(seen)
+    return 0
+
+
+def cmd_fetch(args) -> int:
+    _require_token()
+    out = Path(args.out or ".").resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    data = download(args.name)
+    target = out / Path(args.name).name
+    target.write_bytes(data)
+    say(f"已保存 {target}（{len(data)} B）")
+    return 0
+
+
+def _update_and_setup(log=say) -> int:
+    """更新到最新 release，再把缺的东西装齐。返回 0 表示完成。"""
+    log("→ 检查并安装最新版：python tools/bootstrap.py --auto-update --quiet")
+    proc = subprocess.run([sys.executable, "-u", str(ROOT / "tools" / "bootstrap.py"),
+                           "--auto-update", "--quiet"],
+                          cwd=str(ROOT), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+    log((proc.stdout or "").strip()[-600:] or "(无输出)")
+    if proc.returncode != 0:
+        return proc.returncode
+    log("→ 装齐缺失组件：python tools/auto_setup.py")
+    proc = subprocess.run([sys.executable, "-u", str(ROOT / "tools" / "auto_setup.py")],
+                          cwd=str(ROOT), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+    log((proc.stdout or "").strip()[-1200:] or "(无输出)")
+    return proc.returncode
+
+
+def cmd_loop(args) -> int:
+    _require_token()
+    rounds = 0
+    while True:
+        rounds += 1
+        say(f"\n=== 第 {rounds} 轮 · 本地 {local_version()} ===")
+        cmd_report(args)
+        deadline = time.time() + args.wait_minutes * 60
+        acted = False
+        while time.time() < deadline:
+            res = inbox(load_cursor(), wait=20)
+            for msg in res.get("messages") or []:
+                save_cursor(int(msg.get("id") or 0))
+                kind = msg.get("kind")
+                payload = msg.get("payload") or {}
+                if kind == "release":
+                    target = str(payload.get("version") or "")
+                    say(f"收到发版通知：{target}（{payload.get('note', '')}）")
+                    if _vtuple(target) > _vtuple(local_version()):
+                        code = _update_and_setup()
+                        acted = True
+                        if code == 0:
+                            say("更新完成，重新采集。")
+                            break
+                        say(f"更新/装齐失败（退出码 {code}），等下一轮人工处理。")
+                        return 2
+                    say(f"本地已是 {local_version()}，跳过。")
+                elif kind == "ask":
+                    say(f"服务端问：{json.dumps(payload, ensure_ascii=False)[:500]}")
+            if acted:
+                break
+            time.sleep(max(5, args.interval))
+        if acted and rounds >= args.max_rounds:
+            say("达到轮数上限，退出。")
+            return 0
+        if not acted:
+            say(f"本轮没有新的发版通知，{args.interval}s 后重新采集。")
+            time.sleep(max(10, args.interval))
+
+
+def main(argv=None) -> int:
+    global ROOM
+    ap = argparse.ArgumentParser(description="铸想双端信箱（zykt.space 中转）")
+    ap.add_argument("--room", default=ROOM)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("report", help="采集本机数据并上报（笔记本侧）")
+    p.add_argument("--node", default="laptop")
+    p.add_argument("--note", default="")
+    p.add_argument("--no-bundle", action="store_true",
+                   help="只发摘要，不上传原始日志包（担心 config.json 里的本机路径时用）")
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("send", help="发一条自定义消息")
+    p.add_argument("--node", default="server")
+    p.add_argument("--kind", default="note")
+    p.add_argument("--text", default="")
+    p.add_argument("--data", default="", help="附带的 JSON 文件（会并入 payload）")
+    p.set_defaults(func=cmd_send)
+
+    p = sub.add_parser("release", help="通知笔记本有新版本（服务端侧）")
+    p.add_argument("--node", default="server")
+    p.add_argument("--version", required=True)
+    p.add_argument("--note", default="")
+    p.add_argument("--channel", default="stable")
+    p.set_defaults(func=cmd_release)
+
+    p = sub.add_parser("inbox", help="读消息")
+    p.add_argument("--since", default=None)
+    p.add_argument("--wait", type=int, default=0)
+    p.add_argument("--follow", action="store_true")
+    p.add_argument("--interval", type=int, default=15)
+    p.set_defaults(func=cmd_inbox)
+
+    p = sub.add_parser("fetch", help="下载附件")
+    p.add_argument("--name", required=True)
+    p.add_argument("--out", default=".")
+    p.set_defaults(func=cmd_fetch)
+
+    p = sub.add_parser("loop", help="笔记本侧循环：上报 → 等发版 → 更新装齐 → 再上报")
+    p.add_argument("--node", default="laptop")
+    p.add_argument("--note", default="")
+    p.add_argument("--interval", type=int, default=120)
+    p.add_argument("--wait-minutes", type=int, default=30)
+    p.add_argument("--max-rounds", type=int, default=100)
+    p.set_defaults(func=cmd_loop)
+
+    args = ap.parse_args(argv)
+    if args.room and args.room != ROOM:
+        ROOM = args.room
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except urllib.error.HTTPError as exc:
+        say(f"HTTP {exc.code}: {exc.read()[:300]!r}")
+        sys.exit(2)
+    except urllib.error.URLError as exc:
+        say(f"网络不通：{exc.reason}")
+        sys.exit(2)
