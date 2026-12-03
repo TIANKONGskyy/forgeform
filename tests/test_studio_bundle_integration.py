@@ -31,7 +31,7 @@ def test_studio_downloads_models_during_dependency_install_and_commits_on_succes
             manifests.append(json.loads(open(path, encoding='utf-8').read()))
             bundle_started.set()
             assert dependency_started.wait(5)
-        elif 'torch' in argv:
+        elif any('torch' in str(x) for x in argv):
             dependency_started.set()
             assert bundle_started.wait(5)
     app.command = command

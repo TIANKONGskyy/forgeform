@@ -26,3 +26,19 @@ def isolated_asset_library(tmp_path, monkeypatch):
     monkeypatch.setattr(assets, "ASSETS", root)
     monkeypatch.setattr(assets, "INDEX", root / "index.json")
     monkeypatch.setattr(assets, "LOCK", root / ".index.lock")
+
+
+@pytest.fixture(autouse=True)
+def offline_torch_mirror(monkeypatch):
+    """默认不让单元测试去阿里云拉 PyTorch 轮子目录（真实 HTTP、慢且不稳）。
+
+    取不到清单时 `torch_install.install()` 会走官方源分支 —— 这正是安装器
+    在没有国内镜像时的行为，所以测试仍然覆盖真实分支。
+    需要测"镜像优先"的用例自己 monkeypatch `_get` 覆盖回去。
+    """
+    from backend import torch_install
+
+    def _no_listing(url, timeout=25):
+        raise OSError("listing disabled in tests")
+
+    monkeypatch.setattr(torch_install, "_get", _no_listing)

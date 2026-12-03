@@ -20,9 +20,14 @@ def test_existing_torch_build_selects_gpu_repair(tmp_path, monkeypatch, version,
         returncode=0, stdout='CUDA_BUILD=' + version + '\nVISION_BUILD=' + vision + '\n'))
     monkeypatch.setattr(app, 'command', commands.append)
     app._install_prerequisites([Download('framework', 'pydeps', 'deps')])
-    install = next(c for c in commands if 'torch' in c)
+    # torch 装了两次也可能（镜像失败→官方），取第一条装 torch 的命令即可
+    install = next(c for c in commands if any('torch' in str(x) for x in c))
     assert ('--force-reinstall' in install) is force
-    assert studio.TORCH_INDEX in install
+    # 2026-12-03：来源从写死的 TORCH_INDEX 收进 backend/torch_install.py。
+    # 本用例里镜像目录取不到（conftest 默认断网），所以应走官方源分支。
+    joined = ' '.join(install)
+    assert '--index-url' in install
+    assert 'download.pytorch.org/whl/' in joined
     assert any('torch.ones(1, device="cuda")' in ' '.join(c) for c in commands)
 
 

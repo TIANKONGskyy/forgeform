@@ -81,6 +81,19 @@ ollama pull qwen2.5:3b
 
 ## 3. 装 ComfyUI（出图/建模/贴图都靠它）
 
+> **装不动 PyTorch？**（国内访问 `download.pytorch.org` 常 0 字节）
+> v3.43.1 起安装器会先读阿里云 `pytorch-wheels/cu126` 目录，钉死版本装
+> `torch==2.14.1+cu126` + `torchvision==0.29.1+cu126`，失败才回官方源。
+> 手动等价命令：
+>
+> ```powershell
+> .\.venv\Scripts\python.exe -m pip install "torch==2.14.1+cu126" "torchvision==0.29.1+cu126" `
+>   --find-links https://mirrors.aliyun.com/pytorch-wheels/cu126/ `
+>   --index-url https://mirrors.aliyun.com/pypi/simple --timeout 60 --retries 3
+> ```
+>
+> 换其他 CUDA 标签：设 `FORGEFORM_TORCH_TAG=cu128`（该镜像同样有 cu128 目录）。
+
 ```powershell
 # 1) 拿便携版（GitHub 直连不通就用代理）
 iwr -useb https://gh-proxy.com/https://github.com/comfyanonymous/ComfyUI/releases/latest/download/ComfyUI_windows_portable_nvidia.7z -OutFile ComfyUI.7z

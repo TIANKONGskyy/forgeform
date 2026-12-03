@@ -2,6 +2,17 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.43.1 — PyTorch 改走国内镜像（安装不再卡 10 分钟）
+
+6 GB 笔记本装到第 1/3 步（基础环境与推理组件）反复失败，日志是
+「依赖安装连续 10 分钟无输出，已停止」——每次都卡在
+`pip install torch --index-url download.pytorch.org/whl/cu126`。
+
+- **根因**：国内访问 pytorch 官方源常常"能握手、然后 0 字节"，pip 既不输出也不写盘，安装器的空闲看门狗只能判死。之前的注释还写着"阿里云没有 cu126 轮子"，实际有：torch 2.6–2.14.1、torchvision 0.21–0.29.1 的 `win_amd64` 轮子都在（`torch-2.14.1+cu126` 实测 2.48 GB，`torchvision-0.29.1+cu126` 5.8 MB 已实下验证）。
+- **改法**：新增 `backend/torch_install.py`。先读阿里云 `pytorch-wheels/cu126` 目录清单，按目标解释器的 cp 标签挑**成对**版本（torch 2.N ↔ torchvision 0.(N+15)），用 `--find-links` 钉死 `torch==2.14.1+cu126` / `torchvision==0.29.1+cu126` 安装；镜像不可用或装失败再回落官方源。钉死版本是必须的：只给 `--index-url` 时 pip 会选 PyPI 上版本号更高但**CPU 版**的 torch，装完 `torch.cuda` 不可用。
+- `FORGEFORM_TORCH_TAG=cu128` 可换 CUDA 轮子标签；安装日志会打印实际来源（`aliyun-pytorch-wheels` / `pytorch-official`）。
+- 测试：`tests/test_torch_install.py` 8 项（清单解析、版本配对、镜像优先、失败回落、补丁参数透传、双源都失败报错）。
+
 ## v3.43.0 — 一条命令装齐（自动选方案）
 
 - 新增 `python tools/auto_setup.py` / 双击 `装齐.bat`：自动探测显卡与内存 → 自动选适配方案 → 装 CUDA 版 PyTorch、diffusers、Hunyuan3D、Ollama 后台运行时、按显存自动选的对话模型、出图与建模权重 → 全部成功才写 `config.json` → 跑一次部署体检。

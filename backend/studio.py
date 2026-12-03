@@ -100,9 +100,11 @@ def _pick_pip_args() -> list[str]:
 
 
 PIP_ARGS = _pick_pip_args()
-# torch 的 cu126 轮子阿里云镜像没有，官方源又慢。策略：先试阿里云，
-# 拿不到再回退官方（官方只对 torch 用，2-3 GB，走一次就够）。
-TORCH_INDEX = "https://download.pytorch.org/whl/cu126"
+# PyTorch 的来源与版本选择收在 backend/torch_install.py：
+# 阿里云 pytorch-wheels 其实**有** cu126 轮子（2026-12-03 实测：torch 2.14.1+cu126 /
+# torchvision 0.29.1+cu126，win_amd64 cp310–315 齐全，torch 轮子 2.4 GB）。
+# 之前"镜像没有、只能走官方"的判断是错的，结果国内机器每次都在官方源上空转到
+# "10 分钟无输出"被掐断。现在先钉版本走镜像，失败再回官方。
 
 
 def _process_io_bytes(proc):
@@ -685,9 +687,14 @@ class Studio:
                                 self.log('检测到 CPU 版 PyTorch 组件，正在更换为 NVIDIA CUDA 版。')
                     except (OSError, subprocess.TimeoutExpired):
                         pass
-                    self.command([self.python, '-m', 'pip', 'install', 'torch', 'torchvision', *torch_options,
-                                  '--index-url', TORCH_INDEX, '--timeout', '30', '--retries', '2',
-                                  '--trusted-host', 'download.pytorch.org'])
+                    # ★ 2026-12-03：不再直接 `pip install --index-url download.pytorch.org`。
+                    #   现场（6 GB 笔记本）这一步反复被"10 分钟无输出"掐断：国内到
+                    #   pytorch 官方源常常 0 字节卡住。改成先钉版本走阿里云
+                    #   pytorch-wheels 镜像，失败再回官方（见 backend/torch_install.py）。
+                    from backend import torch_install as _torch
+                    self._torch_source = _torch.install(
+                        self.python, self.command, self.log, extra_args=torch_options)
+                    self.log(f'PyTorch 来源：{self._torch_source}')
                     self._task_detail('environment', '正在安装图片模型依赖')
                     self._pip_install_with_fallback(['diffusers', 'transformers==5.14.1',
                                                      'accelerate', 'safetensors', 'sentencepiece'])
