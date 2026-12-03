@@ -54,9 +54,26 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-URL = (os.environ.get("RELAY_URL") or "https://zykt.space").rstrip("/")
-ROOM = os.environ.get("RELAY_ROOM") or "forgeform-loop"
-TOKEN = (os.environ.get("RELAY_TOKEN") or "").strip()
+CONFIG = ROOT / "runtime" / "relay.json"
+
+
+def _from_file() -> dict:
+    """`runtime/relay.json` 兜底：{url, token, room}。
+
+    笔记本上的 agent 每次调用都设环境变量容易漏（尤其是跨 PowerShell 进程），
+    所以把地址和令牌放一个本地文件里，命令就只剩 `python tools/relay.py loop`。
+    文件不入库（runtime/ 已在 .gitignore），权限靠本机账户隔离。
+    """
+    try:
+        return json.loads(CONFIG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+_CFG = _from_file()
+URL = (os.environ.get("RELAY_URL") or _CFG.get("url") or "https://zykt.space").rstrip("/")
+ROOM = os.environ.get("RELAY_ROOM") or _CFG.get("room") or "forgeform-loop"
+TOKEN = (os.environ.get("RELAY_TOKEN") or _CFG.get("token") or "").strip()
 CURSOR = ROOT / "runtime" / "relay-cursor.json"
 UA = "Mozilla/5.0 (ForgeForm-Relay; +https://zykt.space)"
 TIMEOUT = 45
@@ -87,10 +104,9 @@ def _request(path: str, data: bytes | None = None, ctype: str = "application/jso
 def _require_token() -> None:
     if TOKEN:
         return
-    tip = r"D:\ZYKT-studio\data\relay\token.txt"
-    say("没配 RELAY_TOKEN。用站点上那份：")
-    say(f"  PowerShell: $env:RELAY_TOKEN = (Get-Content {tip} -Raw).Trim()")
-    say("  bash:       export RELAY_TOKEN=$(cat /d/ZYKT-studio/data/relay/token.txt)")
+    say("没配令牌。两种方式任选一种：")
+    say(f'  1) 写文件 {CONFIG}：{{"url": "https://zykt.space", "room": "forgeform-loop", "token": "<令牌>"}}')
+    say(r"  2) 环境变量：$env:RELAY_TOKEN = (Get-Content D:\ZYKT-studio\data\relay\token.txt -Raw).Trim()")
     raise SystemExit(2)
 
 

@@ -2,6 +2,12 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.46.2 — 信箱令牌可放本地文件
+
+`tools/relay.py` 现在优先读 `runtime/relay.json`（`{url, room, token}`，`runtime/` 不入库），
+环境变量仍然可用。笔记本上的 agent 不用每次调用都设一遍 `RELAY_TOKEN`，
+命令简化成 `python tools/relay.py report` / `loop`。
+
 ## v3.46.1 — 双端循环：笔记本采集 ↔ 服务端修铸想
 
 给「笔记本上跑铸想的 DeepSeek Harness」和「改代码这一侧」之间接上回路，靠 zykt.space 中转：

@@ -35,16 +35,23 @@
 
 ## 三、笔记本侧（一次性配置 + 常驻循环）
 
+**最省事：写一个本地配置文件**（v3.46.2 起支持，`runtime/` 不入库），之后命令就很短：
+
 ```powershell
 cd C:\Users\<你>\ForgeForm
+@{ url = "https://zykt.space"; room = "forgeform-loop"; token = "<48 字符信箱令牌>" } |
+  ConvertTo-Json | Set-Content -Encoding UTF8 runtime\relay.json
+
+python tools\relay.py report --node laptop --note "首轮"
+python tools\relay.py loop --node laptop --interval 120    # 常驻循环
+```
+
+也可以改用环境变量（v3.46.1 起都行）：
+
+```powershell
 $env:RELAY_TOKEN = "<48 字符的信箱令牌>"
 $env:RELAY_URL   = "https://zykt.space"     # 默认就是它，可省
 $env:RELAY_ROOM  = "forgeform-loop"         # 默认就是它，可省
-
-# 先试一发（会打包 logs/ + config.json + doctor 结果，约 100-200 KB）
-python tools\relay.py report --node laptop --note "首轮"
-
-# 常驻循环：上报 → 等 release（最长 30 分钟）→ 自动更新 + 装齐 → 再上报
 python tools\relay.py loop --node laptop --interval 120
 ```
 
