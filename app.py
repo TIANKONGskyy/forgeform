@@ -1313,6 +1313,9 @@ if __name__ == "__main__":
         # 避开 Studio(7861)/API(7863) 的保留端口 —— 实测旧版 app 抢过 7861，
         # 导致 Studio 误判"创作空间在跑"直接退出。
         _r = _ports.resolve(_want, script="app.py", avoid=(7861, 7862, 7863))
+        if os.environ.get("FOUNDRY_PORT_STRICT") == "1" and (_r["action"] != "use" or _r["port"] != _want):
+            print(f"[port] {_want} 已被占用，通知启动器重新选择端口", flush=True)
+            raise SystemExit(1)
         if _r["action"] == "reuse":
             print(f"[port] {_r['why']}（不重复启动，避免两份实例抢显存）", flush=True)
             print(f"[port] 请直接打开 http://127.0.0.1:{_r['port']}", flush=True)

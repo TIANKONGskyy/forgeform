@@ -25,7 +25,8 @@ class InstallationRegressionTest(unittest.TestCase):
             (root / '.venv').mkdir(); (root / '.venv/.deps-ok').touch()
             (root / 'config.json').write_text('{}')
             studio = Studio(root)
-            with patch('backend.studio.subprocess.Popen') as popen, patch('socket.socket') as sock, patch('backend.studio.urllib.request.urlopen'):
+            import io
+            with patch('backend.studio.subprocess.Popen') as popen, patch('socket.socket') as sock, patch('backend.studio.urllib.request.urlopen', return_value=io.BytesIO(json.dumps({'kind': 'app', 'root': str(root)}).encode())):
                 sock.return_value.__enter__.return_value.connect_ex.return_value = 1
                 popen.return_value.poll.return_value = None
                 studio.launch()

@@ -987,31 +987,43 @@ class Studio:
         # Another window may be using an existing app, even from this install.
         # A matching process is not evidence that it is stale: never kill it.
         from backend import ports as _ports
-        _who = _ports.who_is(self.app_port)
-        if _who['busy']:
-            _alt = _ports.pick_free(self.app_port + 1, 20, avoid=(7861, 7863))
-            if _alt:
-                self.log(f'{self.app_port} 被占用（{_who["hint"]}），创作空间改用 {_alt}')
-                self.app_port = _alt
-            else:
-                raise RuntimeError(f'端口 {self.app_port} 起 20 个都被占用，无法启动')
         logs = self.root / 'logs'
         logs.mkdir(exist_ok=True)
-        env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', FOUNDRY_PORT=str(self.app_port), FOUNDRY_HOST='127.0.0.1')
-        with (logs / 'studio-app.log').open('a', encoding='utf-8') as output:
-            self.app = subprocess.Popen([self.python, str(self.root / 'app.py')], cwd=self.root,
-                env=env, stdout=output, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        for _ in range(120):
-            if self.app.poll() is not None:
-                tail = (logs / 'studio-app.log').read_text(encoding='utf-8', errors='replace')[-5000:]
-                self.log(tail)
-                raise RuntimeError('创作服务启动失败，请展开详细记录')
-            try:
-                urllib.request.urlopen(f'http://127.0.0.1:{self.app_port}/config', timeout=1).close()
-                self.log('创作服务已就绪')
-                return
-            except OSError:
+        for attempt in range(3):
+            _who = _ports.who_is(self.app_port)
+            if _who['busy']:
+                _alt = _ports.pick_free(self.app_port + 1, 20, avoid=(7861, 7863))
+                if not _alt:
+                    raise RuntimeError(f'端口 {self.app_port} 起 20 个都被占用，无法启动')
+                self.log(f'{self.app_port} 被占用（{_who["hint"]}），创作空间改用 {_alt}')
+                self.app_port = _alt
+            env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', FOUNDRY_PORT=str(self.app_port),
+                       FOUNDRY_HOST='127.0.0.1', FOUNDRY_PORT_STRICT='1')
+            with (logs / 'studio-app.log').open('a', encoding='utf-8') as output:
+                self.app = subprocess.Popen([self.python, str(self.root / 'app.py')], cwd=self.root,
+                    env=env, stdout=output, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            for _ in range(120):
+                if self.app.poll() is not None:
+                    # Another process may take the chosen port between the
+                    # preflight and the child binding it. Retry only then.
+                    if attempt < 2 and _ports.who_is(self.app_port)['busy']:
+                        self.app = None
+                        break
+                    tail = (logs / 'studio-app.log').read_text(encoding='utf-8', errors='replace')[-5000:]
+                    self.log(tail)
+                    raise RuntimeError('创作服务启动失败，请展开详细记录')
+                try:
+                    with urllib.request.urlopen(f'http://127.0.0.1:{self.app_port}/__forgeform_id', timeout=1) as response:
+                        ident = json.loads(response.read(8192))
+                    if (ident.get('kind') == 'app' and
+                            _ports.norm_root(ident.get('root')) == _ports.norm_root(str(self.root))):
+                        self.log('创作服务已就绪')
+                        return
+                except (OSError, ValueError, AttributeError, TypeError):
+                    pass
                 time.sleep(.5)
+            else:
+                break
         # Only stop the process started by this Studio instance.
         if self.app and self.app.poll() is None:
             self.app.terminate()

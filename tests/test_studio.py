@@ -63,18 +63,20 @@ class StudioTest(unittest.TestCase):
         with self.assertRaises(ValueError): self.studio.start_job('duplicate', lambda: None)
 
     def test_launch_keeps_other_instances_and_selects_free_port(self):
+        import io
         process = Mock()
         process.poll.return_value = None
         with patch('backend.ports.kill_stale') as kill, \
              patch('backend.ports.who_is', return_value={'busy': True, 'ours': True, 'hint': 'existing'}), \
              patch('backend.ports.pick_free', return_value=7862) as pick, \
              patch('backend.studio.subprocess.Popen', return_value=process) as popen, \
-             patch('backend.studio.urllib.request.urlopen'):
+             patch('backend.studio.urllib.request.urlopen', return_value=io.BytesIO(json.dumps({'kind': 'app', 'root': str(self.root)}).encode())):
             self.studio.launch()
         kill.assert_not_called()
         pick.assert_called_once_with(7861, 20, avoid=(7861, 7863))
         self.assertEqual(self.studio.app_port, 7862)
         self.assertEqual(popen.call_args.kwargs['env']['FOUNDRY_PORT'], '7862')
+        self.assertEqual(popen.call_args.kwargs['env']['FOUNDRY_PORT_STRICT'], '1')
 
     def test_launch_timeout_stops_only_its_own_process(self):
         process = Mock()

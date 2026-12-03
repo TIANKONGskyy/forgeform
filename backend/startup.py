@@ -491,7 +491,16 @@ class StartupChecker:
             # 这里强制 serve 监听 11434，与 _ollama_online 的检查端口对齐。
             env = dict(os.environ)
             env["OLLAMA_HOST"] = "127.0.0.1:11434"
-            subprocess.Popen(["ollama", "serve"], env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+            env["OLLAMA_NOPRUNE"] = "1"
+            # The bundled runtime is deliberately not installed into the
+            # user's PATH. Use the same discovery as the setup application.
+            from backend.studio import Studio
+            executable = Studio(APP_DIR)._find_ollama()
+            if not executable:
+                return False
+            subprocess.Popen([executable, "serve"], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             for _ in range(10):
                 time.sleep(2)
                 if self._ollama_online():
