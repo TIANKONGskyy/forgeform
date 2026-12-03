@@ -309,6 +309,36 @@ class Studio:
             left = float(self.job.get('size_mb') or 0) - float(self.job.get('downloaded_mb') or 0)
             self.job['eta_sec'] = int(left / speed) if speed > 0.05 and left > 0 else 0
 
+    def diagnostic_status(self):
+        from backend.diagnostic_client import summary
+        with self.lock:
+            lines = list(self.job.get('logs', []))
+        return {'enabled': bool(getattr(self, '_diagnostic_endpoint', '')),
+                'endpoint': getattr(self, '_diagnostic_endpoint', ''),
+                'summary': summary(self.root, lines)}
+
+    def diagnostic_enable(self, data):
+        from backend.diagnostic_client import validate_endpoint
+        if not data.get('enabled'):
+            self._diagnostic_endpoint = ''
+            self._diagnostic_token = ''
+            return {'ok': True, 'enabled': False}
+        endpoint = validate_endpoint(data.get('endpoint', ''))
+        token = data.get('token', '')
+        if not isinstance(token, str) or not token or len(token) > 512 or any(ord(c) < 33 or ord(c) > 126 for c in token):
+            raise ValueError('请输入有效的接收令牌')
+        self._diagnostic_endpoint = endpoint
+        self._diagnostic_token = token
+        return {'ok': True, 'enabled': True}
+
+    def diagnostic_upload(self):
+        from backend.diagnostic_client import upload
+        endpoint = getattr(self, '_diagnostic_endpoint', '')
+        token = getattr(self, '_diagnostic_token', '')
+        if not endpoint or not token:
+            raise ValueError('请先开启日志分享')
+        return upload(endpoint, token, self.diagnostic_status()['summary'])
+
     def command(self, argv):
         env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
         is_pip = len(argv) >= 4 and argv[1:3] == ['-m', 'pip'] and argv[3] == 'install'
@@ -334,8 +364,12 @@ class Studio:
         finished = threading.Event()
         idle_timeout = threading.Event()
         activity = [time.monotonic()]
+        pip_stage = next((t.get('detail', '') for t in self.job.get('install_tasks', [])
+                          if t.get('key') == 'environment'), '')
         def watch_pip():
             last_notice = 0
+            started = time.monotonic()
+            last_heartbeat = started
             last_io = _process_io_bytes(proc)
             last_activity = activity[0]
             while not finished.wait(min(10, max(.05, PIP_IDLE_TIMEOUT / 4))):
@@ -347,6 +381,11 @@ class Studio:
                     last_notice = 0
                     last_activity = activity[0]
                 idle = time.monotonic() - activity[0]
+                now = time.monotonic()
+                if now - last_heartbeat >= PIP_IDLE_NOTICE:
+                    elapsed = int(now - started)
+                    self._task_detail('environment', f'{pip_stage or "正在安装依赖"} · 已运行 {elapsed} 秒，等待安装器反馈')
+                    last_heartbeat = now
                 if idle >= PIP_IDLE_TIMEOUT:
                     idle_timeout.set()
                     self.log('依赖安装长时间没有输出，正在停止以便重试。')
@@ -358,8 +397,6 @@ class Studio:
         if is_pip:
             threading.Thread(target=watch_pip, daemon=True).start()
         last_pip_progress_log = 0.0
-        pip_stage = next((t.get('detail', '') for t in self.job.get('install_tasks', [])
-                          if t.get('key') == 'environment'), '')
         try:
             for line in proc.stdout:
                 activity[0] = time.monotonic()
@@ -1488,6 +1525,7 @@ def make_server(studio, port=7861):
                                       'ts': __import__('time').time()})
                 if self.path == '/api/status': return self.send(studio.status())
                 if self.path == '/api/version': return self.send(studio.version_check())
+                if self.path == '/api/diagnostic-share': return self.send(studio.diagnostic_status())
                 if self.path == '/api/memory-cleanup': return self.send(studio.memory_cleanup_status())
                 if self.path == '/api/hardware': return self.send(studio.hardware())
                 if self.path == '/api/purge-plan': return self.send(studio.purge_plan())
@@ -1563,6 +1601,8 @@ def make_server(studio, port=7861):
                 elif self.path == '/api/resume': result = studio.resume_install()
                 elif self.path == '/api/runtime': result = studio.start_job('安装基础环境', studio.runtime_install)
                 elif self.path == '/api/update': result = studio.start_job('更新铸想', studio.version_update)
+                elif self.path == '/api/diagnostic-share': result = studio.diagnostic_enable(data)
+                elif self.path == '/api/diagnostic-upload': result = studio.diagnostic_upload()
                 elif self.path == '/api/memory-cleanup': result = studio.set_memory_cleanup(data)
                 elif self.path == '/api/launch': result = studio.start_job('启动创作空间', studio.launch)
                 elif self.path == '/api/firstrun':

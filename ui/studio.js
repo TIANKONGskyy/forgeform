@@ -334,6 +334,29 @@ function hwStop() {
 
 hwStart();   // 首屏就是 overview，直接开监控（必须在 const HW 之后，否则 TDZ）
 
+async function diagnosticRefresh(show=false){
+  try{const r=await api('diagnostic-share');$('diagnostic-send').disabled=!r.enabled;
+    if(show){$('diagnostic-summary').textContent=JSON.stringify(r.summary,null,2);$('diagnostic-summary').hidden=false;}
+    return r;
+  }catch(e){$('diagnostic-message').textContent='读取失败：'+e.message;}
+}
+$('diagnostic-enable')?.addEventListener('click',async()=>{
+  try{await api('diagnostic-share',{enabled:true,endpoint:$('diagnostic-endpoint').value,token:$('diagnostic-token').value});
+    $('diagnostic-token').value='';$('diagnostic-message').textContent='已开启：只在点击上传时发送，本次运行结束后自动关闭。';await diagnosticRefresh(true);
+  }catch(e){$('diagnostic-message').textContent='开启失败：'+e.message;}
+});
+$('diagnostic-disable')?.addEventListener('click',async()=>{
+  try{await api('diagnostic-share',{enabled:false});$('diagnostic-token').value='';$('diagnostic-message').textContent='已关闭，令牌已从本次运行移除。';await diagnosticRefresh();}
+  catch(e){$('diagnostic-message').textContent='关闭失败：'+e.message;}
+});
+$('diagnostic-preview')?.addEventListener('click',()=>diagnosticRefresh(true));
+$('diagnostic-send')?.addEventListener('click',async()=>{
+  const button=$('diagnostic-send');button.disabled=true;$('diagnostic-message').textContent='正在上传摘要…';
+  try{const r=await api('diagnostic-upload',{});$('diagnostic-message').textContent='上传成功，记录编号：'+r.id;}
+  catch(e){$('diagnostic-message').textContent='上传失败：'+e.message;}
+  finally{await diagnosticRefresh();}
+});
+diagnosticRefresh();
 let versionAvailable=false,versionChecking=false,versionRestartPending=false;
 async function checkVersion(manual=false){
   if(versionChecking||versionRestartPending)return;
