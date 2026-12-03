@@ -650,7 +650,8 @@ class Studio:
                 return False
         if ready():
             return exe
-        env = dict(os.environ, OLLAMA_HOST='127.0.0.1:11434', OLLAMA_NOPRUNE='1')
+        from backend.ollama_storage import service_environment
+        env = service_environment(self.root, self.model_root, log=self.log)
         log_path = self.root / 'logs' / 'ollama-server.log'
         log_path.parent.mkdir(parents=True, exist_ok=True)
         try:

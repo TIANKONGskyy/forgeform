@@ -489,9 +489,8 @@ class StartupChecker:
         try:
             # 2026-09：Hermes gateway 会注入 OLLAMA_HOST=11435，但 app 硬编码 11434。
             # 这里强制 serve 监听 11434，与 _ollama_online 的检查端口对齐。
-            env = dict(os.environ)
-            env["OLLAMA_HOST"] = "127.0.0.1:11434"
-            env["OLLAMA_NOPRUNE"] = "1"
+            from backend.ollama_storage import service_environment
+            env = service_environment(APP_DIR, log=print)
             # The bundled runtime is deliberately not installed into the
             # user's PATH. Use the same discovery as the setup application.
             from backend.studio import Studio
