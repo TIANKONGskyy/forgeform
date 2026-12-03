@@ -108,6 +108,7 @@ def test_multiple_ollama_models_are_pulled_concurrently(tmp_path, monkeypatch):
     barrier = threading.Barrier(2, timeout=5)
     seen = []
     monkeypatch.setattr(app, '_ensure_ollama', lambda: 'ollama')
+    monkeypatch.setattr(app, '_verify_ollama_models', lambda models: None)
     def command(argv):
         seen.append(argv[2])
         barrier.wait()

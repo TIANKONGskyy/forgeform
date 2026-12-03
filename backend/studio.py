@@ -258,6 +258,10 @@ class Studio:
 
     def command(self, argv):
         env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
+        if len(argv) > 1 and Path(argv[0]).stem.lower() == 'ollama' and argv[1] == 'pull':
+            # The application uses the local default service, even if a user
+            # has set OLLAMA_HOST for another terminal or remote instance.
+            env['OLLAMA_HOST'] = '127.0.0.1:11434'
         # Make cancellation and publishing the owned child atomic: otherwise a
         # cancel between Popen and self.child assignment can miss the process.
         with self.lock:
@@ -545,14 +549,15 @@ class Studio:
             self.log('正在准备 ' + item.repo)
             if item.kind == 'framework':
                 if item.plugin_id == 'ollama':
-                    exe = shutil.which('ollama') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Ollama/ollama.exe')
-                    if not Path(exe).exists():
+                    if not self._find_ollama():
                         installed = False
                         if shutil.which('winget'):
                             try:
                                 self.command(['winget', 'install', '--id', 'Ollama.Ollama', '--exact', '--silent',
                                     '--accept-package-agreements', '--accept-source-agreements'])
-                                installed = True
+                                installed = bool(self._wait_for_ollama_exe())
+                                if not installed:
+                                    self.log('系统安装源未找到 Ollama 程序，切换到铸想内置下载。')
                             except RuntimeError:
                                 if self.cancelled.is_set() or self.install_abort.is_set():
                                     raise
@@ -566,7 +571,9 @@ class Studio:
                                               '--dest', str(setup)])
                                 self.command(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                                               '-File', str(self.root / 'tools/verify_ollama.ps1'), str(setup)])
-                                self.command([str(setup), '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES'])
+                                self._run_ollama_installer([str(setup), '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES'])
+                            if not self._wait_for_ollama_exe():
+                                raise RuntimeError('Ollama 安装程序已退出，但未找到 Ollama；请检查安装日志后重试')
                 elif item.plugin_id == 'pydeps':
                     self.command([self.python, '-m', 'pip', 'install', 'torch', 'torchvision',
                                   '--index-url', TORCH_INDEX, '--timeout', '120', '--retries', '5',
@@ -596,15 +603,68 @@ class Studio:
                 exe = self._ensure_ollama()
                 self.command([exe, 'pull', item.repo])
 
+    def _find_ollama(self):
+        candidates = [shutil.which('ollama')]
+        local = os.environ.get('LOCALAPPDATA')
+        if local:
+            candidates.append(str(Path(local) / 'Programs/Ollama/ollama.exe'))
+        if os.name == 'nt':
+            try:
+                import winreg
+                keyname = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\{44E83376-CE68-45EB-8FC1-393500EB558C}_is1'
+                for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                    for view in (0, winreg.KEY_WOW64_32KEY):
+                        try:
+                            with winreg.OpenKey(hive, keyname, 0, winreg.KEY_READ | view) as key:
+                                location, _ = winreg.QueryValueEx(key, 'InstallLocation')
+                            candidates.append(str(Path(os.path.expandvars(location)) / 'ollama.exe'))
+                        except OSError:
+                            continue
+            except ImportError:
+                pass
+        return next((str(Path(p)) for p in candidates if p and Path(p).is_file()), '')
+
+    def _wait_for_ollama_exe(self, attempts=10):
+        for _ in range(attempts):
+            if self.cancelled.is_set() or self.install_abort.is_set():
+                raise RuntimeError('任务已取消，可重试续传')
+            exe = self._find_ollama()
+            if exe:
+                return exe
+            if self.cancelled.wait(.5):
+                raise RuntimeError('任务已取消，可重试续传')
+        return ''
+
+    def _run_ollama_installer(self, argv):
+        # The installer may launch a long-lived tray app. Do not capture its
+        # inherited stdout pipe; wait only for the actual installer process.
+        with self.lock:
+            if self.cancelled.is_set() or self.install_abort.is_set():
+                raise RuntimeError('任务已取消，可重试续传')
+            proc = subprocess.Popen(argv, cwd=self.root, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self.children.add(proc)
+        try:
+            code = proc.wait()
+        finally:
+            with self.lock:
+                self.children.discard(proc)
+        if self.cancelled.is_set() or self.install_abort.is_set():
+            raise RuntimeError('任务已取消，可重试续传')
+        if code:
+            raise RuntimeError(f'Ollama 安装失败（退出码 {code}），请重试')
+
     def _ensure_ollama(self):
-        exe = shutil.which('ollama') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/Ollama/ollama.exe')
-        if not Path(exe).exists():
+        exe = self._find_ollama()
+        if not exe:
             raise RuntimeError('Ollama 安装未完成')
         try:
             urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=2).close()
             return exe
         except OSError:
-            subprocess.Popen([exe, 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env = dict(os.environ, OLLAMA_HOST='127.0.0.1:11434')
+            subprocess.Popen([exe, 'serve'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             for _ in range(30):
                 if self.cancelled.wait(.5) or self.install_abort.is_set():
@@ -646,6 +706,25 @@ class Studio:
                     self.install_abort.set()
                 self._stop_children()
                 raise
+        self._verify_ollama_models([item.repo for item in models])
+
+    def _verify_ollama_models(self, expected):
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=5) as response:
+                data = json.loads(response.read(2_000_000))
+            if not isinstance(data.get('models'), list):
+                raise ValueError('无模型列表')
+            def normalized(name):
+                name = str(name).lower()
+                return name if ':' in name.rsplit('/', 1)[-1] else name + ':latest'
+            found = {normalized(m.get('name') or m.get('model') or '')
+                     for m in data['models'] if isinstance(m, dict)}
+            missing = [name for name in expected if normalized(name) not in found]
+            if missing:
+                raise RuntimeError('Ollama 未确认所选模型已安装：' + '、'.join(missing))
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            raise RuntimeError('无法验证 Ollama 模型，请检查服务并重试') from exc
+        self.log('Ollama 服务与所选对话模型已验证。')
 
     def _download_models(self, model_items):
         if model_items:

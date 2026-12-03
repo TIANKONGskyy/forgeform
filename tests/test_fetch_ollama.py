@@ -38,6 +38,7 @@ def test_ollama_signature_verification_is_required_before_install(tmp_path, monk
     from unittest.mock import patch
     app = Studio(tmp_path)
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.setattr(app, '_find_ollama', lambda: '')
     calls = []
     def command(argv):
         calls.append(argv)
@@ -56,12 +57,15 @@ def test_winget_network_failure_uses_verified_fallback(tmp_path, monkeypatch):
     from unittest.mock import patch
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
     app = Studio(tmp_path)
+    monkeypatch.setattr(app, '_find_ollama', lambda: '')
     calls = []
     def command(argv):
         calls.append(argv)
         if argv[0] == 'winget':
             raise RuntimeError('0x80072efd')
     app.command = command
+    monkeypatch.setattr(app, '_run_ollama_installer', lambda argv: calls.append(argv))
+    monkeypatch.setattr(app, '_wait_for_ollama_exe', lambda: 'installed-ollama')
     with patch('backend.studio.shutil.which', side_effect=lambda name: 'winget' if name == 'winget' else None):
         app._install_prerequisites([Download('framework', 'ollama', 'Ollama')])
     assert len(calls) == 4
@@ -69,6 +73,82 @@ def test_winget_network_failure_uses_verified_fallback(tmp_path, monkeypatch):
     assert any(str(x).endswith('fetch_ollama.py') for x in calls[1])
     assert any(str(x).endswith('verify_ollama.ps1') for x in calls[2])
     assert '/VERYSILENT' in calls[3]
+
+
+def test_winget_success_without_executable_falls_back(tmp_path, monkeypatch):
+    from backend.studio import Studio
+    from backend.backends.recommend import Download
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    app = Studio(tmp_path)
+    monkeypatch.setattr(app, '_find_ollama', lambda: '')
+    calls = []
+    monkeypatch.setattr('backend.studio.shutil.which', lambda name: 'winget' if name == 'winget' else None)
+    monkeypatch.setattr(app, 'command', lambda argv: calls.append(argv))
+    monkeypatch.setattr(app, '_run_ollama_installer', lambda argv: calls.append(argv))
+    attempts = iter(['', 'installed'])
+    monkeypatch.setattr(app, '_wait_for_ollama_exe', lambda: next(attempts))
+    app._install_prerequisites([Download('framework', 'ollama', 'Ollama')])
+    assert calls[0][0] == 'winget'
+    assert any(any(str(part).endswith('fetch_ollama.py') for part in cmd) for cmd in calls)
+    assert any('/VERYSILENT' in cmd for cmd in calls)
+
+
+def test_missing_executable_after_installer_is_failure(tmp_path, monkeypatch):
+    from backend.studio import Studio
+    from backend.backends.recommend import Download
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.setattr('backend.studio.shutil.which', lambda name: None)
+    app = Studio(tmp_path)
+    monkeypatch.setattr(app, '_find_ollama', lambda: '')
+    monkeypatch.setattr(app, 'command', lambda argv: None)
+    monkeypatch.setattr(app, '_run_ollama_installer', lambda argv: None)
+    monkeypatch.setattr(app, '_wait_for_ollama_exe', lambda: '')
+    with pytest.raises(RuntimeError, match='未找到 Ollama'):
+        app._install_prerequisites([Download('framework', 'ollama', 'Ollama')])
+
+
+def test_verify_downloaded_model_from_service(tmp_path, monkeypatch):
+    from backend.studio import Studio
+    app = Studio(tmp_path)
+    monkeypatch.setattr('urllib.request.urlopen', lambda *a, **kw: io.BytesIO(
+        json.dumps({'models': [{'name': 'qwen3.5:2b-q4_K_M'}]}).encode()))
+    app._verify_ollama_models(['qwen3.5:2b-q4_K_M'])
+    with pytest.raises(RuntimeError, match='未确认所选模型'):
+        app._verify_ollama_models(['other:latest'])
+
+
+def test_installer_waits_without_inheritable_log_pipes(tmp_path, monkeypatch):
+    import subprocess
+    from backend.studio import Studio
+    app = Studio(tmp_path)
+    calls = []
+    class Child:
+        def wait(self):
+            return 0
+    def launch(argv, **kw):
+        calls.append(kw)
+        return Child()
+    monkeypatch.setattr('backend.studio.subprocess.Popen', launch)
+    app._run_ollama_installer(['fake-installer.exe', '/VERYSILENT'])
+    assert calls[0]['stdout'] == subprocess.DEVNULL
+    assert calls[0]['stderr'] == subprocess.DEVNULL
+    assert not app.children
+
+
+def test_pull_targets_the_service_used_by_forgeform(tmp_path, monkeypatch):
+    from backend.studio import Studio
+    app = Studio(tmp_path)
+    monkeypatch.setenv('OLLAMA_HOST', 'http://remote.example:11434')
+    seen = []
+    class Child:
+        stdout = []
+        def wait(self): return 0
+    def launch(argv, **kw):
+        seen.append(kw['env']['OLLAMA_HOST'])
+        return Child()
+    monkeypatch.setattr('backend.studio.subprocess.Popen', launch)
+    app.command(['ollama.exe', 'pull', 'qwen3.5:2b-q4_K_M'])
+    assert seen == ['127.0.0.1:11434']
 
 
 @pytest.mark.skipif(__import__('os').name != 'nt', reason='Windows Authenticode')

@@ -55,7 +55,8 @@ class InstallationRegressionTest(unittest.TestCase):
             studio.snapshot = {'hardware': hw.to_dict()}
             studio.plans = {p.key: p for p in build_profiles(hw, {}, str(root / 'models'))}
             choice = 'qwen3.5:9b-q4_K_M'
-            with patch.object(studio, 'command') as command, patch('backend.studio.shutil.which', return_value=sys.executable), patch('backend.studio.urllib.request.urlopen'):
+            with patch.object(studio, 'command') as command, patch('backend.studio.shutil.which', return_value=sys.executable), patch('backend.studio.urllib.request.urlopen') as urlopen:
+                urlopen.return_value.__enter__.return_value.read.return_value = json.dumps({'models': [{'name': choice}]}).encode()
                 studio.install('starter', choice)
                 self.assertIn([sys.executable, 'pull', choice], [c.args[0] for c in command.call_args_list])
             self.assertEqual(studio.config()['models']['llm']['default_model'], choice)
