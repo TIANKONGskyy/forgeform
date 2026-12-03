@@ -17,7 +17,9 @@ scipy>=1.11
 # 11.x 有若干图像解码类 CVE（见 SECURITY.md），升级要连 gradio 6 一起升。
 Pillow>=10.0
 opencv-python>=4.9
-rembg[cpu]>=2.0.69
+# 2.0.69 is the tested Hunyuan background-removal stack. Unbounded newer
+# releases cause lengthy dependency backtracking on a clean Windows install.
+rembg[cpu]==2.0.69
 matplotlib>=3.8
 
 # ── 3D / 网格 ─────────────────────────────────────────────

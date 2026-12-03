@@ -76,3 +76,46 @@ def test_pip_output_can_be_silent_while_download_io_continues(tmp_path, monkeypa
     monkeypatch.setattr(app, '_stop_children', lambda children: stopped.set())
     app.command([sys.executable, '-m', 'pip', 'install', 'package'])
     assert not stopped.is_set()
+
+
+@pytest.mark.parametrize('help_text,expected', [
+    ('  --progress-bar <progress_bar>\n     [on, off, raw] (default: on)\n  --other', 'raw'),
+    ('  --progress-bar <progress_bar>\n     [on, off] (default: on)\n  --other', 'on'),
+])
+def test_pip_progress_mode_respects_installed_version(monkeypatch, help_text, expected):
+    monkeypatch.setattr(studio.subprocess, 'run', lambda *a, **kw:
+                        SimpleNamespace(returncode=0, stdout=help_text))
+    assert studio._pip_progress_mode(sys.executable, {}) == expected
+
+
+def test_pip_raw_progress_is_shown_in_environment_lane(tmp_path, monkeypatch):
+    app = Studio(tmp_path)
+    app.job['install_tasks'] = [{'key': 'environment', 'detail': '安装应用依赖'}]
+    class Child:
+        stdout = iter(['Downloading test.whl\n', 'Progress 524288 of 1048576\n',
+                       'Progress 1048576 of 1048576\n'])
+        def wait(self): return 0
+    monkeypatch.setattr(studio, '_pip_progress_mode', lambda *args: 'raw')
+    monkeypatch.setattr(studio.subprocess, 'Popen', lambda *a, **kw: Child())
+    app.command([sys.executable, '-m', 'pip', 'install', 'test-package'])
+    assert '安装应用依赖 · 1.0 / 1.0 MB' == app.job['install_tasks'][0]['detail']
+    assert not any(line.startswith('Progress ') for line in app.job['logs'])
+
+
+def test_pip_idle_notices_restart_after_output(tmp_path, monkeypatch):
+    app = Studio(tmp_path)
+    class Output:
+        def __iter__(self):
+            time.sleep(.17)
+            yield 'new activity\n'
+            time.sleep(.20)
+    class Child:
+        stdout = Output()
+        def wait(self): return 0
+    monkeypatch.setattr(studio, 'PIP_IDLE_TIMEOUT', .4)
+    monkeypatch.setattr(studio, 'PIP_IDLE_NOTICE', .05)
+    monkeypatch.setattr(studio, '_process_io_bytes', lambda proc: None)
+    monkeypatch.setattr(studio, '_pip_progress_mode', lambda *args: 'on')
+    monkeypatch.setattr(studio.subprocess, 'Popen', lambda *a, **kw: Child())
+    app.command([sys.executable, '-m', 'pip', 'install', 'test-package'])
+    assert sum('依赖安装仍在处理' in line for line in app.job['logs']) >= 2

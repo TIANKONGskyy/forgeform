@@ -148,7 +148,7 @@ function renderDownload(j){
   if(dl){$('download-name').textContent=j.file;$('download-pct').textContent=dl.percent.toFixed(1)+'%';$('download-detail').textContent=dl.detail;$('download-bar').style.width=dl.percent+'%';}
   parallel.hidden=!info;
   if(info){
-    const summary=document.createElement('div'); summary.className='parallel-summary'; summary.textContent=info.summary;
+    const summary=document.createElement('div'); summary.className='parallel-summary'; summary.textContent='模型文件下载：'+info.summary;
     const list=document.createElement('ul'); list.className='parallel-files';
     info.names.forEach(name=>{const item=document.createElement('li'); item.textContent=name; list.append(item);});
     parallel.replaceChildren(summary,list);

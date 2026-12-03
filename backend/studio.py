@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 PIP_IDLE_TIMEOUT = 600  # seconds with no output; ordinary long downloads may continue
+PIP_IDLE_NOTICE = 30
 
 _INSTALL_LOCK_STATE = threading.local()
 
@@ -129,6 +130,21 @@ def _process_io_bytes(proc):
     except (AttributeError, OSError, ValueError, TypeError):
         pass
     return None
+
+
+def _pip_progress_mode(python, env):
+    """Use machine-readable progress when this environment's pip supports it."""
+    try:
+        result = subprocess.run([python, '-m', 'pip', 'install', '--help'], env=env,
+                                capture_output=True, text=True, encoding='utf-8',
+                                errors='replace', timeout=10,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        help_text = str(result.stdout or '')
+        match = re.search(r'--progress-bar\s+<progress_bar>(.*?)(?:\n\s{2}--|\Z)',
+                          help_text, flags=re.S)
+        return 'raw' if result.returncode == 0 and match and re.search(r'\braw\b', match.group(1)) else 'on'
+    except (OSError, subprocess.TimeoutExpired, TypeError, AttributeError):
+        return 'on'
 
 
 def merge(dst, patch):
@@ -293,6 +309,12 @@ class Studio:
 
     def command(self, argv):
         env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
+        is_pip = len(argv) >= 4 and argv[1:3] == ['-m', 'pip'] and argv[3] == 'install'
+        if is_pip and '--progress-bar' not in argv:
+            modes = self.__dict__.setdefault('_pip_progress_modes', {})
+            if argv[0] not in modes:
+                modes[argv[0]] = _pip_progress_mode(argv[0], env)
+            argv = [*argv, '--progress-bar', modes[argv[0]]]
         if len(argv) > 1 and Path(argv[0]).stem.lower() == 'ollama' and argv[1] == 'pull':
             # The application uses the local default service, even if a user
             # has set OLLAMA_HOST for another terminal or remote instance.
@@ -310,29 +332,44 @@ class Studio:
         finished = threading.Event()
         idle_timeout = threading.Event()
         activity = [time.monotonic()]
-        is_pip = len(argv) >= 4 and argv[1:3] == ['-m', 'pip'] and argv[3] == 'install'
         def watch_pip():
             last_notice = 0
             last_io = _process_io_bytes(proc)
+            last_activity = activity[0]
             while not finished.wait(min(10, max(.05, PIP_IDLE_TIMEOUT / 4))):
                 current_io = _process_io_bytes(proc)
                 if current_io is not None and last_io is not None and current_io > last_io:
                     activity[0] = time.monotonic()
                 last_io = current_io
+                if activity[0] != last_activity:
+                    last_notice = 0
+                    last_activity = activity[0]
                 idle = time.monotonic() - activity[0]
                 if idle >= PIP_IDLE_TIMEOUT:
                     idle_timeout.set()
                     self.log('依赖安装长时间没有输出，正在停止以便重试。')
                     self._stop_children([proc])
                     return
-                if idle >= 30 and idle - last_notice >= 30:
+                if idle >= PIP_IDLE_NOTICE and idle - last_notice >= PIP_IDLE_NOTICE:
                     self.log(f'依赖安装仍在处理（已 {int(idle)} 秒无新输出）。')
                     last_notice = idle
         if is_pip:
             threading.Thread(target=watch_pip, daemon=True).start()
+        last_pip_progress_log = 0.0
+        pip_stage = next((t.get('detail', '') for t in self.job.get('install_tasks', [])
+                          if t.get('key') == 'environment'), '')
         try:
             for line in proc.stdout:
                 activity[0] = time.monotonic()
+                raw = re.fullmatch(r'Progress\s+(\d+)\s+of\s+(\d+)\s*', line) if is_pip else None
+                if raw:
+                    done, total = map(int, raw.groups())
+                    now = time.monotonic()
+                    if now - last_pip_progress_log >= 2 or (total and done >= total):
+                        amount = f'{done / 1048576:.1f} / {total / 1048576:.1f} MB' if total else f'{done / 1048576:.1f} MB'
+                        self._task_detail('environment', f'{pip_stage or "正在下载依赖"} · {amount}')
+                        last_pip_progress_log = now
+                    continue
                 self._parse_progress(line)
                 self.log(line)
             code = proc.wait()

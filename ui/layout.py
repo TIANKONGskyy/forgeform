@@ -32,14 +32,14 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
         # ── 顶部导航条 ──────────────────────────────────
         with gr.Row(elem_classes="navbar"):
             gr.HTML(
-                '<div class="nav-logo"><span class="dot"></span>铸想</div>'
+                '<div class="nav-logo"><span class="nav-mark">铸</span><span>创作空间<small>从想法到作品</small></span></div>'
             )
             history_dd = gr.Dropdown(
                 choices=hist_choices,
                 value=initial.get("folder", ""),
                 label="切换作品",
                 elem_id="history_dd",
-                show_label=True,
+                show_label=False,
                 scale=2,
                 min_width=220,
             )
@@ -58,28 +58,32 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
                                          label="选择产物", show_label=True,
                                          container=True, elem_id="asset_pick")
-                gr.Markdown("在下方选择产物后，可打开、引用或修改。", elem_classes="asset-help")
-                asset_path = gr.Textbox(label="产物路径", interactive=False, visible=True,
-                                        elem_id="asset_path", value="")
-                asset_copy_file = gr.Button("复制文件 · Ctrl+Shift+C", size="sm", elem_id="asset_copy_file")
-                asset_copy = gr.Button("复制路径", size="sm", elem_id="asset_copy")
-                gr.HTML('<div id="asset_copy_status" role="status" aria-live="polite"></div>')
-                asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
-                                         elem_id="asset_preview")
                 with gr.Row(elem_classes="asset-actions"):
                     asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
                     asset_open = gr.Button("打开选中", size="sm", variant="secondary",
                                            elem_id="asset_open")
-                asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="例如：保留主体，把杯身改成蓝色",
-                                                    lines=2, elem_id="asset_revision_prompt")
-                with gr.Row(elem_classes="asset-actions"):
-                    asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
-                    asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
-                with gr.Accordion("删除产物", open=False):
-                    asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False)
-                    asset_del = gr.Button("删除所选产物", size="sm", variant="stop", elem_id="asset_del")
+                asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
+                                         elem_id="asset_preview")
+                with gr.Accordion("产物操作与管理", open=False, elem_classes="asset-tools"):
+                    gr.Markdown("选择产物后，可复制文件、引用或修改。", elem_classes="asset-help")
+                    asset_path = gr.Textbox(label="产物路径", interactive=False, visible=True,
+                                            elem_id="asset_path", value="")
+                    asset_copy_file = gr.Button("复制文件 · Ctrl+Shift+C", size="sm", elem_id="asset_copy_file")
+                    asset_copy = gr.Button("复制路径", size="sm", elem_id="asset_copy")
+                    gr.HTML('<div id="asset_copy_status" role="status" aria-live="polite"></div>')
+                    asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="例如：保留主体，把杯身改成蓝色",
+                                                        lines=2, elem_id="asset_revision_prompt")
+                    with gr.Row(elem_classes="asset-actions"):
+                        asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
+                        asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
+                    with gr.Accordion("删除产物", open=False):
+                        asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False)
+                        asset_del = gr.Button("删除所选产物", size="sm", variant="stop", elem_id="asset_del")
                 asset_msg = gr.Markdown("", elem_id="asset_msg")
             with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
+                gr.HTML('<div class="creation-heading"><div><span>YOUR WORKSPACE</span><h1>让想法，成为作品。</h1>'
+                        '<p>描述需求、生成图片，再将它变成 3D 模型。</p></div>'
+                        '<div class="creation-steps"><span>01 对话</span><i>→</i><span>02 出图</span><i>→</i><span>03 建模</span></div></div>')
                 # 首屏环境提示（缺模型/缺 ComfyUI 时把"该跑哪条命令"直接写在页面上）
                 try:
                     from backend import setup_hint as _setup_hint
