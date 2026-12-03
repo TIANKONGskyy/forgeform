@@ -8,7 +8,19 @@ def test_snapshot_maps_install_activity_without_disclosing_raw_data():
            'logs': ['Collecting torch>=2.0', 'Downloading https://secret.example/token',
                     'ERROR: ReadTimeout private-user-secret']}
     assert installation_snapshot(job) == {'stage': 'pytorch', 'state': 'running',
-                                          'package': 'torch', 'last_error': 'network_timeout'}
+                                          'package': 'torch', 'last_error': 'network_timeout', 'source': 'unknown'}
+
+
+def test_torch_source_and_new_idle_timeout_are_safe_codes():
+    from backend.diagnostic_summary import summarize_lines
+    line = '依赖安装连续 180 秒无输出且无可观察读写，已停止'
+    job = {'install_tasks': [{'key': 'environment', 'state': 'failed',
+                              'detail': '正在安装 PyTorch 与 NVIDIA 推理组件 · 阿里云镜像'}],
+           'logs': [line]}
+    result = installation_snapshot(job)
+    assert result['source'] == 'aliyun'
+    assert result['last_error'] == 'pip_idle_timeout'
+    assert summarize_lines([line])['pip_no_output'] == 1
 
 
 def test_receiver_accepts_both_versions_and_rejects_arbitrary_strings():

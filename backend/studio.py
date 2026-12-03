@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 PIP_IDLE_TIMEOUT = 600  # seconds with no output; ordinary long downloads may continue
+PIP_TORCH_IDLE_TIMEOUT = 180
 PIP_IDLE_NOTICE = 30
 
 _INSTALL_LOCK_STATE = threading.local()
@@ -365,6 +366,9 @@ class Studio:
         finished = threading.Event()
         idle_timeout = threading.Event()
         activity = [time.monotonic()]
+        idle_limit = (PIP_TORCH_IDLE_TIMEOUT if is_pip and
+                      any(re.match(r'^torch(?:vision)?(?:[=<>!~]|$)', str(x)) for x in argv[4:])
+                      else PIP_IDLE_TIMEOUT)
         pip_stage = next((t.get('detail', '') for t in self.job.get('install_tasks', [])
                           if t.get('key') == 'environment'), '')
         def watch_pip():
@@ -373,7 +377,7 @@ class Studio:
             last_heartbeat = started
             last_io = _process_io_bytes(proc)
             last_activity = activity[0]
-            while not finished.wait(min(10, max(.05, PIP_IDLE_TIMEOUT / 4))):
+            while not finished.wait(min(10, max(.05, idle_limit / 4))):
                 current_io = _process_io_bytes(proc)
                 if current_io is not None and last_io is not None and current_io > last_io:
                     activity[0] = time.monotonic()
@@ -387,7 +391,7 @@ class Studio:
                     elapsed = int(now - started)
                     self._task_detail('environment', f'{pip_stage or "正在安装依赖"} · 已运行 {elapsed} 秒，等待安装器反馈')
                     last_heartbeat = now
-                if idle >= PIP_IDLE_TIMEOUT:
+                if idle >= idle_limit:
                     idle_timeout.set()
                     self.log('依赖安装长时间没有输出，正在停止以便重试。')
                     self._stop_children([proc])
@@ -422,7 +426,7 @@ class Studio:
         if self.cancelled.is_set():
             raise RuntimeError('任务已取消，可重试续传')
         if idle_timeout.is_set():
-            raise RuntimeError('依赖安装连续 10 分钟无输出，已停止；请检查网络和安装日志后重试')
+            raise RuntimeError(f'依赖安装连续 {idle_limit} 秒无输出且无可观察读写，已停止；请检查网络和安装日志后重试')
         if code:
             raise RuntimeError(f'此步骤失败（退出码 {code}），请查看详细记录并重试')
 
@@ -730,8 +734,15 @@ class Studio:
                     #   pytorch 官方源常常 0 字节卡住。改成先钉版本走阿里云
                     #   pytorch-wheels 镜像，失败再回官方（见 backend/torch_install.py）。
                     from backend import torch_install as _torch
+                    def torch_log(message):
+                        if message.startswith('从阿里云 pytorch-wheels'):
+                            self._task_detail('environment', '正在安装 PyTorch 与 NVIDIA 推理组件 · 阿里云镜像')
+                        elif '官方源' in message:
+                            self._task_detail('environment', '正在安装 PyTorch 与 NVIDIA 推理组件 · PyTorch 官方源')
+                        self.log(message)
                     self._torch_source = _torch.install(
-                        self.python, self.command, self.log, extra_args=torch_options)
+                        self.python, self.command, torch_log, extra_args=torch_options,
+                        should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set())
                     self.log(f'PyTorch 来源：{self._torch_source}')
                     self._task_detail('environment', '正在安装图片模型依赖')
                     self._pip_install_with_fallback(['diffusers', 'transformers==5.14.1',

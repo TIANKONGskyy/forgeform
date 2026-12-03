@@ -139,7 +139,7 @@ def _pypi_index() -> str:
         return "https://mirrors.aliyun.com/pypi/simple"
 
 
-def install(python: str, command, log=print, extra_args=(), tag: str = "") -> str:
+def install(python: str, command, log=print, extra_args=(), tag: str = "", should_abort=None) -> str:
     """装 torch + torchvision；返回实际用的来源名。
 
     command：安装器的执行器（Studio.command），负责进度/取消/空闲看门狗；
@@ -159,20 +159,24 @@ def install(python: str, command, log=print, extra_args=(), tag: str = "") -> st
         argv = [python, '-m', 'pip', 'install',
                 f'torch=={torch_v}+{tag}', f'torchvision=={vision_v}+{tag}',
                 '--find-links', mirror, '--index-url', index,
-                '--timeout', '60', '--retries', '3', *extra,
+                '--timeout', '20', '--retries', '1', *extra,
                 '--trusted-host', _host(mirror), '--trusted-host', _host(index)]
         try:
             command([a for a in argv if a])
             return 'aliyun-pytorch-wheels'
         except RuntimeError as exc:
+            if should_abort and should_abort():
+                raise
             log(f'国内镜像没装成（{exc}），改用 PyTorch 官方源重试。')
             errors.append(str(exc))
     else:
         log(f'镜像目录里没找到 {cp} 的 {tag} 轮子，改用 PyTorch 官方源。')
 
     official = OFFICIAL.format(tag=tag)
+    if should_abort and should_abort():
+        raise RuntimeError('任务已取消，可重试续传')
     argv = [python, '-m', 'pip', 'install', 'torch', 'torchvision', *extra,
-            '--index-url', official, '--timeout', '60', '--retries', '3',
+            '--index-url', official, '--timeout', '20', '--retries', '1',
             '--trusted-host', _host(official)]
     try:
         command([a for a in argv if a])

@@ -83,6 +83,45 @@ def test_pip_output_can_be_silent_while_download_io_continues(tmp_path, monkeypa
     assert not stopped.is_set()
 
 
+def test_torch_download_active_io_is_not_killed_by_shorter_idle_limit(tmp_path, monkeypatch):
+    app = Studio(tmp_path)
+    stopped = threading.Event()
+    class Output:
+        def __iter__(self):
+            time.sleep(.45)
+            return iter([])
+    class Child:
+        stdout = Output()
+        def wait(self): return 0
+    monkeypatch.setattr(studio, 'PIP_TORCH_IDLE_TIMEOUT', .15)
+    monkeypatch.setattr(studio, '_process_io_bytes', lambda proc: time.monotonic())
+    monkeypatch.setattr(studio, '_pip_progress_mode', lambda *args: 'raw')
+    monkeypatch.setattr(studio.subprocess, 'Popen', lambda *a, **kw: Child())
+    monkeypatch.setattr(app, '_stop_children', lambda children: stopped.set())
+    app.command([sys.executable, '-m', 'pip', 'install', 'torch==2.6.0'])
+    assert not stopped.is_set()
+
+
+def test_silent_torch_download_stops_after_shorter_idle_limit(tmp_path, monkeypatch):
+    app = Studio(tmp_path)
+    stopped = threading.Event()
+    class Output:
+        def __iter__(self):
+            assert stopped.wait(3)
+            return iter([])
+    class Child:
+        stdout = Output()
+        def wait(self): return 1
+    monkeypatch.setattr(studio, 'PIP_TORCH_IDLE_TIMEOUT', .15)
+    monkeypatch.setattr(studio, '_process_io_bytes', lambda proc: None)
+    monkeypatch.setattr(studio, '_pip_progress_mode', lambda *args: 'raw')
+    monkeypatch.setattr(studio.subprocess, 'Popen', lambda *a, **kw: Child())
+    monkeypatch.setattr(app, '_stop_children', lambda children: stopped.set())
+    with pytest.raises(RuntimeError, match='无输出且无可观察读写'):
+        app.command([sys.executable, '-m', 'pip', 'install', 'torchvision==0.21'])
+    assert stopped.is_set()
+
+
 @pytest.mark.parametrize('help_text,expected', [
     ('  --progress-bar <progress_bar>\n     [on, off, raw] (default: on)\n  --other', 'raw'),
     ('  --progress-bar <progress_bar>\n     [on, off] (default: on)\n  --other', 'on'),

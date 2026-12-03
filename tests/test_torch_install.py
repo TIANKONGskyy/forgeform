@@ -69,7 +69,8 @@ def test_installs_pinned_versions_from_mirror(monkeypatch):
     assert 'torch==2.14.1+cu126' in argv and 'torchvision==0.29.1+cu126' in argv
     assert '--find-links' in argv and 'pytorch-wheels/cu126/' in ' '.join(argv)
     assert '--index-url' in argv and 'download.pytorch.org' not in ' '.join(argv)
-    assert '--timeout' in argv and '60' in argv
+    assert argv[argv.index('--timeout') + 1] == '20'
+    assert argv[argv.index('--retries') + 1] == '1'
 
 
 def test_falls_back_to_official_when_mirror_fails(monkeypatch):
@@ -99,6 +100,14 @@ def test_extra_args_reach_both_sources(monkeypatch):
     rec = Recorder(fail_first=1)
     torch_install.install('py.exe', rec, log=lambda *_: None, extra_args=['--force-reinstall'])
     assert all('--force-reinstall' in call for call in rec.calls)
+
+
+def test_cancelled_mirror_does_not_start_official(monkeypatch):
+    monkeypatch.setattr(torch_install, '_get', lambda url, timeout=25: SAMPLE)
+    rec = Recorder(fail_first=1)
+    with pytest.raises(RuntimeError):
+        torch_install.install('py.exe', rec, log=lambda *_: None, should_abort=lambda: True)
+    assert len(rec.calls) == 1
 
 
 def test_both_sources_failing_raises_with_reason(monkeypatch):

@@ -11,7 +11,7 @@ from pathlib import Path
 MAX_BYTES = 256 * 1024
 LOG_NAMES = ('studio-app.log', 'desktop-server.log', 'launcher.log', 'ollama-server.log')
 CONDITIONS = (
-    ('pip_no_output', re.compile(r'依赖安装.*(?:无新输出|长时间没有输出|连续 10 分钟)', re.I)),
+    ('pip_no_output', re.compile(r'依赖安装.*(?:无新输出|长时间没有输出|连续 10 分钟|连续 [\d.]+ 秒无输出)', re.I)),
     ('comfy_unreachable', re.compile(r'HTTPConnectionPool\(host=.127\.0\.0\.1., port=8188\).*?(?:10061|Failed to establish)', re.I)),
     ('comfy_invalid_directory', re.compile(r'ComfyUI.*(?:WinError 267|目录名称无效)', re.I)),
     ('model_request_404', re.compile(r'(?:HTTPError|HTTP Error) 404', re.I)),
@@ -38,10 +38,12 @@ def installation_snapshot(job):
     detail = str(env.get('detail') or '')
     stage = next((code for prefix, code in STAGES.items() if detail.startswith(prefix)), 'unknown')
     state = env.get('state') if env.get('state') in ('waiting','running','done','failed') else 'unknown'
+    source = ('aliyun' if stage == 'pytorch' and '阿里云镜像' in detail else
+              'official' if stage == 'pytorch' and 'PyTorch 官方源' in detail else 'unknown')
     package = ''
     error = ''
     patterns = (
-        ('pip_idle_timeout', r'依赖安装.*(?:连续 10 分钟|长时间没有输出)'),
+        ('pip_idle_timeout', r'依赖安装.*(?:连续 10 分钟|长时间没有输出|连续 [\d.]+ 秒无输出)'),
         ('network_timeout', r'(?i)timed out|readtimeout|connecttimeout'),
         ('network_connection', r'(?i)connection (?:refused|reset|aborted)|failed to establish a new connection'),
         ('dependency_resolution', r'(?i)resolutionimpossible|no matching distribution found|cannot install.*conflicting'),
@@ -61,7 +63,7 @@ def installation_snapshot(job):
             if re.search(pattern, line):
                 error = code
                 break
-    return {'stage': stage, 'state': state, 'package': package, 'last_error': error}
+    return {'stage': stage, 'state': state, 'package': package, 'last_error': error, 'source': source}
 
 
 def summarize_lines(lines) -> dict:

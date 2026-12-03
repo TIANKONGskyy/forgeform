@@ -45,11 +45,13 @@ def validate_report(data):
     result = {'format': fmt, 'version': version, 'files_checked': files, 'conditions': conditions}
     if fmt == 2:
         item = data['installation']
-        if not isinstance(item, dict) or set(item) != {'stage', 'state', 'package', 'last_error'}:
+        required = {'stage', 'state', 'package', 'last_error'}
+        if not isinstance(item, dict) or set(item) not in (required, required | {'source'}):
             raise ValueError('invalid installation fields')
         if (item['stage'] not in (*STAGES.values(), 'unknown') or
             item['state'] not in ('waiting', 'running', 'done', 'failed', 'unknown') or
-            item['package'] not in (*PACKAGES, '') or item['last_error'] not in (*ERRORS, '')):
+            item['package'] not in (*PACKAGES, '') or item['last_error'] not in (*ERRORS, '') or
+            item.get('source', 'unknown') not in ('aliyun', 'official', 'unknown')):
             raise ValueError('invalid installation values')
         result['installation'] = dict(item)
     return result
