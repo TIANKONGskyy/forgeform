@@ -30,7 +30,8 @@ $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
 ''', encoding='utf-8-sig')
     env = dict(os.environ, FF_TEST_TARGET=str(target), FF_TEST_DESKTOP=str(desktop), FF_TEST_INSTALL=str(install))
     result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
-                            env=env, capture_output=True, check=True)
+                            env=env, capture_output=True)
+    assert result.returncode == 0, result.stderr.decode('utf-8', errors='replace')
     data = json.loads(result.stdout.decode('utf-8-sig', errors='replace'))
     assert Path(data['path']).is_file()
     assert Path(data['target']) == target

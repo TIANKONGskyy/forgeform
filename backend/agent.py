@@ -625,10 +625,16 @@ def recent_turns(state: dict, n: int = 6) -> str:
     conv = state.get("conversation", []) or []
     out = []
     for e in conv[-n:]:
-        role = "用户" if e.get("role") == "user" else "AI"
-        txt = (e.get("content") or "").strip().replace("\n", " ")[:120]
-        if txt:
-            out.append(f"{role}: {txt}")
+        content = str(e.get("content") or "").strip().replace("\n", " ")[:120]
+        reply = str(e.get("ai_reply") or "").strip().replace("\n", " ")[:120]
+        if e.get("role") == "user":
+            if content:
+                out.append(f"用户: {content}")
+            if reply:
+                out.append(f"AI: {reply}")
+        else:
+            if reply or content:
+                out.append(f"AI: {reply or content}")
     return "\n".join(out) or "(无历史)"
 
 

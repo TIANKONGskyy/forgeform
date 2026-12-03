@@ -159,6 +159,7 @@ def _size_of(paths: list[Path]) -> float:
 
 
 def list_models() -> list[dict]:
+    from .model_info import display_name
     cfg = _cfg()
     rows: list[dict] = []
     for kind in ("image", "3d"):
@@ -171,7 +172,7 @@ def list_models() -> list[dict]:
             rows.append({
                 "key": key,
                 "kind": kind,
-                "name": slot.get("name") or key,
+                "name": display_name(key, slot),
                 "backend": slot.get("backend") or "",
                 "installed": bool(files) and not partial,
                 "incomplete": bool(partial),

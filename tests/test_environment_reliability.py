@@ -1,0 +1,78 @@
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from backend import studio
+from backend.backends.recommend import Download
+from backend.studio import Studio
+
+
+@pytest.mark.parametrize('version,vision,force', [('', '0.20.0+cpu', True),
+                                                   ('12.6', '0.20.0+cpu', True),
+                                                   ('12.6', '0.21.0+cu126', False)])
+def test_existing_torch_build_selects_gpu_repair(tmp_path, monkeypatch, version, vision, force):
+    app = Studio(tmp_path)
+    commands = []
+    monkeypatch.setattr(studio.subprocess, 'run', lambda *a, **k: SimpleNamespace(
+        returncode=0, stdout='CUDA_BUILD=' + version + '\nVISION_BUILD=' + vision + '\n'))
+    monkeypatch.setattr(app, 'command', commands.append)
+    app._install_prerequisites([Download('framework', 'pydeps', 'deps')])
+    install = next(c for c in commands if 'torch' in c)
+    assert ('--force-reinstall' in install) is force
+    assert studio.TORCH_INDEX in install
+    assert any('torch.ones(1, device="cuda")' in ' '.join(c) for c in commands)
+
+
+def test_inference_dependencies_retry_official_mirror_and_honor_cancel(tmp_path, monkeypatch):
+    app = Studio(tmp_path)
+    calls = []
+    monkeypatch.setattr(studio, 'PIP_ARGS', ['-i', 'https://mirror.invalid/simple'])
+    def command(argv):
+        calls.append(argv)
+        if 'https://mirror.invalid/simple' in argv:
+            raise RuntimeError('mirror unavailable')
+    monkeypatch.setattr(app, 'command', command)
+    app._pip_install_with_fallback(['diffusers'])
+    assert len(calls) == 2
+    assert 'https://pypi.org/simple' in calls[1]
+    calls.clear()
+    app.cancelled.set()
+    with pytest.raises(RuntimeError):
+        app._pip_install_with_fallback(['diffusers'])
+    assert len(calls) == 1
+
+
+def test_failed_environment_repair_clears_old_success_marker(tmp_path, monkeypatch):
+    app = Studio(tmp_path)
+    venv = tmp_path / '.venv'
+    venv.mkdir()
+    marker = venv / '.deps-ok'
+    marker.touch()
+    def command(argv):
+        raise RuntimeError('broken')
+    monkeypatch.setattr(app, 'command', command)
+    with pytest.raises(RuntimeError):
+        app.runtime_install()
+    assert not marker.exists()
+
+
+def test_pip_output_can_be_silent_while_download_io_continues(tmp_path, monkeypatch):
+    app = Studio(tmp_path)
+    stopped = threading.Event()
+    class Output:
+        def __iter__(self):
+            time.sleep(.5)
+            return iter([])
+    class Child:
+        stdout = Output()
+        def wait(self): return 0
+    child = Child()
+    monkeypatch.setattr(studio, 'PIP_IDLE_TIMEOUT', .2)
+    monkeypatch.setattr(studio, '_process_io_bytes', lambda proc: time.monotonic())
+    monkeypatch.setattr(studio.subprocess, 'Popen', lambda *a, **kw: child)
+    monkeypatch.setattr(app, '_stop_children', lambda children: stopped.set())
+    app.command([sys.executable, '-m', 'pip', 'install', 'package'])
+    assert not stopped.is_set()

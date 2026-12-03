@@ -35,7 +35,7 @@ def test_sidebar_escapes_user_and_model_text_and_encodes_file_url(tmp_path, monk
     rendered = sidebar.build_sidebar({
         'folder': '<script>x</script>',
         'phase': '<bad>',
-        'auto_params': {'style': '<b>wood</b>', 'color': 'red & blue', 'model': '"evil"'},
+        'auto_params': {'style': '<b>wood</b>', 'color': 'red & blue "evil"'},
         'selected': str(image),
     })
     assert '<script>' not in rendered and '&lt;script&gt;' in rendered

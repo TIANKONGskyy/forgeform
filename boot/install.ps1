@@ -211,6 +211,7 @@ function New-Shortcut([string]$target, [string]$lnkDir, [string]$name, [string]$
         $sc.Save()
         return $lnk
     } catch {
+        [Console]::Error.WriteLine("创建快捷方式失败: $($_.Exception.Message)")
         return $null
     }
 }

@@ -186,6 +186,35 @@ THEME_JS = r"""() => {
       if (event.source === window.parent && event.data && event.data.type === 'forgeform-theme') setTheme(event.data.theme);
     });
   }
+  if (!window.__forgeCopyBound) {
+    window.__forgeCopyBound = true;
+    const copyArtifactPath = async () => {
+      const input = document.querySelector('#asset_path textarea, #asset_path input');
+      const status = document.getElementById('asset_copy_status');
+      const path = input && input.value;
+      if (!path) { if (status) status.textContent = '请先选择产物'; return; }
+      try {
+        if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(path);
+        else {
+          const field = document.createElement('textarea');
+          field.value = path; field.style.position = 'fixed'; field.style.opacity = '0';
+          document.body.appendChild(field); field.select();
+          const copied = document.execCommand('copy'); field.remove();
+          if (!copied) throw new Error('clipboard unavailable');
+        }
+        if (status) status.textContent = '已复制产物路径';
+      } catch (_) { if (status) status.textContent = '复制失败，请手动选择路径复制'; }
+    };
+    document.addEventListener('click', event => {
+      if (event.target.closest('#asset_copy')) { event.preventDefault(); copyArtifactPath(); }
+    });
+    document.addEventListener('keydown', event => {
+      if (event.ctrlKey && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'c') {
+        const button = document.querySelector('#asset_copy_file');
+        if (button && !button.disabled) { event.preventDefault(); button.click(); }
+      }
+    });
+  }
 }"""
 
 
@@ -798,6 +827,8 @@ def build():
         asset_preview = C["asset_preview"]
         asset_refresh = C["asset_refresh"]
         asset_open = C["asset_open"]
+        asset_path = C["asset_path"]
+        asset_copy_file = C["asset_copy_file"]
         asset_del = C["asset_del"]
         asset_ref = C["asset_ref"]
         asset_rev = C["asset_rev"]
@@ -855,10 +886,15 @@ def build():
         model_3d_dd.change(fn=on_model_change, inputs=[img_model_dd, model_3d_dd, state],
                        outputs=[state, sidebar])
 
+        def _asset_refresh():
+            return asset_ui.sidebar_html(), gr.update(choices=asset_ui.choices())
+
         send.click(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
-            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer])
+            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
+            _asset_refresh, outputs=[asset_side, asset_pick])
         msg.submit(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
-            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer])
+            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
+            _asset_refresh, outputs=[asset_side, asset_pick])
 
         # 上传参考图：直接进"已选图"状态（phase=selecting）→ 点生成建模就按它建模
         ref_up.upload(fn=on_reference_uploaded, inputs=[ref_up, state],
@@ -866,7 +902,7 @@ def build():
 
         # 上传图片 + 提示词 → 改图；不自动建模
         btn_edit_submit.click(fn=on_upload_and_edit, inputs=[ref_up, edit_prompt, state],
-                              outputs=[state] + ui_outputs)
+                              outputs=[state] + ui_outputs).then(_asset_refresh, outputs=[asset_side, asset_pick])
 
         # 2026-09-25：去掉了「🌐 联网找」入口（界面精简）——
         # 想联网找就点 🖼 上传按钮旁边的"联网找"提示（todo）。
@@ -877,7 +913,8 @@ def build():
 
         # 「自动继续」心跳接线：outputs = state + 11 个 UI + timer（timer 让心跳能关自己）。
         # 布防方（on_submit / on_btn_generate）负责把它打开，所以那两个事件也要带 timer 输出。
-        auto_timer.tick(fn=on_autopilot_tick, inputs=[state], outputs=[state] + ui_outputs + [auto_timer])
+        auto_timer.tick(fn=on_autopilot_tick, inputs=[state], outputs=[state] + ui_outputs + [auto_timer]).then(
+            _asset_refresh, outputs=[asset_side, asset_pick])
 
         # 用户一开始打字就取消「自动继续」（"5 秒内没有输入修改需求"里的"输入"）
         # trigger_mode="always_last"：打字停下后才发一次（每次按键都发会让界面一直闪 ✗）
@@ -887,24 +924,24 @@ def build():
         btn_refine.click(fn=on_btn_refine, inputs=[state], outputs=[state] + ui_outputs)
         # generator 事件：outputs 需含 state + 所有 UI
         btn_gen.click(fn=on_btn_generate, inputs=[state], outputs=[state] + ui_outputs).then(
-            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer])   # 生图后会布防
+            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
+            _asset_refresh, outputs=[asset_side, asset_pick])
         btn_edit.click(fn=on_btn_edit, inputs=[state], outputs=[state] + ui_outputs)
         btn_model.click(fn=on_btn_model, inputs=[state], outputs=[state] + ui_outputs).then(
-            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer])   # 已取消 → 心跳关掉
-        btn_stl.click(fn=on_btn_export_stl, inputs=[state], outputs=[state] + ui_outputs)
+            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
+            _asset_refresh, outputs=[asset_side, asset_pick])
+        btn_stl.click(fn=on_btn_export_stl, inputs=[state], outputs=[state] + ui_outputs).then(
+            _asset_refresh, outputs=[asset_side, asset_pick])
         btn_new.click(fn=on_btn_new, inputs=[state], outputs=[state] + ui_outputs)
         btn_new_top.click(fn=on_btn_new, inputs=[state], outputs=[state] + ui_outputs)
 
         # ── 产物库：刷新 / 打开 ─────────────────────────────
-        def _asset_refresh():
-            return asset_ui.sidebar_html(), gr.update(choices=asset_ui.choices())
-
         def _asset_open(path):
             if not path or not Path(path).is_file():
                 return gr.update(), gr.update(), "请先选择存在的产物。"
             suffix = Path(path).suffix.lower()
             if suffix in (".png", ".jpg", ".jpeg", ".webp"):
-                return gr.update(), gr.update(value=path, visible=True), "图片已打开。"
+                return gr.update(value=None, visible=False), gr.update(value=path, visible=True), "图片已打开。"
             if suffix == ".glb":
                 return gr.update(value=path, visible=True), gr.update(value=None, visible=False), "模型已打开。"
             return gr.update(), gr.update(), "当前界面不能预览此文件类型。"
@@ -913,6 +950,8 @@ def build():
                             api_name="asset_refresh")
         asset_open.click(_asset_open, inputs=[asset_pick], outputs=[viewer, asset_preview, asset_msg],
                          api_name="asset_open")
+        asset_pick.change(lambda path: path or "", inputs=[asset_pick], outputs=[asset_path],
+                          api_name=False)
 
 
         # Keep management events inside the Blocks context so controls really work.
@@ -926,6 +965,15 @@ def build():
                 if asset_store.absolute(row).resolve() == target:
                     return row["id"]
             return ""
+
+        def _copy_asset(path):
+            from backend.asset_clipboard import copy_registered_file
+            try:
+                return copy_registered_file(_asset_id(path))
+            except Exception as exc:
+                return f"复制失败：{exc}"
+
+        asset_copy_file.click(_copy_asset, inputs=[asset_pick], outputs=[asset_msg], api_name=False)
 
         def _delete_asset(path, confirmed):
             if not confirmed:

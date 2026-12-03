@@ -39,7 +39,7 @@ VENDORS: dict[str, dict] = {
     "flux_klein": {
         "vendor": "Black Forest Labs",
         "family": "FLUX.2 Klein",
-        "arch": "DiT (9B) + Qwen3 文本编码",
+        "arch": "DiT + Qwen3 文本编码",
         "license": "FLUX.2 Klein 非商用",
         "note": "8 步，速度与细节平衡；细节比 Z-Image 好一档",
     },
@@ -59,8 +59,8 @@ VENDORS: dict[str, dict] = {
     },
     "qwen21_ref": {
         "vendor": "Alibaba Qwen",
-        "family": "Qwen-Image 2.1",
-        "arch": "DiT + Qwen3-VL-8B 视觉文本编码（参考图条件）",
+        "family": "Qwen-Image",
+        "arch": "DiT + 视觉文本编码（参考图条件）",
         "license": "Qwen License",
         "note": "能读参考图；int8_convrot 是 Kijai 的旋转变换量化",
     },
@@ -120,6 +120,19 @@ _QUANT_PATTERNS = [
     (r"fp8", "FP8（8 bit 浮点）"),
     (r"fp32", "FP32（全精度）"),
 ]
+
+
+def display_name(key: str, cfg_model: dict) -> str:
+    """Describe configured weights, including older configurations with stale labels."""
+    cfg_model = cfg_model or {}
+    name = str(cfg_model.get("name") or key)
+    checkpoint = str(cfg_model.get("checkpoint") or "")
+    filename = checkpoint.replace("\\", "/").rsplit("/", 1)[-1]
+    if key == "flux_klein" and "klein-4b" in filename.lower():
+        name = "FLUX.2 Klein 4B"
+    elif key == "qwen21_ref" and filename.lower() == "qwen_image_fp8_hq.safetensors":
+        name = "Qwen-Image FP8"
+    return f"{name} · {filename}" if filename else name
 
 
 def quant_of(checkpoint: str) -> str:
@@ -393,7 +406,7 @@ def describe(model_key: str, cfg_model: dict, global_mode: str = "",
         "arch": meta.get("arch", ""),
         "license": meta.get("license", ""),
         "note": meta.get("note", ""),
-        "params": param_count(cfg_model.get("name", ""), ckpt),
+        "params": param_count(display_name(model_key, cfg_model), ckpt),
         "quant": quant_of(ckpt),
         "checkpoint": ckpt,
         "backend": backend_of(cfg_model, global_mode),

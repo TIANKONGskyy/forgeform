@@ -160,7 +160,7 @@ async function poll(){try{const s=await api('status'),j=s.job;window.connectionE
   try{if(launchPending&&!s.ready){const el=document.querySelector('#create-empty p');if(el)el.textContent='创作空间正在启动（约 10-20 秒，首次加载更久）…'}}catch(_){}
   await syncWorkspace(s);renderScan(s.snapshot);$('top-status').textContent=jobBusy?(j.status==='cancelling'?'正在取消，等待任务退出':j.label):s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle'&&!s.install_session;$('pause').hidden=j.status!=='running'||j.kind!=='install';$('resume').hidden=jobBusy||!s.install_session;if(j.status==='idle'&&s.install_session){j.label='上次安装中断，可继续安装';}$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',cancelling:'正在取消，等待任务退出',pausing:'正在暂停，等待任务退出',paused:'已暂停',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=!jobBusy;$('cancel').disabled=j.status!=='running';$('cancel').textContent=j.status==='cancelling'?'正在取消…':'取消任务';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=jobBusy?'正在处理，详细记录会持续更新。':''}
 // 下载中的文件级进度：只显示"第几步"时，30 GB 的模型看着像卡死
-if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;if(lastAction?.name==='update'&&j.status==='done'){versionAvailable=false;$('version-update').disabled=true;$('version-message').textContent='更新完成，请关闭并重新打开铸想。';}renderInstallTasks(j);renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
+if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;if(lastAction?.name==='update'&&j.status==='done'){versionAvailable=false;versionRestartPending=true;$('update-badge').hidden=true;$('version-update').disabled=true;$('version-message').textContent='更新完成，请关闭并重新打开铸想。';}renderInstallTasks(j);renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
 poll();setInterval(poll,1500);
 
 // ── 删除：单模型 / 整个铸想 ──
@@ -334,16 +334,31 @@ function hwStop() {
 
 hwStart();   // 首屏就是 overview，直接开监控（必须在 const HW 之后，否则 TDZ）
 
-let versionAvailable=false;
-$('version-check')?.addEventListener('click',async()=>{
-  const btn=$('version-check'), msg=$('version-message'); btn.disabled=true; versionAvailable=false; $('version-update').disabled=true;
-  msg.textContent='正在检查版本…';
-  try{const r=await api('version'); $('version-current').textContent='v'+(r.current||'未知');
-    if(!r.ok){msg.textContent='检查失败：'+(r.error||'请检查网络后重试'); return;}
-    versionAvailable=!!r.newer; $('version-update').disabled=!versionAvailable||jobBusy;
+let versionAvailable=false,versionChecking=false,versionRestartPending=false;
+async function checkVersion(manual=false){
+  if(versionChecking||versionRestartPending)return;
+  versionChecking=true;
+  const btn=$('version-check'), msg=$('version-message'), badge=$('update-badge');
+  btn.disabled=true;
+  if(manual)msg.textContent='正在检查版本…';
+  try{
+    const r=await api('version');
+    if(versionRestartPending)return;
+    if(!r.ok)throw Error(r.error||'请检查网络后重试');
+    $('version-current').textContent='v'+(r.current||'未知');
+    versionAvailable=!!r.newer;
+    badge.hidden=!versionAvailable;
+    badge.title=versionAvailable?'发现新版本 v'+r.latest:'';
+    $('version-update').disabled=!versionAvailable||jobBusy;
     msg.textContent=versionAvailable?'发现新版本 v'+r.latest+'，可以点击更新。':'已经是最新版本 v'+r.current+'。';
-  }catch(e){msg.textContent='检查失败：'+e.message;}finally{btn.disabled=false;}
-});
+  }catch(e){if(manual)msg.textContent='检查失败：'+e.message;}
+  finally{versionChecking=false;btn.disabled=false;}
+}
+$('version-check')?.addEventListener('click',()=>checkVersion(true));
+// Background checks never delay startup or install. Network failures are silent.
+setTimeout(()=>checkVersion(false),1200);
+setInterval(()=>checkVersion(false),6*60*60*1000);
+window.addEventListener('online',()=>checkVersion(false));
 $('version-update')?.addEventListener('click',async()=>{
   if(!versionAvailable||jobBusy)return;
   $('version-message').textContent='正在更新，请查看下方任务记录。';

@@ -104,6 +104,33 @@ PIP_ARGS = _pick_pip_args()
 TORCH_INDEX = "https://download.pytorch.org/whl/cu126"
 
 
+def _process_io_bytes(proc):
+    """Count process I/O even when pip emits no progress on a redirected pipe."""
+    try:
+        if os.name == 'nt':
+            import ctypes
+            from ctypes import wintypes
+            class IoCounters(ctypes.Structure):
+                _fields_ = [(name, ctypes.c_ulonglong) for name in (
+                    'ReadOperationCount', 'WriteOperationCount', 'OtherOperationCount',
+                    'ReadTransferCount', 'WriteTransferCount', 'OtherTransferCount')]
+            query = ctypes.windll.kernel32.GetProcessIoCounters
+            query.argtypes = [wintypes.HANDLE, ctypes.POINTER(IoCounters)]
+            query.restype = wintypes.BOOL
+            counters = IoCounters()
+            if query(int(proc._handle), ctypes.byref(counters)):
+                return counters.ReadTransferCount + counters.WriteTransferCount + counters.OtherTransferCount
+        else:
+            fields = {}
+            for line in Path(f'/proc/{proc.pid}/io').read_text().splitlines():
+                key, value = line.split(':', 1)
+                fields[key] = int(value.strip())
+            return fields.get('rchar', 0) + fields.get('wchar', 0)
+    except (AttributeError, OSError, ValueError, TypeError):
+        pass
+    return None
+
+
 def merge(dst, patch):
     for key, value in patch.items():
         if isinstance(value, dict) and isinstance(dst.get(key), dict):
@@ -286,7 +313,12 @@ class Studio:
         is_pip = len(argv) >= 4 and argv[1:3] == ['-m', 'pip'] and argv[3] == 'install'
         def watch_pip():
             last_notice = 0
+            last_io = _process_io_bytes(proc)
             while not finished.wait(min(10, max(.05, PIP_IDLE_TIMEOUT / 4))):
+                current_io = _process_io_bytes(proc)
+                if current_io is not None and last_io is not None and current_io > last_io:
+                    activity[0] = time.monotonic()
+                last_io = current_io
                 idle = time.monotonic() - activity[0]
                 if idle >= PIP_IDLE_TIMEOUT:
                     idle_timeout.set()
@@ -559,6 +591,8 @@ class Studio:
     @_exclusive_install
     def runtime_install(self):
         venv = self.root / '.venv'
+        # A failed repair must never leave an old success marker behind.
+        (venv / '.deps-ok').unlink(missing_ok=True)
         if not (venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')).exists():
             self._task_detail('environment', '正在创建 Python 运行环境')
             self.command([sys.executable, '-m', 'venv', str(venv)])
@@ -593,13 +627,33 @@ class Studio:
                             raise RuntimeError('Ollama 运行时安装未完成，请检查日志后重试')
                 elif item.plugin_id == 'pydeps':
                     self._task_detail('environment', '正在安装 PyTorch 与 NVIDIA 推理组件')
-                    self.command([self.python, '-m', 'pip', 'install', 'torch', 'torchvision',
+                    # pip considers an existing CPU-only torch to satisfy the
+                    # requirement, even when the CUDA wheel index is selected.
+                    # Replace it deliberately; otherwise the final GPU check fails.
+                    torch_options = []
+                    try:
+                        probe = subprocess.run([self.python, '-c',
+                            'import torch; import importlib.metadata as m\n'
+                            'print("CUDA_BUILD=" + str(torch.version.cuda or ""))\n'
+                            'try: print("VISION_BUILD=" + m.version("torchvision"))\n'
+                            'except m.PackageNotFoundError: pass'],
+                            cwd=self.root, env=dict(os.environ, PYTHONPATH='', PYTHONUTF8='1'),
+                            capture_output=True, text=True, encoding='utf-8', errors='replace',
+                            timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                        if getattr(probe, 'returncode', 1) == 0 and 'CUDA_BUILD=' in probe.stdout:
+                            build = (probe.stdout.split('CUDA_BUILD=', 1)[1].splitlines() or [''])[0].strip()
+                            vision = probe.stdout.partition('VISION_BUILD=')[2].splitlines()
+                            if not build or (vision and '+cpu' in vision[0].lower()):
+                                torch_options = ['--force-reinstall']
+                                self.log('检测到 CPU 版 PyTorch 组件，正在更换为 NVIDIA CUDA 版。')
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                    self.command([self.python, '-m', 'pip', 'install', 'torch', 'torchvision', *torch_options,
                                   '--index-url', TORCH_INDEX, '--timeout', '30', '--retries', '2',
                                   '--trusted-host', 'download.pytorch.org'])
                     self._task_detail('environment', '正在安装图片模型依赖')
-                    self.command([self.python, '-m', 'pip', 'install', 'diffusers', 'transformers==5.14.1',
-                                  'accelerate', 'safetensors', 'sentencepiece',
-                                  *PIP_ARGS])
+                    self._pip_install_with_fallback(['diffusers', 'transformers==5.14.1',
+                                                     'accelerate', 'safetensors', 'sentencepiece'])
                     # 2026-11-13: GitHub direct often stalls at 0 bytes in China (laptop users
                     # reported "stuck forever"). gh-proxy returns 200 in testing; fall back
                     # to direct only if the proxy fails.
@@ -616,14 +670,31 @@ class Studio:
                     # The upstream package can change transitive dependencies. Restore
                     # the DINOv2 implementation verified with Hunyuan3D 2mini.
                     self._task_detail('environment', '正在确认模型依赖版本')
-                    self.command([self.python, '-m', 'pip', 'install', 'transformers==5.14.1', *PIP_ARGS])
+                    self._pip_install_with_fallback(['transformers==5.14.1'])
                     self._task_detail('environment', '正在验证 CUDA 与建模组件')
-                    self.command([self.python, '-c', 'import torch; from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline; assert torch.cuda.is_available(), "CUDA 不可用，请检查显卡驱动"'])
+                    self.command([self.python, '-c',
+                        'import torch, torchvision; '
+                        'from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline; '
+                        'assert torch.version.cuda and torch.cuda.is_available(), "CUDA 不可用，请检查 NVIDIA 显卡驱动和 PyTorch 版本"; '
+                        'x=torch.ones(1, device="cuda"); assert x.is_cuda; '
+                        'print("CUDA 运算验证通过：" + torch.cuda.get_device_name(0), flush=True)'])
                 else:
                     raise ValueError('不支持的框架安装步骤：' + item.plugin_id)
             elif item.kind == 'llm':
                 exe = self._ensure_ollama()
                 self.command([exe, 'pull', item.repo])
+
+    def _pip_install_with_fallback(self, packages):
+        """Retry dependency resolution against PyPI when the selected mirror fails."""
+        cmd = [self.python, '-m', 'pip', 'install', *packages]
+        try:
+            self.command([*cmd, *PIP_ARGS])
+        except RuntimeError:
+            if self.cancelled.is_set() or self.install_abort.is_set():
+                raise
+            self.log('推理依赖镜像安装失败，正在使用 PyPI 官方源重试。')
+            self.command([*cmd, '--index-url', 'https://pypi.org/simple',
+                          '--timeout', '30', '--retries', '2'])
 
     def _find_ollama(self):
         candidates = [str(self.root / 'runtime' / 'ollama' / 'ollama.exe'), shutil.which('ollama')]

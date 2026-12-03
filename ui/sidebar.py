@@ -57,7 +57,6 @@ def build_sidebar(state: dict) -> str:
             f'<div class="kv"><span class="k">风格</span><span class="v">{_escape(params.get("style", "—"))}</span></div>'
             f'<div class="kv"><span class="k">尺寸</span><span class="v">{size_txt}</span></div>'
             f'<div class="kv"><span class="k">颜色</span><span class="v">{_escape(params.get("color", "—"))}</span></div>'
-            f'<div class="kv"><span class="k">生图模型</span><span class="v">{_escape(params.get("model", "—"))}</span></div>'
             '</div>'
         )
 
@@ -170,8 +169,9 @@ def build_sidebar(state: dict) -> str:
         _3d_key = state.get("model_3d") or _active.get("3d") or ((_cfg.get("stages") or {}).get("3d") or {}).get("default_model", "")
         _img_m = ((_cfg.get("models") or {}).get("image") or {}).get(_img_key) or {}
         _3d_m = ((_cfg.get("models") or {}).get("3d") or {}).get(_3d_key) or {}
-        _img_name = _img_m.get("name") or _img_key or "—"
-        _3d_name = _3d_m.get("name") or _3d_key or "—"
+        from backend.model_info import display_name
+        _img_name = display_name(_img_key, _img_m) or "—"
+        _3d_name = display_name(_3d_key, _3d_m) or "—"
         _oct = _3d_m.get("octree_resolution") or _3d_m.get("octree") or "—"
         _guid = _3d_m.get("guidance_scale") or "—"
         _stp = _3d_m.get("steps") or "—"

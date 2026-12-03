@@ -675,6 +675,7 @@ class ConversationManager:
         # 扩写（要模型）→ 让出显存 → ComfyUI 生成 → 后台回热（见 _free_tuned_for_gpu_work）
         reply_parts = [pl["reply"]] if pl["reply"] else []
         images, last = [], None
+        preview_glb, preview_folder = None, None
         acting = False
         # 这一轮是不是"在描述要做的东西"（决定要不要自动出图）
         # 只认 set_requirement：纯咨询(answer)、问问题、改参数都不算，
@@ -770,11 +771,20 @@ class ConversationManager:
                         images += gi.get("images", []) or []
                         if gi.get("reply"):
                             reply_parts.append(gi["reply"])
-                    if not st.get("selected") and st.get("candidates"):
-                        self._do_select_image(st, 0)
+                    if not st.get("selected") or not Path(st["selected"]).is_file():
+                        for idx, candidate in enumerate(st.get("candidates") or []):
+                            if candidate and Path(candidate).is_file():
+                                self._do_select_image(st, idx)
+                                break
+                if not st.get("selected") or not Path(st["selected"]).is_file():
+                    reply_parts.append("没有可用的参考图片，已停止建模；请先生成或选择图片后重试。")
+                    continue
                 if a.get("model"):
                     st["auto_params"]["model_3d"] = a["model"]
                 last = self._do_generate_3d(st)
+                if last.get("glb"):
+                    preview_glb = last["glb"]
+                    preview_folder = (last.get("project") or st).get("folder")
                 images += last.get("images", []) or []
                 if last.get("reply"):
                     reply_parts.append(last["reply"])
@@ -790,13 +800,18 @@ class ConversationManager:
                         reply_parts.append(last["reply"])
 
             elif name == "new_conversation":
-                last = {"project": self.new_project(), "reply": "", "images": []}
+                st = self.new_project()
+                self.current_project = st
+                images, preview_glb, preview_folder = [], None, None
+                last = {"project": st, "reply": "", "images": []}
                 reply_parts.append("已新建对话组，可以开始下一个了。")
 
             elif name == "switch_conversation":
                 if a.get("folder"):
-                    last = {"project": self.switch_project(a["folder"]), "reply": "",
-                            "images": []}
+                    st = self.switch_project(a["folder"])
+                    self.current_project = st
+                    images, preview_glb, preview_folder = [], None, None
+                    last = {"project": st, "reply": "", "images": []}
 
             elif name == "open_bambu":
                 if not st.get("stl_path"):
@@ -846,10 +861,12 @@ class ConversationManager:
         if not reply:
             reply = "好的。" if not acting else "已执行。"
         self._append_conversation(final_state, "user", text, reply, images=images)
+        pm.save_project(final_state)
         return {
             "project": final_state,
             "reply": reply,
             "images": images,
+            "glb": preview_glb if final_state.get("folder") == preview_folder else None,
             "understanding": pl["understanding"],
             # 模型真实的推理结论（UI 展示"🧠 思考"，让思考深度可见）
             "thinking": pl.get("thinking", ""),

@@ -59,6 +59,11 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                          label="选择产物", show_label=True,
                                          container=True, elem_id="asset_pick")
                 gr.Markdown("在下方选择产物后，可打开、引用或修改。", elem_classes="asset-help")
+                asset_path = gr.Textbox(label="产物路径", interactive=False, visible=True,
+                                        elem_id="asset_path", value="")
+                asset_copy_file = gr.Button("复制文件 · Ctrl+Shift+C", size="sm", elem_id="asset_copy_file")
+                asset_copy = gr.Button("复制路径", size="sm", elem_id="asset_copy")
+                gr.HTML('<div id="asset_copy_status" role="status" aria-live="polite"></div>')
                 asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
                                          elem_id="asset_preview")
                 with gr.Row(elem_classes="asset-actions"):
@@ -161,11 +166,12 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 _img_choices, _3d_choices = [], []
                 _img_def, _3d_def = "", ""
                 try:
+                    from backend.model_info import display_name
                     _c = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
                     for _k, _v in ((_c.get("models") or {}).get("image") or {}).items():
-                        _img_choices.append((_v.get("name") or _k, _k))
+                        _img_choices.append((display_name(_k, _v), _k))
                     for _k, _v in ((_c.get("models") or {}).get("3d") or {}).items():
-                        _3d_choices.append((_v.get("name") or _k, _k))
+                        _3d_choices.append((display_name(_k, _v), _k))
                     _img_def = ((_c.get("stages") or {}).get("image") or {}).get("default_model", "")
                     _3d_def = ((_c.get("stages") or {}).get("3d") or {}).get("default_model", "")
                     # 2026-11-28：模型管理里"设为默认"写 models.active，启动优先用它

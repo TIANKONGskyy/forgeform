@@ -19,3 +19,21 @@
 }
 #new_project_top { white-space:nowrap!important; min-width:112px!important; }
 #chatbox,#asset_pick,#workspace_details { scroll-margin-top:64px; }
+
+/* Creation workspace shares the workbench's quiet slate and mint palette. */
+body { --ff-accent:#9ce4da; --ff-accent-2:#78bcb5; --ff-muted:#a4b2c6; }
+body[data-ff-theme="light"] { --ff-accent:#267f76; --ff-accent-2:#338d84; --ff-muted:#607286; }
+body::before { opacity:.42!important; }
+body::after { opacity:.12!important; }
+.workspace-jumps { gap:6px; }
+.workspace-jumps a { padding:7px 12px; background:var(--ff-panel); color:var(--ff-text-2)!important; }
+.asset-col,.side-col { box-shadow:none!important; border-radius:16px!important; }
+.chat-col { gap:12px!important; }
+#chatbox { border:1px solid var(--ff-line)!important; border-radius:16px!important; }
+#asset_path { margin-top:2px!important; }
+.asset-col .ast-list { max-height:200px!important; }
+#asset_path input,#asset_path textarea { font-size:11px!important; color:var(--ff-text-2)!important; }
+#asset_copy,#asset_copy_file { width:100%!important; min-height:34px!important; font-size:12px!important; }
+#asset_copy_status { color:var(--ff-accent); font-size:12px; min-height:1.3em; }
+.reference-panel { background:var(--ff-panel)!important; border:1px solid var(--ff-line)!important; border-radius:14px!important; }
+#img_model_dd input,#model_3d_dd input { text-overflow:ellipsis; }
