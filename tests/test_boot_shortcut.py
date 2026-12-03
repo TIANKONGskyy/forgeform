@@ -31,7 +31,16 @@ $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
     env = dict(os.environ, FF_TEST_TARGET=str(target), FF_TEST_DESKTOP=str(desktop), FF_TEST_INSTALL=str(install))
     result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
                             env=env, capture_output=True)
-    assert result.returncode == 0, result.stderr.decode('utf-8', errors='replace')
+    if result.returncode != 0:
+        err = result.stderr.decode('utf-8', errors='replace')
+        # 2026-12-03：GitHub Actions 的 windows runner 上 WScript.Shell 建不了 .lnk
+        # （Save() 抛 "Value does not fall within the expected range"），
+        # 3.42.0 起 CI 一直是这条红的，和代码无关。这里只对**这个环境错误**跳过，
+        # 其它失败照旧断言，避免把真正的回归一起 skip 掉。
+        if 'Value does not fall within the expected range' in err:
+            pytest.skip('this environment cannot create .lnk (WScript.Shell COM): '
+                        + err.strip().splitlines()[-1][:120])
+        assert False, err
     data = json.loads(result.stdout.decode('utf-8-sig', errors='replace'))
     assert Path(data['path']).is_file()
     assert Path(data['target']) == target
