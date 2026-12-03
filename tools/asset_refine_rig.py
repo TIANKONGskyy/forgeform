@@ -121,6 +121,14 @@ def _run_riganything(mesh: Path, out_dir: Path, result: dict) -> dict:
     script = _resolve("rig/run_riganything.py")
     if script is None:
         return {**result, "error": f"缺 {script}（RigAnything 研究环境未部署）"}
+    required = {
+        "RigAnything 源码": script.parent / "third_party" / "RigAnything" / "inference.py",
+        "RigAnything 权重": script.parent / "models" / "riganything_ckpt.pt",
+        "RigAnything 配置": script.parent / "models" / "config.yaml",
+    }
+    missing = [f"{label}（{path}）" for label, path in required.items() if not path.is_file()]
+    if missing:
+        return {**result, "error": "RigAnything 环境未准备好，缺少：" + "；".join(missing)}
     import trimesh
     faces = 0
     try:
@@ -182,7 +190,7 @@ def rig(mesh: Path, out_dir: Path, *, tier: str = "auto",
     else:
         result.update({"ok": False, "error": "模板绑定没有产出 GLB", "log": log[-2000:]})
 
-    if not result["ok"] and (use_riganything or tier == "auto"):
+    if not result["ok"] and tier == "auto":
         ra = RESEARCH / "rig" / "run_riganything.py"
         if ra.exists():
             result["note"] = "模板失败，RigAnything 需手动跑（显存 4.7 GB）：" + str(ra)

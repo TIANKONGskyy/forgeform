@@ -158,7 +158,11 @@ def do_paint(mesh_path, image_path, quality, progress=None):
     if r.get("ok"):
         return r["out"], (f"✓ 上色完成 {r['seconds']:.0f}s · 贴图 {r['textures']} 张 · "
                           f"峰值 {r['peak_vram_mib']} MiB")
-    return None, f"✗ 上色失败：{r.get('error') or r.get('problems')}"
+    detail = r.get('error') or '未知错误'
+    problems = r.get('problems') or []
+    if problems:
+        detail += '：' + '；'.join(str(problem) for problem in problems)
+    return None, f"✗ 上色失败：{detail}"
 
 
 def do_refine(image_path, mesh_path, steps, progress=None):
