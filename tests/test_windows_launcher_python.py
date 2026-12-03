@@ -68,3 +68,27 @@ def test_start_window_does_not_wait_for_network_update():
     assert '--auto-update' not in gui
     assert '$window.Add_ContentRendered' in gui
     assert '--quiet --no-update' in start
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows PowerShell launcher')
+def test_prepared_desktop_starts_without_network_or_system_python(tmp_path):
+    import shutil
+    root = Path(__file__).resolve().parents[1]
+    shutil.copy2(root / 'start.ps1', tmp_path / 'start.ps1')
+    fake = tmp_path / '.desktop-venv' / 'Scripts' / 'python.exe'
+    fake.parent.mkdir(parents=True)
+    (tmp_path / 'tools').mkdir()
+    (tmp_path / 'tools' / 'studio.py').touch()
+    build = tmp_path / 'build.ps1'
+    build.write_text(r'''$src = 'public class Program { public static int Main(string[] args) { if (args.Length > 0 && args[0] == "-c") return 0; System.Console.WriteLine("DESKTOP_STARTED"); return 0; } }'
+Add-Type -TypeDefinition $src -OutputAssembly $env:FF_TEST_FAKE -OutputType ConsoleApplication
+''', encoding='utf-8-sig')
+    env = dict(os.environ, FF_TEST_FAKE=str(fake), HTTP_PROXY='http://127.0.0.1:9',
+               HTTPS_PROXY='http://127.0.0.1:9')
+    subprocess.run(['powershell', '-NoProfile', '-File', str(build)], env=env,
+                   check=True, capture_output=True, timeout=30)
+    result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                             '-File', str(tmp_path / 'start.ps1'), '-Desktop'],
+                            env=env, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr.decode(errors='replace')
+    assert b'DESKTOP_STARTED' in result.stdout

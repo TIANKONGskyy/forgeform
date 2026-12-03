@@ -23,6 +23,22 @@ Set-Location $root
 function Say($msg, $color = 'Cyan') { Write-Host $msg -ForegroundColor $color }
 function Btn($msg) { Write-Host $msg -ForegroundColor White -BackgroundColor DarkBlue }
 
+# An already prepared desktop should never wait for network, Python discovery,
+# optional dependencies, or an update check before opening the app.
+$readyDesktopPy = Join-Path $root '.desktop-venv\Scripts\python.exe'
+if ($Desktop -and (Test-Path -LiteralPath $readyDesktopPy -PathType Leaf)) {
+    try {
+        & $readyDesktopPy -c "import webview" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $env:PYTHONPATH = ''
+            $env:PYTHONIOENCODING = 'utf-8'
+            $env:PYTHONUTF8 = '1'
+            & $readyDesktopPy (Join-Path $root 'tools\studio.py') --port ($Port + 1) --app-port $Port --desktop
+            exit $LASTEXITCODE
+        }
+    } catch { }
+}
+
 Say '=========================================='
 Say '  ForgeForm  -  one-click launcher'
 Say '=========================================='

@@ -550,30 +550,12 @@ class Studio:
             if item.kind == 'framework':
                 if item.plugin_id == 'ollama':
                     if not self._find_ollama():
-                        installed = False
-                        if shutil.which('winget'):
-                            try:
-                                self.command(['winget', 'install', '--id', 'Ollama.Ollama', '--exact', '--silent',
-                                    '--accept-package-agreements', '--accept-source-agreements'])
-                                installed = bool(self._wait_for_ollama_exe())
-                                if not installed:
-                                    self.log('系统安装源未找到 Ollama 程序，切换到铸想内置下载。')
-                            except RuntimeError:
-                                if self.cancelled.is_set() or self.install_abort.is_set():
-                                    raise
-                                self.log('系统安装源不可用，切换到铸想内置加速下载。')
-                        if not installed:
-                            temp_dir = self.root / 'temp'
-                            temp_dir.mkdir(parents=True, exist_ok=True)
-                            with tempfile.TemporaryDirectory(prefix='ff-ollama-', dir=temp_dir) as tmp:
-                                setup = Path(tmp) / 'OllamaSetup.exe'
-                                self.command([sys.executable, '-u', str(self.root / 'tools/fetch_ollama.py'),
-                                              '--dest', str(setup)])
-                                self.command(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                                              '-File', str(self.root / 'tools/verify_ollama.ps1'), str(setup)])
-                                self._run_ollama_installer([str(setup), '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES'])
-                            if not self._wait_for_ollama_exe():
-                                raise RuntimeError('Ollama 安装程序已退出，但未找到 Ollama；请检查安装日志后重试')
+                        self.log('准备 Ollama 无界面后台运行时；下载源支持文件标识时可续传。')
+                        self.command([sys.executable, '-u', str(self.root / 'tools/fetch_ollama_runtime.py'),
+                                      '--cache', str(self.root / 'runtime' / 'downloads'),
+                                      '--dest', str(self.root / 'runtime' / 'ollama')])
+                        if not self._wait_for_ollama_exe():
+                            raise RuntimeError('Ollama 运行时安装未完成，请检查日志后重试')
                 elif item.plugin_id == 'pydeps':
                     self.command([self.python, '-m', 'pip', 'install', 'torch', 'torchvision',
                                   '--index-url', TORCH_INDEX, '--timeout', '120', '--retries', '5',
@@ -604,7 +586,7 @@ class Studio:
                 self.command([exe, 'pull', item.repo])
 
     def _find_ollama(self):
-        candidates = [shutil.which('ollama')]
+        candidates = [str(self.root / 'runtime' / 'ollama' / 'ollama.exe'), shutil.which('ollama')]
         local = os.environ.get('LOCALAPPDATA')
         if local:
             candidates.append(str(Path(local) / 'Programs/Ollama/ollama.exe'))
@@ -659,22 +641,46 @@ class Studio:
         exe = self._find_ollama()
         if not exe:
             raise RuntimeError('Ollama 安装未完成')
-        try:
-            urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=2).close()
+        def ready():
+            try:
+                with urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=2) as response:
+                    payload = json.loads(response.read(2_000_000))
+                return isinstance(payload, dict) and isinstance(payload.get('models'), list)
+            except (OSError, ValueError, TypeError):
+                return False
+        if ready():
             return exe
+        env = dict(os.environ, OLLAMA_HOST='127.0.0.1:11434', OLLAMA_NOPRUNE='1')
+        log_path = self.root / 'logs' / 'ollama-server.log'
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            # Keep the server independent of the install task: pausing a pull
+            # must not terminate a shared service or discard its partial layers.
+            with log_path.open('ab') as log_file:
+                proc = subprocess.Popen([exe, 'serve'], env=env, stdout=log_file,
+                    stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except OSError as exc:
+            raise RuntimeError(f'Ollama 后台程序无法启动：{exc}；请检查运行时和安全软件') from exc
+        self.log('正在启动 Ollama 本地服务，首次启动可能需要较长时间。')
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if self.cancelled.wait(.5) or self.install_abort.is_set():
+                raise RuntimeError('任务已取消')
+            if ready():
+                return exe
+            if proc.poll() is not None:
+                break
+        if ready():
+            return exe
+        try:
+            with log_path.open('rb') as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - 3000))
+                tail = f.read().decode('utf-8', errors='replace').strip()[-1200:]
         except OSError:
-            env = dict(os.environ, OLLAMA_HOST='127.0.0.1:11434')
-            subprocess.Popen([exe, 'serve'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            for _ in range(30):
-                if self.cancelled.wait(.5) or self.install_abort.is_set():
-                    raise RuntimeError('任务已取消')
-                try:
-                    urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=1).close()
-                    return exe
-                except OSError:
-                    continue
-        raise RuntimeError('Ollama 服务未能启动，请查看安装记录')
+            tail = ''
+        self.log('Ollama 服务日志：' + (tail or '无输出'))
+        raise RuntimeError(f'Ollama 服务未能启动；请查看 {log_path}，并检查 11434 端口和显卡驱动')
 
     def _install_chat(self, items):
         frameworks = [item for item in items if item.kind != 'llm']
@@ -683,7 +689,7 @@ class Studio:
         if not models:
             return
         exe = self._ensure_ollama()
-        self.log('Ollama 按自身下载策略拉取模型；多个所选对话模型可并行。')
+        self.log('Ollama 按文件层下载并恢复模型，每层的进度可能从 0% 开始显示。')
         def pull(item):
             with self.lock:
                 active = list(self.job.get('chat_downloads', []))
@@ -790,7 +796,8 @@ class Studio:
             plan.config_patch['agent'] = {'enabled': True, 'provider': 'ollama'}
             plan.config_patch.setdefault('models', {})['llm'] = {'default_model': llm,
                 'fallback_model': llm, 'think': False, 'models': {llm: {'num_ctx': 2048 if hw['ram_gb'] < 20 else 4096}}}
-        self._write_install_session({'version': 1, 'key': key, 'llm': llm,
+        selected_llm = llm or next((d.repo for d in plan.downloads if d.kind == 'llm'), '')
+        self._write_install_session({'version': 1, 'key': key, 'llm': selected_llm,
                                      'model_root': self.model_root, 'state': 'running'})
         serial_items = [d for d in plan.downloads if d.kind in ('framework', 'llm')]
         model_items = [d for d in plan.downloads if d.kind not in ('framework', 'llm')]
