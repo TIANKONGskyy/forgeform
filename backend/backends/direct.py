@@ -271,14 +271,14 @@ class DirectBackend:
     def get_gpu_temp(self, gpu_index: int | None = None):
         try:
             import subprocess
-            q = "temperature.gpu"
-            if gpu_index is not None:
-                q = f"temperature.gpu,index"
+            from ..nvparse import to_int
             out = subprocess.run(
                 ["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader"],
                 capture_output=True, text=True, timeout=6,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            vals = [int(x) for x in out.stdout.strip().splitlines() if x.strip().isdigit()]
+            # 旧代码用 isdigit() 过滤，笔记本的 "74.16" 会被整列丢掉 → 返回 None
+            vals = [v for v in (to_int(x) for x in out.stdout.strip().splitlines())
+                    if v is not None]
             if gpu_index is not None and gpu_index < len(vals):
                 return vals[gpu_index]
             return max(vals) if vals else None

@@ -122,3 +122,7 @@ config.json.bak
 
 # 后端脚本的运行产物
 tools/backends/*/output/
+
+# 运行期缓存与安装记录（scan-cache / install-session / 自带的 ollama 运行时）
+runtime/
+

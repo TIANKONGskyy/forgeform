@@ -62,13 +62,28 @@ if (-not $SkipDoctor) {
     & $py 'tools/doctor.py' '--fix'
     if ($LASTEXITCODE -ne 0) {
         Say ''
-        Say 'Some checks failed. Most common fixes:' 'Yellow'
-        Say '  - missing packages :  pip install -r requirements.txt'
-        Say '  - ComfyUI not running: start ComfyUI first, or set backend to cloud in config.json'
-        Say '  - disk almost full  :  free at least 2 GB'
-        Say ''
-        Say 'You can still try to start. Press Enter to continue, Ctrl+C to stop.' 'Yellow'
-        Read-Host
+        # Only install when generation is actually impossible. A machine that already
+        # has image + 3D models (e.g. ComfyUI just not started) must not download again.
+        $env:PYTHONPATH = ''
+        & $py -c "import sys; sys.path.insert(0,'.'); from backend import setup_hint; s=setup_hint.status(); sys.exit(0 if (s['mesh'] and s['image']) else 1)" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            Say 'Environment notice only (image + 3D models are already installed). Starting.' 'DarkGray'
+            Say ''
+        } else {
+            Say 'Runtime or models are incomplete. Installing everything automatically.' 'Yellow'
+            Say '  Downloads 10-30 GB depending on this machine; Ctrl+C is safe and resumable.' 'DarkGray'
+            Say ''
+            & $py 'tools/auto_setup.py'
+            $auto = $LASTEXITCODE
+            Say ''
+            if ($auto -eq 0) {
+                Say 'Everything is ready.' 'Green'
+            } else {
+                Say 'Automatic setup did not finish (paused or a download failed).' 'Yellow'
+                Say 'Run this script again, or tools\auto_setup.py, to resume where it stopped.' 'Yellow'
+                Read-Host 'Press Enter to start anyway'
+            }
+        }
     }
 }
 

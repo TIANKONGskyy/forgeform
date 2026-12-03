@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
   ForgeForm launcher - double-click 启动.bat, or run this file directly.
 
@@ -49,9 +49,24 @@ Say ''
 # Desktop shortcut + update probe. The probe uses a 4s timeout, so a machine
 # without internet still starts in about four seconds instead of hanging.
 # Nothing is installed without the user saying yes.
+#
+# 2026-12-03: the probe used to require `python` on PATH. The bundled installer
+# ships its own .venv and does NOT touch PATH, so on those machines the probe was
+# skipped silently: logs/bootstrap.json kept the version from the first launch and
+# the UI showed an outdated version/update state even after upgrading.
+# Resolve an interpreter explicitly (venv first) and say something when we cannot.
 $bootstrap = Join-Path $root 'tools\bootstrap.py'
 if (Test-Path $bootstrap) {
-    $sysPy = (Get-Command python -ErrorAction SilentlyContinue).Source
+    $sysPy = $null
+    foreach ($cand in @(
+        (Join-Path $root '.venv\Scripts\python.exe'),
+        (Join-Path $root 'runtime\python\python.exe'))) {
+        if (Test-Path $cand) { $sysPy = $cand; break }
+    }
+    if (-not $sysPy) {
+        $onPath = Get-Command python -ErrorAction SilentlyContinue
+        if ($onPath) { $sysPy = $onPath.Source }
+    }
     if ($sysPy) {
         try {
             $bj = & $sysPy $bootstrap --quiet --no-update 2>$null | Out-String
@@ -71,6 +86,8 @@ if (Test-Path $bootstrap) {
         } catch {
             Say 'Self-check skipped.' 'DarkGray'
         }
+    } else {
+        Say 'Self-check skipped: no usable Python yet (first install).' 'DarkGray'
     }
     Say ''
 }

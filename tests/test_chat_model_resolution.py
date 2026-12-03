@@ -1,0 +1,246 @@
+# -*- coding: utf-8 -*-
+"""对话模型"没装就 404"回归（2026-12-03 现场日志）。
+
+现场（6 GB 笔记本，v3.36.0）：
+    [agent] 流式规划失败: <HTTPError 404: 'Not Found'>
+    [DSH] schema 不被接受（HTTPError），退回 json 模式
+    [agent] 第 1 次 JSON 解析失败… '[描述生成失败: HTTP Error 404: Not Found]'
+    [hybrid] 路由: text→ollama          ← 服务本身是好的
+Ollama 侧确实收到 POST /api/generate 并返回 404：config 里写的模型名那台机器上没有。
+
+这里锁死三件事：
+  1. 发请求前按 /api/tags 校正模型名（缺了就换成本机已装的，只提示一次）；
+  2. 一个模型都没装时立刻给结论，不再白发请求；
+  3. 流式聊天也要走 remote（原来只有非流式走，导致"只有聊天变呆"）。
+"""
+from __future__ import annotations
+
+import urllib.error
+
+import pytest
+
+from backend import agent, describer
+
+
+def _reset(monkeypatch, installed, configured="qwen3.8:latest"):
+    monkeypatch.setattr(describer, "OLLAMA_MODEL", configured)
+    monkeypatch.setattr(describer, "_MODEL_CACHE", {
+        "at": 0.0, "installed": [], "resolved": "", "resolved_at": 0.0,
+        "negative": "", "negative_at": 0.0, "announced": False,
+    })
+    monkeypatch.setattr(describer, "installed_models",
+                        lambda timeout=3.0: list(installed))
+    monkeypatch.setattr(describer, "_agent_cfg_light", lambda: {"provider": "ollama"})
+    return installed
+
+
+def test_resolve_switches_to_installed_model_and_says_so(monkeypatch, capsys):
+    _reset(monkeypatch, ["qwen3.5:2b-q4_K_M"])
+    assert describer.resolve_model() == "qwen3.5:2b-q4_K_M"
+    assert describer.OLLAMA_MODEL == "qwen3.5:2b-q4_K_M"
+    out = capsys.readouterr().out
+    assert "qwen3.8:latest" in out and "qwen3.5:2b-q4_K_M" in out
+
+
+def test_resolve_is_silent_when_configured_model_exists(monkeypatch, capsys):
+    _reset(monkeypatch, ["qwen3.5:2b-q4_K_M"], configured="qwen3.5:2b-q4_K_M")
+    assert describer.resolve_model() == "qwen3.5:2b-q4_K_M"
+    assert capsys.readouterr().out == ""
+
+
+def test_resolve_normalizes_missing_latest_tag(monkeypatch, capsys):
+    # 配置里省了 :latest，Ollama 的 tags 里写全了 —— 视为同一个模型，不该乱换
+    _reset(monkeypatch, ["qwen2.5:latest"], configured="qwen2.5")
+    assert describer.resolve_model() == "qwen2.5:latest"
+    assert capsys.readouterr().out == ""
+
+
+def test_pick_model_prefers_same_family_then_qwen():
+    assert describer._pick_model("qwen3.5:9b", ["llama3:8b", "qwen3.5:2b"]) == "qwen3.5:2b"
+    assert describer._pick_model("ghost:1b", ["nomic-embed-text", "llama3:8b"]) == "llama3:8b"
+
+
+def test_no_installed_model_returns_clear_message_without_http(monkeypatch):
+    _reset(monkeypatch, [])
+    calls = []
+    monkeypatch.setattr(describer, "_generate_once",
+                        lambda *a, **k: calls.append(1) or "{}")
+    out = describer._call_ollama("hi")
+    assert out == describer.NO_MODEL_MSG
+    assert calls == []
+
+
+def test_stream_without_model_yields_message(monkeypatch):
+    _reset(monkeypatch, [])
+    chunks = list(describer._stream_once("hi", "qwen3.8:latest", False, 10, 0.2, 5, {}))
+    assert chunks == [describer.NO_MODEL_MSG]
+
+
+def test_call_ollama_retries_with_resolved_model_after_404(monkeypatch):
+    _reset(monkeypatch, ["qwen3.5:2b-q4_K_M"])
+    seen = []
+
+    def fake_generate(prompt, model, *args, **kwargs):
+        seen.append(model)
+        if len(seen) == 1:
+            raise urllib.error.HTTPError("http://x", 404, "Not Found", {}, None)
+        return '{"reply": "ok"}'
+
+    monkeypatch.setattr(describer, "_generate_once", fake_generate)
+    assert describer._call_ollama("hi") == '{"reply": "ok"}'
+    assert seen == ["qwen3.5:2b-q4_K_M", "qwen3.5:2b-q4_K_M"]
+
+
+def test_stream_remote_without_config_yields_nothing(monkeypatch):
+    monkeypatch.setattr(describer, "LLM_CFG", {"remote": {"base_url": "", "model": ""}})
+    assert list(describer._stream_remote("hi")) == []
+
+
+def test_agent_stream_uses_remote_when_configured(monkeypatch):
+    monkeypatch.setattr(agent, "_provider", lambda: "remote")
+    monkeypatch.setattr(describer, "remote_ready", lambda: True)
+    calls = []
+
+    def fake_stream(prompt, timeout=120, status=None, json_mode=False, json_schema=None):
+        calls.append(prompt)
+        yield '{"reply": "远程"}'
+
+    monkeypatch.setattr(describer, "_stream_remote", fake_stream)
+    out = list(agent._stream_model("做只猫"))
+    assert calls and out[-1] == '{"reply": "远程"}'
+
+
+def test_agent_stream_falls_back_to_local_when_remote_empty(monkeypatch):
+    monkeypatch.setattr(agent, "_provider", lambda: "remote")
+    monkeypatch.setattr(describer, "remote_ready", lambda: True)
+    monkeypatch.setattr(describer, "_stream_remote",
+                        lambda *a, **k: iter(()))
+    monkeypatch.setattr(describer, "OLLAMA_MODEL", "qwen3.5:2b")
+    monkeypatch.setattr(describer, "_profile",
+                        lambda model=None: {"think": False, "num_predict": 8,
+                                            "temperature": 0.2, "num_ctx": 2048})
+    monkeypatch.setattr(describer, "resolve_model", lambda force=False: "qwen3.5:2b")
+    local = []
+
+    def fake_once(prompt, model, *args, **kwargs):
+        local.append(model)
+        yield '{"reply": "本地"}'
+
+    monkeypatch.setattr(describer, "_stream_once", fake_once)
+    out = list(agent._stream_model("做只猫"))
+    assert local == ["qwen3.5:2b"] and out[-1] == '{"reply": "本地"}'
+
+
+def test_provider_available_remote_without_config_falls_back_to_local(monkeypatch):
+    monkeypatch.setattr(agent, "_agent_cfg", lambda: {"provider": "remote"})
+    monkeypatch.setattr(describer, "remote_ready", lambda: False)
+    monkeypatch.setattr(describer, "resolve_model", lambda force=False: "qwen3.5:2b")
+    assert agent.provider_available() is True
+
+
+def test_provider_available_reports_unusable_without_any_model(monkeypatch):
+    monkeypatch.setattr(agent, "_agent_cfg", lambda: {"provider": "ollama"})
+    monkeypatch.setattr(describer, "resolve_model", lambda force=False: "")
+    assert agent.provider_available() is False
+
+
+def test_404_failure_maps_to_clear_message(monkeypatch):
+    _reset(monkeypatch, ["qwen3.5:2b-q4_K_M"])
+
+    def always_404(*args, **kwargs):
+        raise urllib.error.HTTPError("http://x", 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(describer, "_generate_once", always_404)
+    assert describer._call_ollama("hi") == describer.NO_MODEL_MSG
+
+
+def test_image_failure_reply_keeps_actionable_reason():
+    from backend.conversation import _image_fail_reply
+    msg = _image_fail_reply(
+        "HTTPConnectionPool(host='127.0.0.1', port=8188): Max retries exceeded with url: /prompt")
+    assert "ComfyUI" in msg and "install_comfy" in msg
+    assert _image_fail_reply("").startswith("图片生成失败")
+
+
+# ── 真 HTTP 往返：不用 mock 掉 urllib，直接对着一个假 Ollama 说话 ──────────
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class _FakeOllama(BaseHTTPRequestHandler):
+    models: list = []
+    seen: list = []
+
+    def log_message(self, *args):   # 别往 pytest 输出里灌访问日志
+        pass
+
+    def _json(self, code, obj):
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/api/tags":
+            self._json(200, {"models": [{"name": n} for n in self.models]})
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(length) or b"{}")
+        _FakeOllama.seen.append({"path": self.path, **payload})
+        if self.path != "/api/generate":
+            self._json(404, {"error": "not found"})
+            return
+        if payload.get("model") not in self.models:
+            # Ollama 对没装的模型就是 404 + model not found（现场日志的来源）
+            self._json(404, {"error": f'model "{payload.get("model")}" not found'})
+            return
+        self._json(200, {"response": '{"reply": "ok"}', "done": True})
+
+
+@pytest.fixture
+def fake_ollama(monkeypatch):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeOllama)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    monkeypatch.setattr(describer, "OLLAMA_URL", base)
+    _FakeOllama.seen = []
+    _FakeOllama.models = []
+    yield _FakeOllama
+    server.shutdown()
+    server.server_close()
+
+
+def test_real_http_switches_model_before_sending(monkeypatch, fake_ollama, capsys):
+    fake_ollama.models = ["qwen3.5:2b-q4_K_M"]
+    monkeypatch.setattr(describer, "OLLAMA_MODEL", "qwen3.8:latest")
+    monkeypatch.setattr(describer, "_MODEL_CACHE", {
+        "at": 0.0, "installed": [], "resolved": "", "resolved_at": 0.0,
+        "negative": "", "negative_at": 0.0, "announced": False,
+    })
+    monkeypatch.setattr(describer, "_agent_cfg_light", lambda: {"provider": "ollama"})
+
+    assert describer._call_ollama("hi") == '{"reply": "ok"}'
+    assert [p["model"] for p in fake_ollama.seen if p["path"] == "/api/generate"] == \
+        ["qwen3.5:2b-q4_K_M"]
+    assert "自动改用" in capsys.readouterr().out
+
+
+def test_real_http_no_model_never_sends_generate(monkeypatch, fake_ollama):
+    fake_ollama.models = []
+    monkeypatch.setattr(describer, "OLLAMA_MODEL", "qwen3.8:latest")
+    monkeypatch.setattr(describer, "_MODEL_CACHE", {
+        "at": 0.0, "installed": [], "resolved": "", "resolved_at": 0.0,
+        "negative": "", "negative_at": 0.0, "announced": False,
+    })
+    monkeypatch.setattr(describer, "_agent_cfg_light", lambda: {"provider": "ollama"})
+
+    assert describer._call_ollama("hi") == describer.NO_MODEL_MSG
+    assert [p for p in fake_ollama.seen if p["path"] == "/api/generate"] == []
+

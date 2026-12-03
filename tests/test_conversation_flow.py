@@ -1823,7 +1823,11 @@ class TestTunedServiceWiring(unittest.TestCase):
         from backend import agent as AG
         calls = {}
         o_ready, o_warm, o_call = AG.is_ready, AG.warm_up, AG._call_model
+        o_avail = AG.provider_available
         try:
+            # 2026-12-03：没有可用对话模型时不再"热身→失败"空转（现场日志每句话刷三行），
+            # 所以这一条要在"模型存在但没驻留"的前提下验证热身逻辑。
+            AG.provider_available = lambda: True
             AG.is_ready = lambda: False
             AG.warm_up = lambda timeout=300: (calls.update(warm=timeout), True)[1]
             AG._call_model = lambda ask, timeout=None, **kw: (
@@ -1842,8 +1846,17 @@ class TestTunedServiceWiring(unittest.TestCase):
             self.assertIsNotNone(r2)
             self.assertNotIn("warm", calls, "已就绪就不该再热身")
             self.assertEqual(calls.get("timeout"), 75, "就绪时保持默认超时")
+
+            # 本机根本没有对话模型 → 不热身（也不会白等一次失败）
+            calls.clear()
+            AG.provider_available = lambda: False
+            AG.is_ready = lambda: False
+            r3 = AG.plan("我要一只卡通小熊", {})
+            self.assertNotIn("warm", calls, "没有模型时不该再热身")
+            self.assertIsNotNone(r3, "没有模型也要走关键词兜底，不能断流")
         finally:
             AG.is_ready, AG.warm_up, AG._call_model = o_ready, o_warm, o_call
+            AG.provider_available = o_avail
 
     def test_switch_project_tolerates_none(self):
         """下拉框刷新会传 None 进来，不许炸（2026-09-23 app 日志现场抓到 TypeError）"""

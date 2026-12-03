@@ -73,6 +73,103 @@ def llm_info() -> dict:
             "fallback": LLM_CFG.get("fallback_model", "")}
 
 
+# ── 已装模型解析（2026-12-03：对话"变呆"的真因）────────────────────────
+#
+# 现场日志（6 GB 笔记本，v3.36.0）：
+#   [agent] 流式规划失败: <HTTPError 404: 'Not Found'>
+#   [DSH] schema 不被接受（HTTPError），退回 json 模式
+#   [agent] 第 1 次 JSON 解析失败…原始输出: '[描述生成失败: HTTP Error 404: Not Found]'
+#   [hybrid] 路由: text→ollama   ← 服务其实是好的
+#
+# 根因不是网络：config 里写的是 qwen3.8:latest，那台机器只装了别的模型。
+# Ollama 对不存在的模型一律回 404（body: model not found），于是每一轮对话都
+# 白发两次请求、再回退关键词模板 —— 用户看到的就是"铸想变笨了"。
+# 现在发请求前先把"配置的模型"和 /api/tags 对一遍：缺了就换成本机已装的，
+# 只提示一次；一个都没装时立刻给结论，不再重复 404。
+_MODEL_CACHE: dict = {"at": 0.0, "installed": [], "resolved": "",
+                      "resolved_at": 0.0, "negative": "", "negative_at": 0.0,
+                      "announced": False}
+_MODEL_CACHE_TTL = 60.0
+_EMBED_HINTS = ("embed", "bge", "nomic", "minilm", "rerank")
+
+
+def _norm_model(name: str) -> str:
+    """Ollama 名字归一：`qwen2.5` 与 `qwen2.5:latest` 是同一个模型。"""
+    text = str(name or "").strip().lower()
+    if not text:
+        return ""
+    tail = text.rsplit("/", 1)[-1]
+    return text if ":" in tail else text + ":latest"
+
+
+def installed_models(timeout: float = 3.0) -> list[str]:
+    """本机 Ollama 里真的装了哪些模型（拿不到返回空表，不抛异常）。"""
+    import urllib.request
+    now = time.time()
+    if _MODEL_CACHE["installed"] and now - _MODEL_CACHE["at"] < _MODEL_CACHE_TTL:
+        return list(_MODEL_CACHE["installed"])
+    try:
+        with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8", "ignore"))
+        names = [str((m or {}).get("name") or (m or {}).get("model") or "")
+                 for m in (data.get("models") or []) if isinstance(m, dict)]
+        names = [n for n in names if n]
+        _MODEL_CACHE.update({"at": now, "installed": names})
+        return list(names)
+    except Exception:
+        return list(_MODEL_CACHE["installed"])
+
+
+def _pick_model(configured: str, installed: list[str]) -> str:
+    """在已装模型里挑一个能代替 `configured` 的；挑不到返回空串。"""
+    exact = {_norm_model(n): n for n in installed}
+    if _norm_model(configured) in exact:
+        return exact[_norm_model(configured)]
+    usable = [n for n in installed
+              if not any(h in n.lower() for h in _EMBED_HINTS)]
+    if not usable:
+        return ""
+    family = _norm_model(configured).split(":")[0].rsplit("/", 1)[-1]
+    same = [n for n in usable if _norm_model(n).startswith(family)] if family else []
+    if same:
+        return same[0]
+    # 同族没有：优先 qwen（铸想的 JSON/篇幅规则是按它调的），否则用第一个
+    qwen = [n for n in usable if "qwen" in n.lower()]
+    return (qwen or usable)[0]
+
+
+def resolve_model(force: bool = False) -> str:
+    """这台机器上真正能用的对话模型名；一个都没有返回空串。
+
+    正常情况下（配置的模型已装）完全静默，只把 `OLLAMA_MODEL` 定住。
+    """
+    global OLLAMA_MODEL
+    now = time.time()
+    if not force:
+        if _MODEL_CACHE["negative"] and now - _MODEL_CACHE["negative_at"] < _MODEL_CACHE_TTL:
+            return ""
+        if _MODEL_CACHE["resolved"] and now - _MODEL_CACHE["resolved_at"] < _MODEL_CACHE_TTL:
+            return _MODEL_CACHE["resolved"]
+    installed = installed_models()
+    if not installed:
+        if not _MODEL_CACHE["negative"]:
+            print("[DSH] 本机没有可用的对话模型（Ollama 未运行或没装模型）"
+                  "→ 本轮走简化流程；装好后不用重启铸想", flush=True)
+        _MODEL_CACHE.update({"negative": "none", "negative_at": now, "resolved": ""})
+        return ""
+    chosen = _pick_model(OLLAMA_MODEL, installed)
+    if not chosen:
+        _MODEL_CACHE.update({"negative": "none", "negative_at": now, "resolved": ""})
+        return ""
+    if _norm_model(chosen) != _norm_model(OLLAMA_MODEL):
+        print(f"[DSH] 对话模型 {OLLAMA_MODEL or '(未配置)'} 本机没有，"
+              f"自动改用 {chosen}（已装: {', '.join(installed[:6])}）", flush=True)
+        _MODEL_CACHE["announced"] = True
+    OLLAMA_MODEL = chosen
+    _MODEL_CACHE.update({"resolved": chosen, "resolved_at": now, "negative": ""})
+    return chosen
+
+
 LAST_THINKING = ""   # 最近一次推理模型吐出的思考文本（think 档开启时 Ollama 会单独给）
 
 
@@ -127,6 +224,23 @@ def _generate_once(prompt: str, model: str, think, num_predict: int,
     return (d.get("response") or "").strip()
 
 
+NO_MODEL_MSG = ("[本机没有可用的对话模型：在「安装与环境」里装一个（如 qwen2.5），"
+                "或在 config.json → models.llm.remote 配云端]")
+
+
+def _failure_text(err) -> str:
+    """把"调用失败"翻成一句结论；模型不存在时直接给可执行的那句。
+
+    现场日志：`[agent] 第 2 次 JSON 解析失败，回退关键词。原始输出:
+    '[描述生成失败: HTTP Error 404: Not Found]'` —— 用户根本不知道 404 是
+    "模型名字不对"，只会觉得铸想笨。这里把 404 映射成 NO_MODEL_MSG。
+    """
+    code = getattr(err, "code", None)
+    if code == 404 or "404" in str(err):
+        return NO_MODEL_MSG
+    return f"[描述生成失败: {err}]"
+
+
 def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
                  json_schema: dict | None = None) -> str:
     """调用本地对话模型，返回文本响应（配置驱动 + 空正文自愈）。
@@ -149,13 +263,18 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
     if prov == "strata":
         return _call_strata(prompt, timeout=timeout, json_mode=json_mode,
                         json_schema=json_schema)
+    if not resolve_model():
+        return NO_MODEL_MSG
     p = _profile()
     try:
         out = _generate_once(prompt, OLLAMA_MODEL, p["think"], p["num_predict"],
                              p["temperature"], timeout, p.get("num_ctx"),
                              json_mode=json_mode, json_schema=json_schema)
     except Exception:
-        # 冷启动重试一次（模型加载中）
+        # 冷启动重试一次（模型加载中）。
+        # 也可能是配置的模型被删/换了名字（Ollama 回 404 model not found）——
+        # 先按本机实装重新解析一次，再拿新名字重试，别把 404 直接甩给用户。
+        resolve_model(force=True)
         try:
             out = _generate_once(prompt, OLLAMA_MODEL, p["think"], p["num_predict"],
                                  p["temperature"], timeout * 2, p.get("num_ctx"),
@@ -172,8 +291,8 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
                     if out:
                         return out
                 except Exception as e2:
-                    return f"[描述生成失败: {e2}]"
-            return f"[描述生成失败: {e}]"
+                    return _failure_text(e2)
+            return _failure_text(e)
     if out:
         return out
 
@@ -386,6 +505,68 @@ def _call_remote(prompt: str, timeout: int = 120, json_mode: bool = False,
     except Exception as e:
         print(f"[DSH] 远程模型调用失败: {type(e).__name__}: {e}")
         return ""
+
+
+def _stream_remote(prompt: str, timeout: float = 120, status: dict | None = None,
+                   json_mode: bool = False, json_schema: dict | None = None):
+    """OpenAI 兼容流式（SSE）。没配远程 / 返回非 200 时**一块都不 yield**。
+
+    ★ 2026-12-03：聊天走的是 `agent._stream_model`，它原来只认 strata / tuned /
+      Ollama 三条路，**漏了 remote**。于是同一个配置下：
+        · 非流式（生图提示词扩写）走 remote → 正常
+        · 聊天（流式）直连 Ollama /api/generate → 模型名对不上就 404（现场日志）
+      用户感受就是"别的功能好好的，只有聊天变呆"。
+    """
+    rc = _remote_cfg()
+    base = (rc.get("base_url") or "").rstrip("/")
+    if not base:
+        return
+    url = base + ("/chat/completions" if base.endswith("/v1") else "/v1/chat/completions")
+    body = {
+        "model": rc.get("model"),
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": float(rc.get("temperature", 0.4)),
+        "max_tokens": int(rc.get("max_tokens", 1200)),
+        "stream": True,
+    }
+    if json_mode:
+        body["response_format"] = _response_format(json_schema)
+    headers = {"Content-Type": "application/json"}
+    key = _remote_key(rc)
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    st = status if status is not None else {}
+    try:
+        import requests
+        with requests.post(url, json=body, headers=headers, stream=True,
+                           timeout=float(rc.get("timeout", timeout))) as r:
+            if r.status_code != 200:
+                print(f"[DSH] 远程流式 HTTP {r.status_code}: {r.text[:160]}")
+                return
+            acc = ""
+            for raw in r.iter_lines(decode_unicode=False):
+                if not raw:
+                    continue
+                line = raw.decode("utf-8", "ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if not data or data == "[DONE]":
+                    if data == "[DONE]":
+                        break
+                    continue
+                try:
+                    obj = json.loads(data)
+                except Exception:
+                    continue
+                delta = ((obj.get("choices") or [{}])[0].get("delta") or {})
+                piece = delta.get("content") or ""
+                if piece:
+                    acc += piece
+                    st["chars"] = len(acc)
+                    yield acc
+    except Exception as e:
+        print(f"[DSH] 远程流式失败: {type(e).__name__}: {e}")
 
 def _strip_think_tags(text: str) -> str:
     """去掉推理模型可能混进正文的  thinking…<｜end▁of▁thinking｜> / <thinking>…</thinking> 段"""
@@ -1573,6 +1754,8 @@ def warm_up_ollama(timeout: int = 240) -> bool:
         return False
     if _agent_cfg_light().get("provider") == "strata":
         return _strata_alive()
+    if not resolve_model():
+        return False
     try:
         import urllib.request
         p = _profile()
@@ -1599,6 +1782,8 @@ def is_model_resident() -> bool:
     """检查模型是否已驻留内存（未驻留 → 下次调用会冷启动）"""
     if _agent_cfg_light().get("provider") == "strata":
         return _strata_alive()
+    if not resolve_model():
+        return False
     try:
         import urllib.request
         with urllib.request.urlopen(f"{OLLAMA_URL}/api/ps", timeout=5) as r:
@@ -1621,6 +1806,11 @@ def _stream_once(prompt: str, model: str, think, num_predict: int,
         return
     if _agent_cfg_light().get("provider") == "strata":
         yield from _stream_strata(prompt, timeout, status, json_mode=json_mode)
+        return
+    model = resolve_model()
+    if not model:
+        # 没有模型就别发请求（每轮 404 只会让界面变慢 + 日志变脏）
+        yield NO_MODEL_MSG
         return
     import urllib.request
     opts = {"temperature": temperature, "num_predict": num_predict}

@@ -11,6 +11,20 @@ from . import phase_machine as _phase
 from . import intent_classifier as ic
 from . import describer
 from . import agent
+from .friendly_errors import friendly as _friendly
+
+
+def _image_fail_reply(detail: str = "") -> str:
+    """生图全军覆没时的回复：把**真实原因**带上，别只说"请重试"。
+
+    2026-12-03 现场日志：ComfyUI 没起（connection refused / WinError 267），
+    界面却只回"图片生成失败（未返回有效结果），请重试" —— 用户照做 3 次，
+    3 次都是同一条断链，最后以为程序坏了。
+    """
+    text = str(detail or "").strip()
+    if not text:
+        return "图片生成失败（没有拿到图），点「🎨 生成图片」再试一次。"
+    return "图片生成失败：" + _friendly(text)
 
 
 def _free_tuned_for_gpu_work(what: str = "生成") -> None:
@@ -1319,6 +1333,7 @@ class ConversationManager:
             state["gen_prompt"] = zh_prompt
             state["gen_prompt_zh"] = zh_prompt
             cand_paths = []
+            _fail_detail = ""
             _free_tuned_for_gpu_work("生图")
             try:
                 stage_results = pipe.generate_images(
@@ -1338,14 +1353,16 @@ class ConversationManager:
                                                "prompt": zh_prompt, "reference_image": _ref})
                     else:
                         print(f"[DSH] 参考图生图失败: success={result.success}")
+                        _fail_detail = _fail_detail or str(getattr(result, "error", "") or "")
             except Exception as e:
                 print(f"[DSH] 参考图生图异常: {e!r}")
                 state["phase"] = "confirm"; pm.save_project(state); _rewarm_tuned_async()
-                return {"project": state, "reply": f"图片生成失败：{e}", "images": []}
+                return {"project": state, "reply": f"图片生成失败：{_friendly(e)}", "images": []}
             _rewarm_tuned_async()
             if not cand_paths:
                 state["phase"] = "confirm"; pm.save_project(state)
-                return {"project": state, "reply": "图片生成失败（未返回有效结果），请重试。", "images": []}
+                return {"project": state,
+                        "reply": _image_fail_reply(_fail_detail), "images": []}
             state["candidates"] = cand_paths
             state["selected_idx"] = 0; state["selected"] = cand_paths[0]
             state["phase"] = "selecting"
@@ -1480,6 +1497,7 @@ class ConversationManager:
                 skip_cache=True,              # 否则 ComfyUI 命中缓存 → "改了参数却没变"
             )
             cand_paths = []
+            _fail_detail = ""
             for result in stage_results:
                 if result.success and result.output_path and Path(result.output_path).exists():
                     img_bytes = Path(result.output_path).read_bytes()
@@ -1491,6 +1509,7 @@ class ConversationManager:
                                            "prompt": zh_prompt})
                 else:
                     print(f"[DSH] 生图失败: success={result.success} path={result.output_path}")
+                    _fail_detail = _fail_detail or str(getattr(result, "error", "") or "")
             # 2026-11-15：本次真实耗时进本机滚动窗口（侧栏/进度环之后就用它当基准）
             if cand_paths:
                 try:
@@ -1503,13 +1522,13 @@ class ConversationManager:
             state["phase"] = "confirm"
             pm.save_project(state)
             _rewarm_tuned_async()          # 生成结束就把对话模型请回来（下一轮免重载）
-            return {"project": state, "reply": f"图片生成失败：{e}", "images": []}
+            return {"project": state, "reply": f"图片生成失败：{_friendly(e)}", "images": []}
         _rewarm_tuned_async()              # 后台回热：下一轮对话不用干等 ~70s
 
         if not cand_paths:
             state["phase"] = "confirm"
             pm.save_project(state)
-            return {"project": state, "reply": "图片生成失败（未返回有效结果），请重试。", "images": []}
+            return {"project": state, "reply": _image_fail_reply(_fail_detail), "images": []}
 
         state["candidates"] = cand_paths
         # 单图模式：直接选中这张，进入 selecting（可修改/建模）

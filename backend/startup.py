@@ -127,17 +127,81 @@ def _resource_plan(need_vram_mb: int, need_ram_mb: int = 0):
         return None
 
 
-# 关键模型（实际路径）
+# 关键模型（相对 ComfyUI 根目录 —— 具体装在哪由 _comfy_layout() 解析）
 REQUIRED_MODELS = [
-    ("FLUX FP8", COMFY_DIR / "models/diffusion_models/flux1-dev-fp8.safetensors", False),
-    ("FLUX CLIP-L", COMFY_DIR / "models/text_encoders/clip_l.safetensors", False),
-    ("FLUX T5XXL", COMFY_DIR / "models/text_encoders/t5xxl_fp8_e4m3fn.safetensors", False),
-    ("FLUX VAE", COMFY_DIR / "models/vae/ae.safetensors", False),
-    ("H3 Ref2VA int8", COMFY_DIR / "models/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors", False),
-    ("H3 Turbo LoRA", COMFY_DIR / "models/loras/minimax_h3_turbo_4step_pruned_comfyui.safetensors", False),
-    ("Hunyuan3D DiT", COMFY_DIR / "models/diffusion_models/hunyuan3d-dit-v2-1_fp16.ckpt", False),
-    ("Hunyuan3D VAE", COMFY_DIR / "models/diffusion_models/hunyuan3d-vae-v2-1_fp16.ckpt", False),
+    ("FLUX FP8", "models/diffusion_models/flux1-dev-fp8.safetensors", False),
+    ("FLUX CLIP-L", "models/text_encoders/clip_l.safetensors", False),
+    ("FLUX T5XXL", "models/text_encoders/t5xxl_fp8_e4m3fn.safetensors", False),
+    ("FLUX VAE", "models/vae/ae.safetensors", False),
+    ("H3 Ref2VA int8", "models/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors", False),
+    ("H3 Turbo LoRA", "models/loras/minimax_h3_turbo_4step_pruned_comfyui.safetensors", False),
+    ("Hunyuan3D DiT", "models/diffusion_models/hunyuan3d-dit-v2-1_fp16.ckpt", False),
+    ("Hunyuan3D VAE", "models/diffusion_models/hunyuan3d-vae-v2-1_fp16.ckpt", False),
 ]
+
+
+def _comfy_layout(force: bool = False) -> tuple[Path | None, Path]:
+    """解析这台机器上真正可用的 ComfyUI 目录与解释器（找不到目录给 None）。
+
+    ★ 2026-12-03 实测（6 GB 笔记本装机，v3.36.0 日志）：
+      `COMFYUI_DIR` 默认是 `<仓库同级>/ComfyUI`，机器上并没有这个目录。
+      旧代码不看目录是否存在就直接 `subprocess.Popen(cwd=这个目录)`，
+      Windows 抛 `[WinError 267] 目录名称无效`，自检只留下一行天书；
+      随后出图阶段再报 connection refused，用户只能看到"生成失败"。
+      现在先找（环境变量 → config.json → 常见安装位置），找不到就明确说没装。
+    """
+    if _COMFY_LAYOUT.get("checked") and not force:
+        return _COMFY_LAYOUT["dir"], _COMFY_LAYOUT["python"]
+
+    candidates: list[Path] = [Path(COMFY_DIR)]
+    try:
+        cfg = json.loads((APP_DIR / "config.json").read_text(encoding="utf-8-sig"))
+        raw = str(((cfg.get("paths") or {}).get("comfyui")) or "").strip()
+        if raw and "${" not in raw:
+            candidates.append(Path(os.path.expandvars(raw)).expanduser())
+    except Exception:
+        pass
+
+    found: Path | None = None
+    for cand in candidates:
+        try:
+            if (cand / "main.py").is_file():
+                found = cand
+                break
+        except OSError:
+            continue
+    if found is None:
+        try:
+            from .backends.detect import guess_comfy_dir
+            guess = guess_comfy_dir()
+            if guess and (Path(guess) / "main.py").is_file():
+                found = Path(guess)
+                print(f"[bootstrap] 在 {found} 找到 ComfyUI（配置的目录不可用）", flush=True)
+        except Exception:
+            found = None
+
+    python = Path(COMFY_PYTHON)
+    if not python.is_file():
+        python = Path(sys.executable)
+    _COMFY_LAYOUT.update({"dir": found, "python": python, "checked": True})
+    return found, python
+
+
+_COMFY_LAYOUT: dict = {"dir": None, "python": Path(COMFY_PYTHON), "checked": False}
+
+
+def _int_field(value, default: int = 0) -> int:
+    """把 nvidia-smi 的字段读成整数（浮点 / [N/A] 都容错）。
+
+    ★ 2026-12-03 实测：笔记本那条 `nvidia-smi --format=csv,noheader,nounits`
+      直接返回 `74.16` 这样的值，旧代码 `int(p[1])` 抛
+      `invalid literal for int() with base 10: '74.16'` —— 整个 GPU 自检项消失
+      （日志里只剩一行 warn），温度/功率墙检查全部失效。
+      真正的解析在 backend/nvparse.py（温度看门狗等也用同一份）。
+    """
+    from .nvparse import to_int
+    result = to_int(value, None)
+    return default if result is None else result
 
 REQUIRED_PACKAGES = [
     ("gradio", "Gradio UI"),
@@ -222,6 +286,17 @@ class StartupChecker:
             self.results.append(CheckResult("ComfyUI", "ok", "在线 (8188)"))
             return
 
+        # ★ 2026-12-03：没装就别硬起。旧流程在「目录不存在」时仍 Popen → WinError 267，
+        #   自检只留一行看不懂的报错，然后出图再报 connection refused。
+        comfy_dir, _ = _comfy_layout()
+        if comfy_dir is None:
+            self.results.append(CheckResult(
+                "ComfyUI", "fail",
+                "未安装（找不到 main.py）→ 出图/贴图/多视图需要它："
+                "python tools/install_comfy.py；零 ComfyUI 的机器可改用 backend.mode=direct",
+                required=False))
+            return
+
         """
         ★ 2026-10-16：启动前先问资源协调器。
         宇凯要求："跑铸想的时候先检查有没有别的任务在跑以及显存内存 CPU 是否可用"。
@@ -239,13 +314,13 @@ class StartupChecker:
             self.warnings = getattr(self, "warnings", []) + [r.get("reason", "")]
 
         # 尝试自动启动
-        self.results.append(CheckResult("ComfyUI", "warn", "离线 → 尝试自动启动 (8188)"))
+        self.results.append(CheckResult("ComfyUI", "warn", f"离线 → 尝试自动启动 (8188)，目录 {comfy_dir}"))
         started = self._start_comfyui()
         if started:
             self.fixed.append("ComfyUI 已自动启动")
             self.results.append(CheckResult("ComfyUI", "fixed", "已自动启动 (8188)"))
         else:
-            self.results.append(CheckResult("ComfyUI", "fail", "启动失败，请手动检查"))
+            self.results.append(CheckResult("ComfyUI", "fail", "启动失败，请手动检查 logs/comfyui-8188-stderr.log"))
 
     def _comfy_online(self) -> bool:
         # 单卡模式：只用 8188（2026-09 GPU 从双卡变单卡，8189 已撤）
@@ -363,6 +438,17 @@ class StartupChecker:
         ★ 现在改成：**只清"我们自己记下的 PID"**。
           真正已在这个端口服务的外部实例一律尊重，不动它。
         """
+        comfy_dir, comfy_python = _comfy_layout()
+        if comfy_dir is None:
+            # 目录不存在时 Popen(cwd=...) 会抛 [WinError 267] 目录名称无效，
+            # 那行报错对用户等于没说。这里直接给能照做的结论。
+            print(f"[bootstrap] ❌ ComfyUI 未安装：{COMFY_DIR} 下没有 main.py"
+                  f"（出图/贴图/多视图需要 ComfyUI）", flush=True)
+            self.results.append(CheckResult(
+                "ComfyUI", "fail",
+                f"未安装：{COMFY_DIR} 下没有 main.py → python tools/install_comfy.py",
+                required=False))
+            return False
         # 只清自己上次启动失败留下的残留（读自己的 pid 文件）
         try:
             pidfile = Path(__file__).parent.parent / "logs" / "comfyui-8188.pid"
@@ -391,7 +477,7 @@ class StartupChecker:
         err_f = open(log_dir / "comfyui-8188-stderr.log", "w", encoding="utf-8", errors="replace")
         try:
             proc = subprocess.Popen(
-                [str(COMFY_PYTHON), "main.py", "--listen", "0.0.0.0", "--port", "8188",
+                [str(comfy_python), "main.py", "--listen", "0.0.0.0", "--port", "8188",
                  # ══════════════ 这两个参数是 V100 上的速度关键，别删 ══════════════
                  # ① --disable-cuda-malloc （必须项，2026-10-14 实测）
                  #    torch 2.0+ 起 ComfyUI 默认启用 cudaMallocAsync，设备名会变成
@@ -420,7 +506,7 @@ class StartupChecker:
                  #      比默认回退路径快。（这一项没单独隔离测量，是和 ① 一起上的。）
                  # ═══════════════════════════════════════════════════════════════
                  "--disable-cuda-malloc", "--use-pytorch-cross-attention"],
-                cwd=str(COMFY_DIR), env=env,
+                cwd=str(comfy_dir), env=env,
                 stdout=out_f, stderr=err_f, stdin=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
@@ -431,7 +517,9 @@ class StartupChecker:
             except Exception:
                 pass
         except Exception as e:
-            self.results.append(CheckResult("ComfyUI", "fail", f"启动异常(8188): {e}"))
+            hint = f"（目录无效：{comfy_dir}）" if getattr(e, "winerror", 0) == 267 else ""
+            print(f"[bootstrap] ❌ ComfyUI 启动异常(8188){hint}: {e!r}", flush=True)
+            self.results.append(CheckResult("ComfyUI", "fail", f"启动异常(8188): {e}{hint}"))
             out_f.close(); err_f.close()
             return False
 
@@ -510,7 +598,15 @@ class StartupChecker:
 
     # ─── 模型文件 ─────────────────────────────
     def _check_models(self):
-        missing = [name for name, path, req in REQUIRED_MODELS if not path.exists()]
+        comfy_dir, _ = _comfy_layout()
+        if comfy_dir is None:
+            # 没装 ComfyUI 时这些权重本来就不该在，报「0/8 缺少 FLUX…」纯噪音，
+            # 用户会以为下载坏了。直接说明跳过。
+            self.results.append(CheckResult(
+                "模型文件", "warn", "跳过（这台机器没有 ComfyUI）", required=False))
+            return
+        missing = [name for name, rel, req in REQUIRED_MODELS
+                   if not (comfy_dir / rel).exists()]
         found = len(REQUIRED_MODELS) - len(missing)
         if not missing:
             self.results.append(CheckResult("模型文件", "ok", f"{found}/{len(REQUIRED_MODELS)} 就绪"))
@@ -536,8 +632,11 @@ class StartupChecker:
                 if not line.strip():
                     continue
                 p = [x.strip() for x in line.split(",")]
-                name, temp, used, total = p[0], int(p[1]), int(p[2]), int(p[3])
-                lim = int(float(p[4])) if len(p) > 4 else 0
+                name = p[0]
+                temp = _int_field(p[1]) if len(p) > 1 else 0
+                used = _int_field(p[2]) if len(p) > 2 else 0
+                total = _int_field(p[3]) if len(p) > 3 else 0
+                lim = _int_field(p[4]) if len(p) > 4 else 0
                 cards.append(f"{name} {used//1024}G/{total//1024}G·{temp}°C")
                 max_temp = max(max_temp, temp)
                 used_mb += used

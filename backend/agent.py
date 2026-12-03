@@ -376,9 +376,15 @@ def provider_available() -> bool:
     if prov == "remote":
         try:
             from . import describer
-            return describer.remote_ready()
+            if describer.remote_ready():
+                return True
         except Exception:
-            return False
+            pass
+        # ★ 2026-12-03：provider=remote 但没配 models.llm.remote（base_url/model 空）时，
+        #   _call_ollama 实际会降级走本地 Ollama —— 这里也要按"本地可用"判断，
+        #   否则日志写"provider=remote 本机不可用（这是正常的）"，而实际是
+        #   "本机没装对话模型"，用户被这句话误导。
+        prov = "ollama"
     if prov == "strata":
         try:
             import urllib.request as _u
@@ -396,11 +402,11 @@ def provider_available() -> bool:
                 return r.status == 200
         except Exception:
             return False
-    # 其余都当 Ollama
+    # 其余都当 Ollama：服务在线**且**确实装了模型才算可用。
+    # （只有服务没有模型时，每轮都会 404 model not found → 界面变呆、日志变脏）
     try:
-        import urllib.request as _u
-        with _u.urlopen("http://127.0.0.1:11434/api/tags", timeout=3) as r:
-            return r.status == 200
+        from . import describer
+        return bool(describer.resolve_model())
     except Exception:
         return False
 
@@ -413,8 +419,13 @@ def warm_up(timeout: int = 300) -> bool:
       不先让路的话 Ollama 会被挤到系统内存（表现是"模型加载了但奇慢"）。
     """
     if not provider_available():
-        print(f"[agent] provider={_provider()} 本机不可用，跳过预热（这是正常的）", flush=True)
+        # provider=remote 但没配远程时，真实走向是本地 Ollama —— 别把"没装模型"
+        # 说成"provider 本机不可用（这是正常的）"，那样用户会以为自己配对了。
+        print(f"[agent] provider={_provider()} 不可用（本机没有可用的对话模型），跳过预热", flush=True)
         return False
+    if _provider() == "remote":
+        # 远程模型没有"本地热身"这回事，别去把 Ollama 拉起来白占显存
+        return True
     from . import gpu_state
     if gpu_state.is_generating():
         print("[agent] ComfyUI 正在出图/建模，跳过对话模型预热（避免抢显存）")
@@ -759,6 +770,22 @@ def _stream_model(prompt: str, timeout: int = 600, status: dict = None,
                                                     json_schema=json_schema if _use_schema() else None):
             yield acc
         return
+    # provider=remote（或 auto 且已配远程）：先走 OpenAI 兼容流式。
+    # 2026-12-03 补：原来这里漏了 remote，聊天只走 Ollama /api/generate，
+    # 而其它功能（提示词扩写）走 remote —— 同一份配置下"只有聊天变呆"就是这么来的。
+    _prov = _provider()
+    if _prov == "remote" or (_prov in ("", "auto") and describer.remote_ready()):
+        st = status if status is not None else {}
+        got_any = False
+        for acc in describer._stream_remote(
+                prompt, timeout, st, json_mode=True,
+                json_schema=json_schema if _use_schema() else None):
+            got_any = True
+            yield acc
+        if got_any:
+            return
+        if _prov == "remote" and not describer.remote_ready():
+            print("[agent] provider=remote 但没配 models.llm.remote，改走本地", flush=True)
     if _provider() != "tuned":
         p = describer._profile()
         for acc in describer._stream_once(prompt, describer.OLLAMA_MODEL, p["think"],
@@ -884,6 +911,11 @@ def _cold_start_timeout(timeout: int) -> int:
     再把这一轮的超时抬到至少 240s（首轮还要含 KV 初始化）。
     """
     try:
+        if not provider_available():
+            # 没有可用对话模型时，没必要再走一遍"热身 → 失败 → 保留超时"，
+            # 那三条日志只会让用户以为程序在加载什么（现场日志里每句话刷一遍）。
+            print("[agent] 本机没有可用的对话模型（未安装/未启动）→ 本轮走简化流程")
+            return timeout
         if not is_ready():
             print("[agent] 模型未就绪（冷启动）→ 先热身…首次可能要 1~2 分钟")
             if warm_up(timeout=300):

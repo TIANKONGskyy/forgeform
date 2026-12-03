@@ -48,7 +48,8 @@ def _gpu_info():
             timeout=10, text=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         free, temp = out.splitlines()[0].split(",")[:2]
-        return int(free.strip()), int(temp.strip())
+        from .nvparse import to_int
+        return to_int(free.strip()), to_int(temp.strip())
     except Exception:
         return None, None
 

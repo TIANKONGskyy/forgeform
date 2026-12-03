@@ -1518,6 +1518,7 @@ class Pipeline:
         这里只留 ≥90°C 的极端冗余，正常流程不阻塞。
         """
         import subprocess
+        from .nvparse import to_int
         waited = 0
         while waited < max_wait:
             try:
@@ -1525,13 +1526,17 @@ class Pipeline:
                     ["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader"],
                     timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 ).decode().strip()
-                temp = int(out.split()[0])
+                # ★ 2026-12-03：温度可能是 "74.16"（笔记本驱动）。旧代码 int() 抛异常 →
+                #   except 吞掉 → 空转到 60s，还打一行"超过 90°C 超时"（实际 63°C）。
+                temp = to_int(out.split()[0] if out.split() else None)
+                if temp is None:
+                    return          # 读不出来就没有判据，直接放行（别拿异常当"很热"）
                 if temp <= target_temp:
                     if waited >= 10:
                         self._log(f"🧊 GPU 已降温至 {temp}°C（等待 {waited}s）")
                     return
             except Exception:
-                pass
+                return              # nvidia-smi 都没有（无卡/无驱动）→ 这项检查不适用
             time.sleep(10)
             waited += 10
         if waited >= 10:

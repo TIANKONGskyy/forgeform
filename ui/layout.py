@@ -98,6 +98,11 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
 
                 chatbot = gr.Chatbot(
                     label="",
+                    # 显式声明元组格式：不写的话 Gradio 每启动一次就警告一遍
+                    # "type 参数没指定，默认按 tuples，将来会移除"。
+                    # 这里的历史/增量都按 [[user, bot], ...] 处理，保持 tuples。
+                    type="tuples",
+                    allow_tags=False,   # 同上：Gradio 6 会改默认值，先钉住现在的行为
                     value=_chat_value(initial.get('conversation') or []) or [[None, conv.get_initial_message()]],
                     show_label=False,
                     elem_id="chatbox",

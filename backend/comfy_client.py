@@ -87,14 +87,16 @@ class ComfyUIClient:
         """读取 GPU 温度（摄氏度），失败返回 None
         2026-08-13：温度看门狗用，轻量 nvidia-smi 单查询
         2026-08-20：gpu_index 指定查哪张卡（image 实例=GPU0，media 实例=GPU1）
+        2026-12-03：字段可能是 "74.16"（笔记本驱动），用 to_int 容错，别再当成 None
         """
         import subprocess
+        from .nvparse import to_int
         try:
             cmd = ["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"]
             if gpu_index is not None:
                 cmd = ["nvidia-smi", "-i", str(gpu_index)] + cmd[1:]
             out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=5).decode().strip()
-            return int(out.split("\n")[0].strip())
+            return to_int(out.split("\n")[0].strip())
         except Exception:
             return None
     

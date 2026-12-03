@@ -1,4 +1,4 @@
-﻿铸想 ForgeForm 一键安装（Windows）
+铸想 ForgeForm 一键安装（Windows）
 
 怎么用
   1. 解压本压缩包到任意目录
@@ -14,9 +14,11 @@
   - 主程序放在 %USERPROFILE%\ForgeForm
 
 关于模型
-  安装器只装运行环境（约 1 GB）。出图/建模权重要另外下：
+  安装器只装运行环境。出图/建模权重、Ollama 与对话模型现在一条命令装齐：
     cd %USERPROFILE%\ForgeForm
-    python tools\first_run.py --with-image
+    python tools\auto_setup.py
+  （按本机显卡/内存自动选方案；6 GB 笔记本走直连 SD1.5 + 2mini，不装 ComfyUI。
+    实测约 10-30 GB 下载，Ctrl+C 安全，重跑续传。）
 
 要求
   - Windows 10/11 x64

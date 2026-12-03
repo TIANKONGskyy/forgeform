@@ -21,7 +21,28 @@ cd forgeform
 
 没装 git 就下 zip：<https://github.com/TIANKONGskyy/forgeform/releases/latest>
 
-## 2. 装依赖
+## 2. 装依赖（一条命令装齐，推荐）
+
+```powershell
+python tools/auto_setup.py
+```
+
+它会自己做完四件事，**不用你选模型**：
+
+1. 探测显卡/显存/内存/磁盘，自动选一套适配这台机器的方案（6 GB 笔记本走直连：SD1.5 出图 + 2mini 建模，**不装 ComfyUI**）；
+2. 建独立运行环境，装 CUDA 版 PyTorch、diffusers、Hunyuan3D；
+3. 装 Ollama 后台运行时 + 按显存自动选一个对话模型；
+4. 下出图/建模权重，**全部成功才写 `config.json`**，最后跑一次体检。
+
+也可以双击 **`装齐.bat`**（同一件事，带暂停便于看输出）。下载约 10–30 GB，Ctrl+C 安全，**再跑一次会续传**。
+
+```powershell
+python tools/auto_setup.py --dry-run   # 只看会下什么、多大、装到哪
+python tools/auto_setup.py --plan starter --llm qwen3.5:2b-q4_K_M   # 手动指定
+python tools/auto_setup.py --verify    # 装完真出一张图验证
+```
+
+只有想自己一步步装时才看下面这两段：
 
 ```powershell
 python -m pip install -r requirements.txt
