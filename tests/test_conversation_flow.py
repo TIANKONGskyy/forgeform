@@ -1383,8 +1383,9 @@ class TestTunedServiceWiring(unittest.TestCase):
         import shutil
         import app as A
         tmp = Path(tempfile.mkdtemp(prefix="dsh-stlbtn-"))
-        orig = A.conv._do_export_stl
-        A.conv._do_export_stl = lambda st: {"project": dict(st, stl_path=str(tmp / "m.stl")),
+        from backend.conversation import ConversationManager
+        orig = ConversationManager._do_export_stl
+        ConversationManager._do_export_stl = lambda self, st: {"project": dict(st, stl_path=str(tmp / "m.stl")),
                                            "reply": "✅ **STL 已导出！** 100mm", "images": []}
         try:
             (tmp / "m.stl").write_bytes(b"solid x")
@@ -1401,7 +1402,7 @@ class TestTunedServiceWiring(unittest.TestCase):
             notes = " ".join(str(o) for o in outs)
             self.assertIn("STL 已导出", notes, "结果必须回显（成功/失败都要）")
         finally:
-            A.conv._do_export_stl = orig
+            ConversationManager._do_export_stl = orig
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_export_stl_button_warns_without_model(self):
@@ -1797,13 +1798,13 @@ class TestTunedServiceWiring(unittest.TestCase):
                 c.arm_autopilot(st, "图片已生成")
                 st["auto_deadline"] = _t.time() - 1
                 fired = {}
-                orig_fire = c.autopilot_fire
-                c.autopilot_fire = lambda s: (fired.update(ok=True),
+                orig_fire = ConversationManager.autopilot_fire
+                ConversationManager.autopilot_fire = lambda self, s: (fired.update(ok=True),
                                               {"project": s, "reply": "已自动建模", "images": []})[1]
                 try:
                     chunks = list(A.on_autopilot_tick(st))
                 finally:
-                    c.autopilot_fire = orig_fire
+                    ConversationManager.autopilot_fire = orig_fire
                 self.assertTrue(fired.get("ok"), "到点后心跳必须触发自动建模")
                 self.assertGreaterEqual(len(chunks), 2, "至少两段：提示 + 结果")
                 self.assertTrue(all(len(ch) == 1 + len(A._update_ui(st)) + 1 for ch in chunks),

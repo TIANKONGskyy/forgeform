@@ -56,11 +56,13 @@ def _buttons_for_phase(phase: str, state: dict = None) -> dict:
     phase = _phase.buttons_visible_phase(phase)
 
     v = lambda b: gr.update(visible=b)
-    off = {"refine": v(False), "gen": v(False), "edit": v(False), "model": v(False),
+    off = {"refine": v(False), "gen": v(True), "edit": v(False), "model": v(True),
            "new": v(False), "stl": v(False), "adopt": v(False)}
     has_model = bool((state or {}).get("glb_path"))
     def with_stl(d):
         d = dict(d)
+        d["gen"] = v(True)
+        d["model"] = v(True)
         d["stl"] = v(has_model)
         d["adopt"] = v(bool((state or {}).get("ref_upload_pending")))
         return d

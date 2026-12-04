@@ -26,6 +26,9 @@ def on_btn_generate(state: dict, D):
 
     文案与进度环的数字都来自 backend/timings 的**实测中位**（不再是拍脑袋的"20-40 秒"）。
     """
+    if not (state or {}).get("base_prompt") and not (state or {}).get("user_prompt"):
+        yield state, *D._update_ui_with_note(state or {}, "请先在对话中描述想要生成的图片。")
+        return
     import backend.timings as T
     state["phase"] = "generating"
     D.conv._append_conversation(state, "assistant", "",
@@ -40,6 +43,11 @@ def on_btn_generate(state: dict, D):
 
 def on_btn_model(state: dict, D):
     """生成建模（流式 generator：先显示进度，再显示结果）"""
+    from pathlib import Path
+    image = (state or {}).get("selected") or (state or {}).get("ref_upload") or ""
+    if not image or not Path(image).is_file():
+        yield state, *D._update_ui_with_note(state or {}, "请先生成图片或添加参考图，再开始建模。")
+        return
     # 用户自己按了建模 → 撤掉「自动继续」布防，否则心跳到点会再跑一次（双跑 = 白烧 GPU）
     D.conv.cancel_autopilot(state, "用户手动点了生成建模")
     import backend.timings as T

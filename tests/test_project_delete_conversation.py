@@ -54,7 +54,7 @@ def test_workspace_delete_confirmation_switches_to_new_conversation(tmp_path, mo
             result = callbacks['_delete_conversation'](target, project)
         new = result[0]
         assert new['folder'] != project['folder']
-        assert manager.current_project['folder'] == new['folder']
+        assert manager.current_project['folder'] == project['folder']
         assert project['folder'] not in [p['folder'] for p in pm.list_projects()]
         assert asset.read_bytes() == b'asset'
         assert result[-1]['visible'] is False

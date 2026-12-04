@@ -47,6 +47,6 @@ class ProjectSelectionTest(unittest.TestCase):
     new_state=rows[-1][0]
     self.assertNotEqual(new_state['folder'],original['folder'])
     self.assertEqual(rows[-1][12]['value'],new_state['folder'])
-    self.assertEqual(manager.current_project['folder'],new_state['folder'])
+    self.assertEqual(manager.current_project['folder'],original['folder'])
 
 if __name__=='__main__':unittest.main()

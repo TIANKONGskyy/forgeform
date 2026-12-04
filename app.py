@@ -344,8 +344,6 @@ def on_model_change(img_key: str, key_3d: str, state: dict):
         state["model_3d"] = key_3d
     try:
         pm.save_project(state)
-        if (conv.current_project or {}).get("folder") == state.get("folder"):
-            conv.current_project = state
     except Exception:
         pass
     return state, build_sidebar(state)
@@ -378,20 +376,23 @@ def _update_ui_with_note(state: dict, note: str, glb_override: str = None, ring:
     return tuple(vals)
 
 
-def _run_capability(cap: dict, state: dict):
+def _run_capability(cap: dict, state: dict, manager=None):
     """薄封装 → ui/handlers_capability.run（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _cap_run(cap, state, SimpleNamespace(
-        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note))
+        conv=manager or ConversationManager(project=state), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note))
 
 
 def on_submit(user_input: str, state: dict):
     """薄封装：逻辑在 ui/handlers_chat.py（2026-11-29 拆出）。"""
     from types import SimpleNamespace
+    manager = ConversationManager(project=state or {})
+    def run_capability(cap, current):
+        yield from _run_capability(cap, current, manager)
     yield from _chat_submit(user_input, state, SimpleNamespace(
-        conv=conv, agent=agent, agent_enabled=agent_enabled, cap_router=cap_router,
+        conv=manager, agent=agent, agent_enabled=agent_enabled, cap_router=cap_router,
         describer=describer, ic=ic, _update_ui=_update_ui,
-        _update_ui_with_note=_update_ui_with_note, _run_capability=_run_capability,
+        _update_ui_with_note=_update_ui_with_note, _run_capability=run_capability,
     ))
 
 
@@ -665,7 +666,7 @@ def on_btn_refine(state: dict):
     """薄封装 → ui/handlers_buttons.on_btn_refine（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _btn_refine(state, SimpleNamespace(
-        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
         _default_3d_model=_default_3d_model,
     ))
 
@@ -673,7 +674,7 @@ def on_btn_generate(state: dict):
     """薄封装 → ui/handlers_buttons.on_btn_generate（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _btn_generate(state, SimpleNamespace(
-        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
         _default_3d_model=_default_3d_model,
     ))
 
@@ -681,7 +682,7 @@ def on_btn_model(state: dict):
     """薄封装 → ui/handlers_buttons.on_btn_model（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _btn_model(state, SimpleNamespace(
-        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
         _default_3d_model=_default_3d_model,
     ))
 
@@ -689,7 +690,7 @@ def on_btn_export_stl(state: dict):
     """薄封装 → ui/handlers_buttons.on_btn_export_stl（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _btn_export_stl(state, SimpleNamespace(
-        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
         _default_3d_model=_default_3d_model,
     ))
 
@@ -697,7 +698,7 @@ def on_btn_edit(state: dict):
     """薄封装 → ui/handlers_buttons.on_btn_edit（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _btn_edit(state, SimpleNamespace(
-        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
         _default_3d_model=_default_3d_model,
     ))
 
@@ -705,7 +706,7 @@ def on_btn_new(state: dict):
     """薄封装 → ui/handlers_buttons.on_btn_new（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _btn_new(state, SimpleNamespace(
-        conv=conv, _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
+        conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
         _default_3d_model=_default_3d_model,
     ))
 
@@ -734,15 +735,16 @@ def on_typing(state: dict):
 
 
 def on_switch_project(folder_name: str):
-    proj = conv.switch_project(folder_name)
-    return proj
+    if not folder_name:
+        return gr.update()
+    return pm.load_project(folder_name)
 
 
-def refresh_history():
-    projects = conv.list_projects()
+def refresh_history(state=None):
+    projects = pm.list_projects()
     choices = [p["folder"] for p in projects]
     labels = [f'{p["folder"][:19]} — {p["user_prompt"][:24] if p["user_prompt"] else "新对话"} [{p["phase"]}]' for p in projects]
-    current=(conv.current_project or {}).get('folder')
+    current=(state or {}).get('folder')
     return gr.update(choices=choices, value=current if current in choices else None)
 
 
@@ -762,7 +764,8 @@ def on_autopilot_tick(state: dict):
     if not (state or {}).get("auto_deadline"):
         yield (state, *[gr.update() for _ in range(14)], gr.Timer(active=False))
         return
-    due, why = conv.autopilot_due(state)
+    manager = ConversationManager(project=state)
+    due, why = manager.autopilot_due(state)
     if not due:
         # 还没到期（例如用户把 delay 配置改大了，而 Timer 仍按旧值跳）→ 继续等，
         # 但把 Timer 关掉，避免它按 1 秒/旧周期反复触发把界面闪花
@@ -772,7 +775,7 @@ def on_autopilot_tick(state: dict):
     # 到点：先明确告诉用户发生了什么（不能默默开始烧 GPU）
     yield (state, *_update_ui_with_note(state, "⏱ 没有修改需求，自动开始建模（快速档，约 2-3 分钟）…"),
            gr.Timer(active=False))
-    res = conv.autopilot_fire(state)
+    res = manager.autopilot_fire(state)
     st = res.get("project") or state
     reply = res.get("reply") or "已自动建模完成"
     yield (st, *_update_ui_with_note(st, reply, res.get("glb")), gr.Timer(active=False))
@@ -815,7 +818,7 @@ def _update_ui(state: dict, glb_override: str = None, ring: str = None):
         viewer,
         btns["refine"], btns["gen"], btns["edit"], btns["model"], btns["new"], btns["stl"], btns["adopt"],
         build_sidebar(state),
-        refresh_history(),
+        refresh_history(state),
         _rail_ring(state, ring),      # 第 12 个：流程轨 + 环形进度条
         # 第 13 个：STL 文件卡片 —— 只显示**当前组**的 STL。没导出过就不画框
         # （gr.File 即使 value=None 也会画空框，用户会觉得"这东西一直在那里" ✗）
@@ -1191,9 +1194,6 @@ def build():
                 if (current or {}).get("folder") == folder:
                     # Avoid saving deleted state through ConversationManager.new_project.
                     current = pm.create_project()
-                    conv.current_project = current
-                elif (conv.current_project or {}).get("folder") == folder:
-                    conv.current_project = current
                 return current, *_update_ui(current), gr.Timer(active=False), gr.update(visible=False)
             except Exception as exc:
                 gr.Warning(f"删除对话失败：{exc}")

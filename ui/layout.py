@@ -169,6 +169,20 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     ex_chip_1 = gr.Button("不锈钢书签 · 镂空花纹", size="sm", elem_classes="chip")
                     ex_chip_2 = gr.Button("小夜灯 · 摩擦壳", size="sm", elem_classes="chip")
                     ex_chip_3 = gr.Button("手机支架 · 可折叠", size="sm", elem_classes="chip")
+                # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
+                with gr.Row(elem_classes="action-bar"):
+                    btn_gen = gr.Button("生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
+                    btn_model = gr.Button("生成 3D", variant="secondary", scale=0, min_width=104,
+                                          visible=init_btns["model"]["visible"], elem_id="btn_model")
+                    btn_refine = gr.Button("补充要求", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")
+                    btn_edit = gr.Button("按描述改图", variant="secondary", visible=init_btns["edit"]["visible"], elem_id="btn_edit")
+                    btn_new = gr.Button("新建作品", variant="secondary", visible=init_btns["new"]["visible"], elem_id="btn_new")
+                    btn_stl = gr.Button("导出 STL", variant="secondary", visible=init_btns["stl"]["visible"], elem_id="btn_stl")
+                    # 「采用为参考图」：联网找图后必须确认 → 端到端 bug A 修
+                    btn_adopt = gr.Button("采用为参考图", variant="primary",
+                                         visible=init_btns.get("adopt", {"visible": False})["visible"],
+                                         elem_id="btn_adopt")
+
                 with gr.Accordion("一键处理当前模型", open=False, elem_classes="workspace-menu"):
                     with gr.Row():
                         quick_action = gr.Dropdown(
@@ -191,20 +205,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         # 2026-11-29：动作条里已有「修改图片」，这里不再重复
                         btn_edit_submit = gr.Button("按描述改图", variant="secondary",
                                                     scale=0, min_width=96, elem_id="btn_edit_submit")
-
-                # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
-                with gr.Row(elem_classes="action-bar"):
-                    btn_model = gr.Button("生成 3D", variant="primary", scale=0, min_width=104,
-                                          visible=init_btns["model"]["visible"], elem_id="btn_model")
-                    btn_refine = gr.Button("补充要求", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")
-                    btn_gen = gr.Button("生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
-                    btn_edit = gr.Button("按描述改图", variant="secondary", visible=init_btns["edit"]["visible"], elem_id="btn_edit")
-                    btn_new = gr.Button("新建作品", variant="secondary", visible=init_btns["new"]["visible"], elem_id="btn_new")
-                    btn_stl = gr.Button("导出 STL", variant="secondary", visible=init_btns["stl"]["visible"], elem_id="btn_stl")
-                    # 「采用为参考图」：联网找图后必须确认 → 端到端 bug A 修
-                    btn_adopt = gr.Button("采用为参考图", variant="primary",
-                                         visible=init_btns.get("adopt", {"visible": False})["visible"],
-                                         elem_id="btn_adopt")
 
                 # 3D 查看器（旧版同款 gr.Model3D，v3 改版漏移植）：
                 # 建模完成后在这里展示 GLB，可拖动旋转/缩放
