@@ -1,0 +1,207 @@
+# -*- coding: utf-8 -*-
+"""3D 产物的摆放归一化：切掉底座、回正、落地（2026-12-04）。
+
+为什么单独一层
+-------------
+2mini 从产品图重建时会把"地面/阴影/背景"一起当成几何：模型底下多一块平板
+（用户叫"底座"）。原来的 `tools/trim_base.py` 只在**最底层三角形占比 >12%** 时才切，
+实测只有一部分命中（花纹少的平板被漏掉）。
+
+另外重建出来的模型常常是**歪的**（图片里物体本身有倾角，或重建坐标系偏），
+导进查看器/切片软件要手动转半天。
+
+所以这里三步，纯几何、不看颜色：
+1. `cut_base`：按"水平截面面积随高度骤降"判底座 —— 比只数三角形更稳，
+   平板哪怕三角形不多，只要截面宽得多就能识别。
+2. `level`：找最大的一片朝下的平面，把它转到正下方（回正）；
+   找不到明显的底面就只做居中落地，不强扭。
+3. `center_ground`：XY 居中、底面贴 Z=0。
+"""
+from __future__ import annotations
+
+import numpy as np
+import trimesh
+
+
+def _section_area(mesh: trimesh.Trimesh, z: float) -> float:
+    try:
+        sec = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+        if sec is None:
+            return 0.0
+        try:
+            return float(sec.area)          # Path3D 自带面积，省一次投影
+        except Exception:
+            for name in ("to_2D", "to_planar"):     # trimesh 5.x 改过名字
+                fn = getattr(sec, name, None)
+                if fn is None:
+                    continue
+                try:
+                    planar = fn()[0]
+                    return float(planar.area)
+                except Exception:
+                    continue
+            return 0.0
+    except Exception:
+        return 0.0
+
+
+def cut_base(mesh: trimesh.Trimesh, *, ratio: float = 1.8, drop: float = 0.45,
+             max_cut: float = 0.25, log: list | None = None) -> tuple[trimesh.Trimesh, float | None]:
+    """切掉底部平板。判据：底部截面面积远大于中上部，且在前 max_cut 高度内骤降。
+
+    返回 (mesh, cut_z 或 None)。
+    """
+    if not len(mesh.faces):
+        return mesh, None
+    lo, hi = float(mesh.bounds[0][2]), float(mesh.bounds[1][2])
+    height = hi - lo
+    if height <= 1e-6:
+        return mesh, None
+
+    levels = [lo + height * (i + 0.5) / 30.0 for i in range(30)]
+    areas = np.array([_section_area(mesh, z) for z in levels], dtype=float)
+    if not np.any(areas > 0):
+        return mesh, None
+    upper = areas[9:27]                       # 中上部: 30%~90%
+    if upper.size == 0 or float(np.median(upper)) <= 1e-9:
+        return mesh, None
+    bottom = float(areas[:4].max())           # 底部 0~13% 的最大截面
+    if bottom <= float(np.median(upper)) * ratio:
+        return mesh, None
+
+    # 在底部区段里找"面积第一次掉到 55% 以下"的层 = 平板顶面
+    cut = None
+    for i in range(1, 9):
+        if areas[i] <= bottom * (1.0 - drop):
+            cut = float(levels[i])
+            break
+    if cut is None:
+        cut = float(levels[4])
+    cut = min(cut, lo + height * max_cut)
+    if cut <= lo + 1e-6:
+        return mesh, None
+    try:
+        out = trimesh.intersections.slice_mesh_plane(
+            mesh, plane_normal=[0, 0, 1], plane_origin=[0, 0, cut], cap=True)
+    except Exception:
+        return mesh, None
+    if out is None or len(out.faces) < max(8, int(len(mesh.faces) * 0.05)):
+        return mesh, None
+    # 切完把掉落的下半部分（如果 slice 保留了双面）去掉：只留主体连通块
+    try:
+        out = _largest(out)
+    except Exception:
+        pass
+    if log is not None:
+        log.append(f"[base] 截面面积 {bottom:.4f} vs 中上部 {float(np.median(upper)):.4f}"
+                   f" → 在 z={cut - lo:.3f} 切掉底座")
+    return out, cut
+
+
+def _largest(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    parts = mesh.split(only_watertight=False)
+    if len(parts) <= 1:
+        return mesh
+    return max(parts, key=lambda m: len(m.faces))
+
+
+def _rotation_between(a: np.ndarray, b: np.ndarray) -> np.ndarray | None:
+    """把单位向量 a 转到 b 的 4×4 旋转。
+
+    不用 `trimesh.geometry.align_vectors`：实测两向量接近平行时它给出的旋转
+    会掺进别的轴（15° 的倾斜被转成 12.25 的包围盒），因为内部靠叉积归一化，
+    叉积接近 0 时数值不稳。这里显式用 atan2 + 罗德里格斯，小于 0.5° 直接不动。
+    """
+    a = np.asarray(a, float)
+    b = np.asarray(b, float)
+    a = a / (np.linalg.norm(a) or 1.0)
+    b = b / (np.linalg.norm(b) or 1.0)
+    axis = np.cross(a, b)
+    sin_t = float(np.linalg.norm(axis))
+    cos_t = float(np.dot(a, b))
+    angle = float(np.arctan2(sin_t, cos_t))
+    if angle < np.deg2rad(0.5):
+        return None
+    if sin_t < 1e-9:                     # 完全反向：绕任意正交轴转 180°
+        helper = np.array([1.0, 0.0, 0.0]) if abs(a[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        axis = np.cross(a, helper)
+        sin_t = float(np.linalg.norm(axis))
+    axis = axis / (np.linalg.norm(axis) or 1.0)
+    return trimesh.transformations.rotation_matrix(angle, axis)
+
+
+def level(mesh: trimesh.Trimesh, *, min_share: float = 0.10,
+          log: list | None = None) -> tuple[trimesh.Trimesh, bool]:
+    """把最大的一片"朝下的平面"转到正下方。
+
+    判据：法向 z < -0.85 的面按法向聚类，某一簇面积占比 ≥ min_share 才动
+    （否则说明没有明确底面，硬转会扭转本来正常的模型）。
+    """
+    if not len(mesh.faces):
+        return mesh, False
+    normals = np.asarray(mesh.face_normals, dtype=float)
+    areas = np.asarray(mesh.area_faces, dtype=float)
+    down = normals[:, 2] < -0.85
+    if not np.any(down):
+        return mesh, False
+    total = float(areas.sum()) or 1.0
+    idx = np.where(down)[0]
+    # 用最大面积那张面的法向当参考，收集与它近平行的面
+    ref = normals[idx[int(np.argmax(areas[idx]))]]
+    close = idx[normals[idx] @ ref > 0.98]
+    share = float(areas[close].sum()) / total
+    if share < min_share:
+        return mesh, False
+    if float(np.dot(ref, [0, 0, -1])) > 0.9995:
+        return mesh, False           # 已经水平，不做无意义的旋转
+    rot = _rotation_between(ref, [0, 0, -1])
+    if rot is None:
+        return mesh, False
+    out = mesh.copy()
+    try:
+        out.apply_transform(rot)
+    except Exception:
+        return mesh, False
+    if log is not None:
+        log.append(f"[level] 底面占 {share * 100:.1f}% 面积 → 已回正")
+    return out, True
+
+
+def center_ground(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    out = mesh.copy()
+    lo, hi = out.bounds
+    shift = np.array([-(lo[0] + hi[0]) / 2.0, -(lo[1] + hi[1]) / 2.0, -lo[2]])
+    out.apply_translation(shift)
+    return out
+
+
+def normalize(mesh: trimesh.Trimesh, *, cut: bool = True, upright: bool = True,
+              log: list | None = None) -> tuple[trimesh.Trimesh, dict]:
+    """切底座 → 回正 → 居中落地。返回 (mesh, 说明)。"""
+    info = {"cut_z": None, "leveled": False,
+            "faces_in": int(len(mesh.faces)), "faces_out": int(len(mesh.faces))}
+    work = mesh
+    # 顺序：先回正再切 —— 倾斜的薄板水平截面是一窄条，按面积判会漏；
+    # 回正之后底座才是"一眼宽平板"。
+    if upright:
+        work, leveled = level(work, log=log)
+        info["leveled"] = leveled
+    if cut:
+        work, cut_z = cut_base(work, log=log)
+        info["cut_z"] = cut_z
+        if cut_z is not None:
+            work, _ = level(work, log=log)     # 切完底面可能又歪，再校一次
+    work = center_ground(work)
+    info["faces_out"] = int(len(work.faces))
+    return work, info
+
+
+def normalize_file(path: str, out_path: str | None = None, *, cut: bool = True,
+                   upright: bool = True) -> dict:
+    """对 GLB 文件做一次归一化（原地或另存）。供 pipeline 直接调用。"""
+    mesh = trimesh.load(path, force="mesh")
+    log: list[str] = []
+    mesh, info = normalize(mesh, cut=cut, upright=upright, log=log)
+    mesh.export(out_path or path)
+    info["log"] = log
+    return info

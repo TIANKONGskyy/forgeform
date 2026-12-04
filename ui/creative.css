@@ -434,3 +434,14 @@ body[data-ff-theme="light"] .ast-card{background:#fff!important;border-color:#d7
 @media(max-width:850px) {
  .main-wrap>.asset-col,.main-wrap>.side-col,.main-wrap>.chat-col { width:100%!important; max-width:none!important; }
 }
+
+/* ── 实时硬件读数条（2026-12-04）────────────────────────────── */
+.hw-strip{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;
+  padding:6px 12px;margin:0 0 6px;border-radius:10px;
+  background:rgba(120,140,170,.06);border:1px solid rgba(120,140,170,.16);
+  font-size:12px;line-height:1.5;color:#9aa7b8;transition:background .3s,border-color .3s}
+.hw-strip.hw-busy{background:rgba(90,210,190,.10);border-color:rgba(90,210,190,.35);color:#dfe9f4}
+.hw-cell{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap}
+.hw-cell i{font-style:normal;opacity:.62;font-size:11px}
+.hw-cell b{font-weight:600;font-variant-numeric:tabular-nums}
+.hw-strip.hw-busy .hw-cell b{color:#8fe6d8}

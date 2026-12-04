@@ -44,13 +44,49 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 min_width=220,
             )
             btn_new_top = gr.Button("＋ 新建作品", variant="secondary", scale=1, min_width=96, elem_id="new_project_top")
+            history_delete = gr.Button("删除对话", variant="secondary", scale=0, min_width=84, elem_id="history_delete")
 
         gr.HTML('<nav class="workspace-jumps" aria-label="创作区快捷导航">'
                 '<a href="#chatbox">对话</a><a href="#asset_pick">产物库</a>'
                 '<a href="#workspace_details">项目与模型</a></nav>')
 
+        # 实时硬件读数条：跑图/建模时能看见 GPU 利用率、显存、温度、功率、核心频率。
+        # 独立 Timer 刷新，不参与对话那 11 个输出。
+        from ui import hardware_panel as _hw
+        hw_panel = gr.HTML(_hw.render(None), elem_id="hw_panel")
+
         # ── 主体：左侧对话区（宽）+ 右侧侧边栏（窄）────
         with gr.Row(elem_classes="main-wrap"):
+            # 左侧作品入口：展开后浏览和管理所有产物。
+            with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
+                with gr.Accordion("◇  作品库", open=False, elem_id="asset_drawer"):
+                    asset_side = gr.HTML(asset_ui.sidebar_html(), elem_id="asset_side")
+                    asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
+                                             label="选择产物", show_label=True,
+                                             container=True, elem_id="asset_pick")
+                    with gr.Row(elem_classes="asset-actions"):
+                        asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
+                        asset_open = gr.Button("打开选中", size="sm", variant="secondary",
+                                               elem_id="asset_open")
+                    asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
+                                             elem_id="asset_preview")
+                    asset_model_preview = gr.Model3D(label="模型预览", visible=False, height=240,
+                                                     elem_id="asset_model_preview")
+                    with gr.Group(elem_classes="asset-tools"):
+                        gr.Markdown("选择产物后，可复制文件、引用或修改。", elem_classes="asset-help")
+                        asset_path = gr.Textbox(label="产物路径", interactive=False, visible=True,
+                                                elem_id="asset_path", value="")
+                        asset_copy_file = gr.Button("复制文件 · Ctrl+Shift+C", size="sm", elem_id="asset_copy_file")
+                        asset_copy = gr.Button("复制路径", size="sm", elem_id="asset_copy")
+                        gr.HTML('<div id="asset_copy_status" role="status" aria-live="polite"></div>')
+                        asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="例如：保留主体，把杯身改成蓝色",
+                                                            lines=2, elem_id="asset_revision_prompt")
+                        with gr.Row(elem_classes="asset-actions"):
+                            asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
+                            asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
+                        asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False, visible=False)
+                        asset_del = gr.Button("删除所选产物", size="sm", variant="stop", elem_id="asset_del")
+                    asset_msg = gr.Markdown("", elem_id="asset_msg")
             with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
                 gr.HTML('<div class="creation-heading"><div><span class="creation-kicker">CREATIVE WORKSPACE</span><h1>从想法到作品</h1>'
                         '<p>描述你的想法，逐步生成图片和 3D 模型。</p></div>'
@@ -87,7 +123,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                      scale=8, min_width=120, elem_id="chat_input",
                                      show_label=False, container=False)
                     send = gr.Button("发送", variant="primary", scale=0, min_width=76, elem_id="send_btn")
-                with gr.Group(elem_classes="reference-panel"):
+                with gr.Accordion("＋ 上传参考图", open=False, elem_classes="reference-panel"):
                     with gr.Row(elem_classes="reference-header"):
                         gr.HTML('<div class="reference-title"><strong>参考图建模</strong><span>上传后自动清理背景，也可以先按提示修改。</span></div>')
                         ref_up = gr.UploadButton("上传图片", file_types=["image"],
@@ -199,36 +235,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 # 绝不能用常驻 1 秒一跳 —— Gradio 会为每个事件显示"处理中"，界面看着一直在弹 ✗
                 auto_timer = gr.Timer(value=float(conv.autopilot_cfg()["delay_sec"]), active=False)
 
-            # 对话区（宽，占主视觉）
-            # 左列：产物库（常驻）。所有能力产物自动入库，点「打开」直接进查看器
-            with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
-                gr.HTML('<div class="panel-heading"><div><span class="panel-kicker">LIBRARY</span><h2>作品库</h2></div><span class="panel-glyph">◇</span></div>')
-                asset_side = gr.HTML(asset_ui.sidebar_html(), elem_id="asset_side")
-                asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
-                                         label="选择产物", show_label=True,
-                                         container=True, elem_id="asset_pick")
-                with gr.Row(elem_classes="asset-actions"):
-                    asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
-                    asset_open = gr.Button("打开选中", size="sm", variant="secondary",
-                                           elem_id="asset_open")
-                asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
-                                         elem_id="asset_preview")
-                with gr.Accordion("产物操作与管理", open=False, elem_classes="asset-tools"):
-                    gr.Markdown("选择产物后，可复制文件、引用或修改。", elem_classes="asset-help")
-                    asset_path = gr.Textbox(label="产物路径", interactive=False, visible=True,
-                                            elem_id="asset_path", value="")
-                    asset_copy_file = gr.Button("复制文件 · Ctrl+Shift+C", size="sm", elem_id="asset_copy_file")
-                    asset_copy = gr.Button("复制路径", size="sm", elem_id="asset_copy")
-                    gr.HTML('<div id="asset_copy_status" role="status" aria-live="polite"></div>')
-                    asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="例如：保留主体，把杯身改成蓝色",
-                                                        lines=2, elem_id="asset_revision_prompt")
-                    with gr.Row(elem_classes="asset-actions"):
-                        asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
-                        asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
-                    with gr.Accordion("删除产物", open=False):
-                        asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False)
-                        asset_del = gr.Button("删除所选产物", size="sm", variant="stop", elem_id="asset_del")
-                asset_msg = gr.Markdown("", elem_id="asset_msg")
             # 侧边栏（窄）
             with gr.Column(scale=3, min_width=260, elem_classes="side-col", elem_id="workspace_details"):
                 gr.HTML('<div class="panel-heading"><div><span class="panel-kicker">PROJECT</span><h2>项目详情</h2></div><span class="panel-glyph">◈</span></div>')
@@ -253,13 +259,15 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
         # ★ 2026-11-27：五项能力工作台挪到主区下方 —— 放在对话上方会让
         #   首屏变成"三个折叠面板 + 对话框"，而且和产物库重复（产物都进左列了）。
         from backend.capability_ui import render as render_capabilities
-        render_capabilities()
+        with gr.Accordion("更多工具（也可以直接在对话中提出要求）", open=False, elem_classes="advanced-tools"):
+            render_capabilities()
 
 
         components = {
             name: val for name, val in locals().items()
             if not name.startswith("_") and name not in ("app", "components")
         }
+        _hw.wire(components)
         if callable(wire):
             wire(components)   # 必须在 with 块内绑定事件
     return app, components

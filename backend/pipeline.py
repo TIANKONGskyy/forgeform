@@ -1033,6 +1033,18 @@ class Pipeline:
         except Exception as _e:
             self._log(f"[trim] 跳过（{type(_e).__name__}: {_e}）")
 
+        # ★ 2026-12-04（宇凯）：建模后自动切底座 + 回正 + 落地。
+        #   trim_base 只数"最底层三角形占比"，平板三角形稀疏时会漏；这里再按
+        #   **水平截面面积随高度骤降**判一次（平板宽而薄 → 截面远大于中上部）。
+        #   回正只看"最大朝下平面"，没有明确底面就只做居中落地，不强扭。
+        try:
+            from .mesh_pose import normalize_file as _normalize_pose
+            _pose = _normalize_pose(output_path)
+            if _pose.get("cut_z") is not None or _pose.get("leveled"):
+                self._log("🧭 摆放归一化: " + "；".join(_pose.get("log") or []))
+        except Exception as _e:
+            self._log(f"[pose] 跳过（{type(_e).__name__}: {_e}）")
+
         parts, faces = self._mesh_parts(output_path)
         flat, flat_msg = self._mesh_is_flat_slab(output_path)
         bad = parts < 0 or parts > 200 or faces < 100 or flat
