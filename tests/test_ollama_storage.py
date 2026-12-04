@@ -81,3 +81,13 @@ def test_studio_service_passes_fallback_to_ollama(tmp_path, monkeypatch):
     monkeypatch.setattr('subprocess.Popen', launch)
     assert app._ensure_ollama() == 'ollama.exe'
     assert launch.call_args.kwargs['env']['OLLAMA_MODELS'] == str(tmp_path / 'models' / 'ollama')
+
+
+def test_broken_default_model_folder_uses_app_fallback(tmp_path, monkeypatch):
+    from backend import ollama_storage as storage
+    default = tmp_path / 'user' / '.ollama' / 'models'
+    monkeypatch.setattr(storage.os.path, 'lexists', lambda p: str(p) == str(default))
+    original = storage._writable_directory
+    monkeypatch.setattr(storage, '_writable_directory', lambda p: False if p == default else original(p))
+    result = storage.service_environment(tmp_path / 'app', environ={'USERPROFILE': str(tmp_path / 'user')})
+    assert result['OLLAMA_MODELS'] == str((tmp_path / 'app' / 'models' / 'ollama').resolve())

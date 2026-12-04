@@ -121,6 +121,21 @@ function Invoke-Boot([string[]]$bootArgs) {
     return $LASTEXITCODE
 }
 
+# Interactive installs choose a destination; scripted callers retain -Dest.
+if (-not $PSBoundParameters.ContainsKey('Dest') -and [Environment]::UserInteractive) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $picker = New-Object System.Windows.Forms.FolderBrowserDialog
+    $picker.Description = '选择铸想的安装文件夹（可新建文件夹）'
+    $picker.ShowNewFolderButton = $true
+    $picker.SelectedPath = $Dest
+    if ($picker.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK -or -not $picker.SelectedPath) {
+        Say '已取消安装。' 'Yellow'
+        exit 0
+    }
+    $Dest = $picker.SelectedPath
+}
+$Dest = [System.IO.Path]::GetFullPath($Dest)
+
 # ---------------------------------------------------------------- 1. 环境
 Say $Banner 'Cyan'
 Say '[1/5] 环境检查' 'White'
@@ -128,7 +143,8 @@ $os = [System.Environment]::OSVersion.Version
 Say "  系统：Windows $($os.Major).$($os.Minor) ($env:PROCESSOR_ARCHITECTURE)"
 $gpu = & nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>$null
 if ($gpu) { Ok "显卡：$gpu" } else { Warn "没检测到 NVIDIA 显卡（只能用 CPU 跑，会很慢）" }
-$free = [math]::Round((Get-PSDrive ($env:USERPROFILE.Substring(0,1))).Free / 1GB, 1)
+$drive = [System.IO.Path]::GetPathRoot($Dest)
+$free = [math]::Round((New-Object System.IO.DriveInfo($drive)).AvailableFreeSpace / 1GB, 1)
 Say "  磁盘剩余：$free GB（建议 ≥ 30 GB）"
 if ($free -lt 10) { Bad "磁盘太小，先清理再装"; exit 1 }
 

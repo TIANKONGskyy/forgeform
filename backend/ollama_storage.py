@@ -33,7 +33,15 @@ def service_environment(root, model_root=None, environ=None, log=None):
     env['OLLAMA_NOPRUNE'] = '1'
     raw = env.get('OLLAMA_MODELS', '').strip()
     if not raw:
-        return env
+        home = env.get('USERPROFILE') or env.get('HOME')
+        if not home:
+            return env
+        default_dir = Path(home) / '.ollama' / 'models'
+        # A broken Windows junction exists as a directory entry but cannot be
+        # traversed. Ollama otherwise inherits it and fails before listening.
+        if not os.path.lexists(default_dir):
+            return env
+        raw = str(default_dir)
     configured = Path(os.path.expandvars(raw)).expanduser()
     if _writable_directory(configured):
         env['OLLAMA_MODELS'] = str(configured)

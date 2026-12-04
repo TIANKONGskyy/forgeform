@@ -183,3 +183,15 @@ body[data-ff-theme="light"] .pipe-step { color:var(--ff-text-2)!important; opaci
 #history_delete{min-width:92px!important;flex:0 0 auto!important;white-space:nowrap!important;word-break:keep-all!important}
 #new_project_top{min-width:112px!important;flex:0 0 auto!important;white-space:nowrap!important}
 @media(max-width:700px){#history_delete,#new_project_top{min-width:84px!important;font-size:12px!important}}
+
+/* The library is a dedicated Studio navigation destination. */
+body[data-ff-view="workspace"] .asset-col{display:none!important}
+@media(min-width:1001px){body[data-ff-view="workspace"] .main-wrap{grid-template-columns:minmax(0,1fr) 260px!important}body[data-ff-view="workspace"] .main-wrap>.chat-col{grid-column:1!important}body[data-ff-view="workspace"] .main-wrap>.side-col{grid-column:2!important}}
+body[data-ff-view="assets"] .navbar,body[data-ff-view="assets"] #hw_panel,body[data-ff-view="assets"] .workspace-jumps,body[data-ff-view="assets"] .chat-col,body[data-ff-view="assets"] .side-col,body[data-ff-view="assets"] .advanced-tools{display:none!important}
+body[data-ff-view="assets"] .main-wrap{display:block!important;max-width:900px;margin:auto}
+body[data-ff-view="assets"] .asset-col{display:block!important;width:100%!important;max-width:none!important}
+body[data-ff-view="assets"] #asset_side .ast-list{max-height:300px!important}
+
+body[data-ff-view="assets"] .gradio-container .main-wrap #workspace_details{display:none!important}
+body[data-ff-view="assets"] .gradio-container .main-wrap{display:flex!important;max-width:900px!important}
+body[data-ff-view="assets"] .gradio-container .main-wrap .asset-col{flex:1 1 100%!important;width:100%!important;max-width:none!important}

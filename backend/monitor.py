@@ -120,68 +120,71 @@ class HardwareMonitor:
         ram_total_gb = round(ram.total / (1024**3), 1)
 
         # GPU (NVIDIA) - extended query (2026-08-20: dual-card aware, aggregates both GPUs)
-        gpu_pct = gpu_mem_used = gpu_mem_total = gpu_temp = 0
-        gpu_power = gpu_power_limit = 0
-        gpu_clock = gpu_mem_clock = 0
+        gpu_pct = gpu_mem_used = gpu_mem_total = gpu_temp = None
+        gpu_power = gpu_power_limit = gpu_clock = gpu_mem_clock = None
         gpu_cards = []
+        def number(value):
+            try:
+                return float(value.strip())
+            except (ValueError, TypeError, AttributeError):
+                return None
+        def aggregate(values, op):
+            valid = [v for v in values if v is not None]
+            return op(valid) if valid else None
         try:
-            out = subprocess.check_output(
-                ["nvidia-smi",
-                 "--query-gpu=utilization.gpu,memory.used,memory.total,"
-                 "temperature.gpu,power.draw,power.limit,"
-                 "clocks.current.graphics,clocks.current.memory",
-                 "--format=csv,noheader,nounits"],
-                stderr=subprocess.DEVNULL, timeout=5,
-            ).decode().strip()
-            utils, useds, totals, temps, powers, limits = [], [], [], [], [], []
-            for line in out.splitlines():
-                if not line.strip():
+            try:
+                out = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,"
+                     "temperature.gpu,power.draw,power.limit,clocks.current.graphics,clocks.current.memory",
+                     "--format=csv,noheader,nounits"], stderr=subprocess.DEVNULL, timeout=5,
+                )
+            except subprocess.CalledProcessError:
+                out = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+                     "--format=csv,noheader,nounits"], stderr=subprocess.DEVNULL, timeout=5)
+            for line in out.decode('utf-8', errors='replace').strip().splitlines():
+                p = [number(x) for x in line.split(',')]
+                if len(p) < 4:
                     continue
-                p = [x.strip() for x in line.split(",")]
-                utils.append(int(p[0])); useds.append(int(p[1])); totals.append(int(p[2]))
-                temps.append(int(p[3])); powers.append(float(p[4])); limits.append(float(p[5]))
-                gpu_cards.append({
-                    "util": int(p[0]),
-                    "mem_used_gb": round(int(p[1]) / 1024, 1),
-                    "mem_total_gb": round(int(p[2]) / 1024, 1),
-                    "temp": int(p[3]),
-                    "power_w": round(float(p[4]), 0),
-                    "power_limit_w": round(float(p[5]), 0),
-                    "clock_mhz": int(p[6]) if len(p) > 6 else 0,
-                    "mem_clock_mhz": int(p[7]) if len(p) > 7 else 0,
-                })
-            if utils:
-                gpu_pct = round(sum(utils) / len(utils))
-                gpu_mem_used = round(sum(useds) / 1024, 1)
-                gpu_mem_total = round(sum(totals) / 1024, 1)
-                gpu_temp = max(temps)
-                gpu_power = round(sum(powers), 0)
-                gpu_power_limit = round(sum(limits), 0)
-                gpu_clock = max(c["clock_mhz"] for c in gpu_cards)
-                gpu_mem_clock = max(c.get("mem_clock_mhz", 0) for c in gpu_cards)
-        except Exception:
+                p.extend([None] * (8 - len(p)))
+                gpu_cards.append({"util": p[0], "mem_used_gb": p[1] / 1024 if p[1] is not None else None,
+                                  "mem_total_gb": p[2] / 1024 if p[2] is not None else None,
+                                  "temp": p[3], "power_w": p[4], "power_limit_w": p[5],
+                                  "clock_mhz": p[6], "mem_clock_mhz": p[7]})
+            gpu_pct = aggregate([c['util'] for c in gpu_cards], lambda v: round(sum(v) / len(v)))
+            gpu_mem_used = aggregate([c['mem_used_gb'] for c in gpu_cards], lambda v: round(sum(v), 1))
+            gpu_mem_total = aggregate([c['mem_total_gb'] for c in gpu_cards], lambda v: round(sum(v), 1))
+            gpu_temp = aggregate([c['temp'] for c in gpu_cards], max)
+            gpu_power = aggregate([c['power_w'] for c in gpu_cards], sum)
+            gpu_power_limit = aggregate([c['power_limit_w'] for c in gpu_cards], sum)
+            gpu_clock = aggregate([c['clock_mhz'] for c in gpu_cards], max)
+            gpu_mem_clock = aggregate([c['mem_clock_mhz'] for c in gpu_cards], max)
+        except (OSError, subprocess.SubprocessError):
             pass
-
-        gpu_mem_pct = round(gpu_mem_used / gpu_mem_total * 100) if gpu_mem_total else 0
+        gpu_mem_pct = round(gpu_mem_used / gpu_mem_total * 100) if gpu_mem_total and gpu_mem_used is not None else None
 
         # CPU power estimation
         cpu_power_est = round(self._cpu_power_limit * cpu_pct / 100, 0)
 
         # EMA 平滑（2026-08-11）：显示值平顺不跳变
         cpu_disp = self._smooth("cpu", cpu_pct)
-        gpu_disp = self._smooth("gpu", gpu_pct)
+        gpu_disp = self._smooth("gpu", gpu_pct) if gpu_pct is not None else None
         ram_disp = self._smooth("ram", ram.percent)
-        vram_disp = self._smooth("vram", gpu_mem_pct)
-        gpu_temp_disp = self._smooth("gpu_temp", gpu_temp)
-        gpu_power_disp = round(self._smooth("gpu_power", gpu_power))
+        vram_disp = self._smooth("vram", gpu_mem_pct) if gpu_mem_pct is not None else None
+        gpu_temp_disp = self._smooth("gpu_temp", gpu_temp) if gpu_temp is not None else None
+        gpu_power_disp = round(self._smooth("gpu_power", gpu_power)) if gpu_power is not None else None
 
         # Update history
         self._update_history("cpu", cpu_disp)
-        self._update_history("gpu", gpu_disp)
+        if gpu_disp is not None:
+            self._update_history("gpu", gpu_disp)
         self._update_history("ram", ram_disp)
-        self._update_history("vram", vram_disp)
-        self._update_history("gpu_temp", gpu_temp_disp)
-        self._update_history("gpu_power", gpu_power_disp)
+        if vram_disp is not None:
+            self._update_history("vram", vram_disp)
+        if gpu_temp_disp is not None:
+            self._update_history("gpu_temp", gpu_temp_disp)
+        if gpu_power_disp is not None:
+            self._update_history("gpu_power", gpu_power_disp)
 
         self._cache = {
             # Models
@@ -199,7 +202,7 @@ class HardwareMonitor:
             "gpu_temp": gpu_temp_disp,
             "gpu_power_w": gpu_power_disp,
             "gpu_power_limit_w": gpu_power_limit,
-            "gpu_power_pct": round(gpu_power_disp / gpu_power_limit * 100) if gpu_power_limit else 0,
+            "gpu_power_pct": round(gpu_power_disp / gpu_power_limit * 100) if gpu_power_limit and gpu_power_disp is not None else None,
             "gpu_clock_mhz": gpu_clock,
             "gpu_mem_clock_mhz": gpu_mem_clock,
             "gpu_cards": gpu_cards,  # per-card detail (dual-GPU), frontend optional

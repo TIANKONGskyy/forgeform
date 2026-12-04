@@ -6,7 +6,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('toast').hidden=true,6500)}
 async function api(path,data){const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:data===undefined?undefined:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j}
 function page(id){
-  const labels={overview:'工作台',setup:'安装与环境',models:'模型与配置',version:'版本与更新',create:'创作空间'};
+  const labels={overview:'工作台',setup:'安装与环境',models:'模型与配置',version:'版本与更新',create:'创作空间',assets:'作品库'};
   if(!Object.prototype.hasOwnProperty.call(labels,id)) return;
   document.querySelectorAll('.page').forEach(e=>e.hidden=e.id!==id);
   document.querySelectorAll('.rail button[data-page]').forEach(e=>{
@@ -18,6 +18,7 @@ function page(id){
   $('breadcrumb').textContent=labels[id];
   if(id==='models'){catalog();refreshDelModel();if(typeof refreshKeys==='function')refreshKeys();}
   if(id==='overview'){hwStart();}else{hwStop();}
+  if(id==='assets'){syncAssetsFrame();}
 }
 document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>page(b.dataset.page)));
 // 深链接挪到文件末尾再执行。
@@ -62,6 +63,14 @@ $('settings').onsubmit=async e=>{e.preventDefault();try{const r=await api('confi
 // A live process is not yet a listening Gradio service. Probe its real
 // config before assigning iframe.src; browsers fire iframe load even for an
 // error page, so an early assignment otherwise leaves a permanently blank tab.
+function syncAssetsFrame(){
+  const source=$('workspace'), target=$('assets-frame'), empty=$('assets-empty');
+  if(!source || !target || !source.dataset.appBase){if(empty)empty.hidden=false;return;}
+  const theme=document.body.classList.contains('light')?'light':'dark';
+  const url=source.dataset.appBase+'/?__theme='+theme+'&__view=assets';
+  if(target.dataset.appBase!==source.dataset.appBase){target.src=url;target.dataset.appBase=source.dataset.appBase;}
+  target.hidden=false;empty.hidden=true;
+}
 let workspaceProbing = false;
 async function syncWorkspace(s) {
   const frame = $('workspace'), empty = $('create-empty'), wrap = $('ws-wrap');
@@ -87,6 +96,7 @@ async function syncWorkspace(s) {
     const theme = document.body.classList.contains('light') ? 'light' : 'dark';
     const url = base + '/?__theme=' + theme;
     frame.dataset.appBase = base;
+    syncAssetsFrame();
     if (window.__wsWait) window.__wsWait(url);
     frame.src = url;
     frame.hidden = false; wrap.hidden = false; empty.hidden = true;
@@ -292,13 +302,13 @@ async function hardware() {
   spark('hw-gpu-spark', s.gpu_hist, HW_COL.gpu, 100);
 
   // 显存
-  const vu = Number(s.vram_used_gb || 0);
-  const vt = Number(s.vram_total_gb || 0);
+  const vu = s.vram_used_gb == null ? null : Number(s.vram_used_gb);
+  const vt = s.vram_total_gb == null ? null : Number(s.vram_total_gb);
   const vp = vt ? Math.round(vu / vt * 100) : 0;
-  setText('hw-vram-used', vu.toFixed(1));
-  setText('hw-vram-total', vt.toFixed(0));
-  setText('hw-vram-frac', vp + '%');
-  setText('hw-vram-note', vp > 85 ? '接近上限' : '余量 ' + (vt - vu).toFixed(1) + ' GB');
+  setText('hw-vram-used', vu == null ? '—' : vu.toFixed(1));
+  setText('hw-vram-total', vt == null ? '—' : vt.toFixed(0));
+  setText('hw-vram-frac', vt == null || vu == null ? '—' : vp + '%');
+  setText('hw-vram-note', vt == null || vu == null ? '暂不可用' : vp > 85 ? '接近上限' : '余量 ' + (vt - vu).toFixed(1) + ' GB');
   spark('hw-vram-spark', s.vram_hist, HW_COL.vram, vt || 32);
   $('hw-vram-spark')?.closest('.hw-card')?.classList.toggle('warn', vp > 90);
 

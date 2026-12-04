@@ -180,6 +180,23 @@ CSS += (ROOT / "ui" / "desktop_workspace.css").read_text(encoding="utf-8")
 THEME_JS = r"""() => {
   const setTheme = value => { document.body.dataset.ffTheme = value === 'light' ? 'light' : 'dark'; };
   setTheme(new URLSearchParams(location.search).get('__theme'));
+  const assetView = new URLSearchParams(location.search).get('__view') === 'assets';
+  document.body.dataset.ffView = assetView ? 'assets' : 'workspace';
+  if (assetView) {
+    // Gradio installs button handlers after the initial DOM appears.
+    window.setTimeout(() => {
+      const drawer = document.querySelector('#asset_drawer');
+      const column = drawer && drawer.closest('.asset-col');
+      const row = column && column.closest('.main-wrap');
+      if (row) row.style.setProperty('display', 'block', 'important');
+      if (column) {
+        column.style.setProperty('width', '100%', 'important');
+        column.style.setProperty('max-width', 'none', 'important');
+      }
+      const button = drawer && drawer.querySelector('button');
+      if (button) button.click();
+    }, 800);
+  }
   if (!window.__forgeThemeBound) {
     window.__forgeThemeBound = true;
     window.addEventListener('message', event => {

@@ -183,6 +183,26 @@ def _comfy_layout(force: bool = False) -> tuple[Path | None, Path]:
     python = Path(COMFY_PYTHON)
     if not python.is_file():
         python = Path(sys.executable)
+    # Recent ComfyUI versions import comfy_aimdo. Prefer an existing dedicated
+    # environment when the app interpreter lacks that dependency; never install
+    # into or mutate a shared environment during startup.
+    if found and not os.environ.get("COMFY_PYTHON"):
+        try:
+            needs_aimdo = "comfy_aimdo" in (found / "main.py").read_text(encoding="utf-8", errors="replace")
+            if needs_aimdo:
+                candidates_py = [python, found / ".venv" / "Scripts" / "python.exe",
+                                 found.parent / "comfy_venv312" / "Scripts" / "python.exe"]
+                for candidate in candidates_py:
+                    if not candidate.is_file():
+                        continue
+                    probe = subprocess.run([str(candidate), "-c", "import importlib.util; raise SystemExit(0 if importlib.util.find_spec('comfy_aimdo') else 1)"],
+                                           capture_output=True, timeout=8,
+                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    if probe.returncode == 0:
+                        python = candidate
+                        break
+        except (OSError, subprocess.SubprocessError):
+            pass
     _COMFY_LAYOUT.update({"dir": found, "python": python, "checked": True})
     return found, python
 
