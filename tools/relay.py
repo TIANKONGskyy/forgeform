@@ -307,7 +307,15 @@ def cmd_report(args) -> int:
 
 def cmd_send(args) -> int:
     _require_token()
-    payload = {"type": args.kind, "text": args.text}
+    text = args.text
+    if getattr(args, "text_file", ""):
+        # 长文本/带引号的内容走文件：Windows 下把双引号传给原生 exe 会被拆参数（踩过）
+        try:
+            text = Path(args.text_file).read_text(encoding="utf-8")
+        except OSError as exc:
+            say(f"读不到 --text-file：{exc}")
+            return 2
+    payload = {"type": args.kind, "text": text}
     if args.data:
         payload.update(json.loads(Path(args.data).read_text(encoding="utf-8")))
     res = send(args.node, args.kind, payload)
@@ -560,6 +568,7 @@ def main(argv=None) -> int:
     p.add_argument("--node", default="server")
     p.add_argument("--kind", default="note")
     p.add_argument("--text", default="")
+    p.add_argument("--text-file", default="", help="从文件读正文（长文本/含引号时用）")
     p.add_argument("--data", default="", help="附带的 JSON 文件（会并入 payload）")
     p.set_defaults(func=cmd_send)
 

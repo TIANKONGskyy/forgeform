@@ -1,6 +1,10 @@
-# Changelog
+﻿# Changelog
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
+
+## v3.47.7 — send 支持 --text-file
+
+- `relay.py send` 支持从文件读正文：Windows 下把含双引号的长文本传给原生 exe 会被拆成多个参数（今天实测 `unrecognized arguments`），写文件最稳。
 
 ## v3.47.6 — 验证套件变成一条命令
 
