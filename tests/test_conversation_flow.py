@@ -1930,28 +1930,18 @@ class TestTunedServiceWiring(unittest.TestCase):
         self.assertIn("分", T.human(148))
 
     def test_ring_html_shows_measured_estimate(self):
-        """环形进度条：必须带 SVG 环 + 动画，且文案里带上实测样本（不是空话）。
-
-        ★ 2026-11-16：原来断言 `n=2`（写死的样本数）。这个数会随
-        `outputs/timings_local.jsonl` 累积真实样本而变（巡检跑了几次就变 n=5），
-        一涨就红 —— 那是测试写得脆，不是产品坏。改成断言**格式**：
-        必须出现 `n=正整数`，且中位/最长两段都在。
-        """
-        import re
+        """运行中显示计时和样本来源；未知进度不能冒充百分比。"""
         import app as A
         html_run = A.ring_html("3d_fast")
-        self.assertIn("<svg", html_run)
-        self.assertIn("keyframes ringrun", html_run, "要有动画（前端自己走，后端阻塞推不了）")
-        self.assertIn("实测通常", html_run)
-        m = re.search(r"n=(\d+)", html_run)
-        self.assertIsNotNone(m, f"要报样本数，实际文案：{html_run[-120:]}")
-        self.assertGreaterEqual(int(m.group(1)), 1, "样本数至少 1")
-        self.assertIn("最长见过", html_run, "要给出上限，光有中位不够")
+        self.assertIn("forge-progress", html_run)
+        self.assertIn("data-forge-start", html_run)
+        self.assertIn("进度暂不可量化", html_run)
+        self.assertIn("参考", html_run)
+        self.assertNotIn("aria-valuenow", html_run)
         html_done = A.ring_html("stl", 2.3, done=True)
-        self.assertIn("实际 2 秒", html_done)
-        self.assertNotIn("keyframes ringrun { from", html_done.split("</style>")[0].replace(
-            "@keyframes ringrun { from", ""), "完成态不该还在转圈")
-        self.assertIn("<div style='height:2px'></div>", A.ring_html(""), "空闲时留白")
+        self.assertIn("实际耗时 2 秒", html_done)
+        self.assertNotIn("data-forge-start", html_done)
+        self.assertIn("<div style='height:2px'></div>", A.ring_html(""))
 
     def test_stl_card_and_ring_do_not_leak_across_groups(self):
         """STL 卡片与进度环不能"串"到别的对话组（宇凯 2026-09-23 报"点新建对话会串"）。

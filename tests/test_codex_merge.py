@@ -460,6 +460,25 @@ def test_capability_router_hits_and_misses(tmp_path: Path):
     assert R.route("绑骨骼", {}) is None
 
 
+def test_capability_router_uses_project_reference_and_rig(tmp_path: Path):
+    from backend import capability_router as router
+
+    mesh = tmp_path / "model.glb"
+    rigged = tmp_path / "rigged.glb"
+    selected = tmp_path / "selected.jpg"
+    upload = tmp_path / "upload.png"
+    for path in (mesh, rigged, selected, upload):
+        path.write_bytes(b"test")
+    state = {"glb_path": str(mesh), "rigged_path": str(rigged),
+             "selected": str(selected), "ref_upload": str(upload)}
+    assert router.route("给它上色", state)["params"]["image"] == str(upload)
+    upload.unlink()
+    assert router.route("精修模型", state)["params"]["image"] == str(selected)
+    assert router.route("让它走路", state)["input"] == str(rigged)
+    rigged.unlink()
+    assert router.route("让它走路", state)["input"] == str(mesh)
+
+
 def test_doctor_checks_shape():
     """体检每项必须有 name/ok/detail/fix —— 界面与上报都依赖这个结构。"""
     import importlib.util

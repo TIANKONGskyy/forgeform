@@ -57,6 +57,18 @@ def _mesh_of(state: dict) -> str:
     return ""
 
 
+def _reference_image(state: dict) -> str:
+    """Use the same reference fields as the project and upload workflows."""
+    from pathlib import Path
+    if not isinstance(state, dict):
+        return ""
+    for key in ("ref_upload", "selected", "ref_image", "selected_image"):
+        value = state.get(key)
+        if isinstance(value, str) and value and Path(value).is_file():
+            return value
+    return ""
+
+
 def route(text: str, state: dict) -> dict | None:
     """返回 {"action","input","params","note"} 或 None。
 
@@ -86,7 +98,7 @@ def route(text: str, state: dict) -> dict | None:
         if not mesh:
             return None
         fast = any(k in t for k in ("快速", "预览", "快一点", "先看看"))
-        ref = (state or {}).get("ref_image") or (state or {}).get("selected_image") or ""
+        ref = _reference_image(state)
         return {"action": "paint", "input": mesh,
                 "params": {"fast": fast, "image": ref},
                 "note": "快速档（预览）" if fast else "完整档"}
@@ -97,13 +109,14 @@ def route(text: str, state: dict) -> dict | None:
             return None
         m = re.search(r"(\d{1,2})\s*步", t)
         steps = int(m.group(1)) if m else 4
-        ref = (state or {}).get("ref_image") or (state or {}).get("selected_image") or ""
+        ref = _reference_image(state)
         return {"action": "refine", "input": mesh,
                 "params": {"steps": steps, "image": ref}, "note": f"{steps} 步"}
 
     # ④ 动画
     if any(k in t for k in MOTION_WORDS):
-        if not mesh and not (state or {}).get("rigged_path"):
+        rigged = _mesh_of({"glb_path": (state or {}).get("rigged_path")})
+        if not mesh and not rigged:
             return None
         bvh = ""
         for word, name in _MOTION_WORDS.items():
@@ -114,6 +127,6 @@ def route(text: str, state: dict) -> dict | None:
             note = "请指定走路、跑步、挥手、鞠躬或待机"
         else:
             note = bvh
-        return {"action": "motion", "input": mesh or (state or {}).get("rigged_path") or "",
+        return {"action": "motion", "input": rigged or mesh,
                 "params": {"bvh": bvh}, "note": note}
     return None

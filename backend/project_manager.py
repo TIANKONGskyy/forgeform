@@ -91,6 +91,8 @@ def list_projects() -> list[dict]:
                 meta = _read_meta(folder)
             except ValueError:
                 meta = {"phase": "error", "user_prompt": "项目元数据损坏，原文件已保留"}
+            if meta.get("conversation_deleted"):
+                continue
             # 从 meta 或文件夹名推断状态
             phase = meta.get("phase", "unknown")
             created = meta.get("created", folder.stat().st_mtime)
@@ -174,6 +176,8 @@ def load_project(folder_name: str) -> dict:
 def save_project(state: dict):
     """保存项目状态到文件夹"""
     folder = _project_folder(state["folder"])
+    if folder.exists() and _read_meta(folder).get("conversation_deleted"):
+        raise ValueError("此对话已删除，请新建对话")
     folder.mkdir(parents=True, exist_ok=True)
 
     meta = state.get("meta", {})
@@ -347,6 +351,33 @@ def archive_project(folder_name: str):
     meta = _read_meta(folder)
     meta["archived"] = True
     _write_meta(folder, meta)
+
+
+def delete_project(folder_name: str, *, confirmed: bool = False) -> None:
+    """删除对话记录并从历史隐藏，保留生成文件供资产库使用。
+
+    此操作不可撤销，调用方必须取得用户明确确认。只处理项目自身的
+    元数据与对话文件，不追踪或删除任何资产引用。
+    """
+    if confirmed is not True:
+        raise ValueError("删除对话需要确认")
+    folder = _project_folder(folder_name)
+    if folder.is_symlink() or getattr(folder, "is_junction", lambda: False)():
+        raise ValueError("不能删除链接指向的项目")
+    if not folder.is_dir():
+        raise FileNotFoundError("对话不存在")
+    for name in ("meta.json", "conversation.json"):
+        path = folder / name
+        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+            raise ValueError("对话文件不能是链接")
+    meta = _read_meta(folder)
+    for key in ("user_prompt", "understood", "base_prompt"):
+        meta.pop(key, None)
+    for key in ("req_notes", "refinements", "conversation"):
+        meta.pop(key, None)
+    meta["conversation_deleted"] = True
+    _write_meta(folder, meta)
+    _save_conversation(folder, [])
 
 
 def _project_folder(folder_name: str) -> Path:

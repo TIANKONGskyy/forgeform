@@ -51,7 +51,7 @@ def _metric(m: dict) -> str:
     return " · ".join(bits)
 
 
-def _rows(limit: int = 60) -> list[dict]:
+def _rows(limit: int | None = 60) -> list[dict]:
     try:
         from . import assets
         return assets.list_assets(limit=limit)
@@ -112,7 +112,7 @@ def page_html(limit: int = 200) -> str:
     return "".join(out)
 
 
-def choices(limit: int = 40) -> list[tuple[str, str]]:
+def choices(limit: int | None = None) -> list[tuple[str, str]]:
     """给下拉用：(显示名, 绝对路径)。"""
     out = []
     for r in _rows(limit):

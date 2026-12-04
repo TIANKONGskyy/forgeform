@@ -184,7 +184,7 @@ def register_many(items: list[dict]) -> list[dict]:
     return out
 
 
-def list_assets(kind: str | None = None, limit: int = 200) -> list[dict]:
+def list_assets(kind: str | None = None, limit: int | None = 200) -> list[dict]:
     rows = [r for r in _read_index() if not kind or r.get("kind") == kind]
     rows.sort(key=lambda r: r.get("created", ""), reverse=True)
     return rows[:limit]

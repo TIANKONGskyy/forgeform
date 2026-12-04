@@ -82,7 +82,9 @@ def check_app_source() -> None:
 
     # 建模后的轮转时机（用户反馈：建模完看不到模型，却直接新建了对话）
     ck("app_hands_glb_to_viewer_in_agent_path",
-       '_update_ui(res["project"], res.get("glb"))' in (src + _chat_src),
+       any(pattern in (src + _chat_src) for pattern in (
+           '_update_ui(res["project"], res.get("glb"))',
+           '_update_ui(res["project"], res.get("glb"),')),
        "agent 路径（现在的主路径）不传 glb，建模完 3D 查看器就对着空组")
     src_c0 = (ROOT / "backend" / "conversation.py").read_text(encoding="utf-8")
     ck("modeling_defers_rotation",
@@ -514,9 +516,9 @@ def check_agent_layer() -> None:
     except Exception as e:
         ck("timings_measured_stl_fast", False, repr(e)[:60])
     ck("ui_has_ring_and_stl_file", "def ring_html" in src_app
-       and "keyframes ringrun" in src_app
+       and "forge-progress" in src_app
        and "stl_file = gr.File" in src_app,
-       "环形进度条 + STL 下载卡片都要在界面上")
+       "运行进度提示与 STL 下载卡片都要在界面上")
     ck("stl_export_reports_path", "文件：`{stl_path}`" in src_conv,
        "导出后必须给出文件路径，否则用户拿不到东西（点了像没反应）")
     # 启动顺序（宇凯 2026-09-23："对话加载太慢，最好一开就常驻在内存"）：

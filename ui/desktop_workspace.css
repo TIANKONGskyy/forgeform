@@ -142,3 +142,44 @@ body[data-ff-theme="light"] .pipe-step { color:var(--ff-text-2)!important; opaci
 .asset-tools,.generation-settings { background:var(--ff-panel)!important; border:1px solid var(--ff-line)!important; border-radius:11px!important; }
 .asset-tools>button,.generation-settings>button { background:var(--ff-bg-2)!important; color:var(--ff-text)!important; border-radius:9px!important; padding:10px 12px!important; }
 .asset-tools>button span,.generation-settings>button span,.conversation-heading>span { color:var(--ff-muted)!important; }
+
+/* Conversation-first workspace: library on the left, optional details on the right. */
+@media (min-width: 1001px) {
+ .main-wrap { display:grid!important; grid-template-columns: 224px minmax(0,1fr) 240px!important; grid-template-rows:auto!important; gap:16px!important; }
+ .main-wrap>.asset-col { grid-column:1!important; grid-row:1!important; }
+ .main-wrap>.chat-col { grid-column:2!important; grid-row:1!important; }
+ .main-wrap>.side-col { grid-column:3!important; grid-row:1!important; }
+}
+#asset_drawer { border:0!important; background:transparent!important; }
+#asset_drawer > .label-wrap, #asset_drawer > button { color:var(--ff-text)!important; font-weight:650!important; font-size:15px!important; }
+.asset-col { padding:12px!important; }
+.asset-tools { gap:7px!important; }
+.asset-tools #asset_path, .asset-tools #asset_copy, .asset-tools #asset_revision_prompt, .asset-tools #asset_rev { display:none!important; }
+.reference-panel { margin-top:8px!important; }
+.advanced-tools { margin-top:18px!important; }
+@media (max-width:1000px) {
+ .main-wrap>.asset-col { order:0!important; }
+ .main-wrap>.chat-col { order:1!important; }
+ .main-wrap>.side-col { order:2!important; }
+}
+
+/* Forge: a quiet heated seal and a flowing, indeterminate casting track. */
+.forge-progress{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--ff-line);border-radius:14px;background:var(--ff-panel);color:var(--ff-text);min-width:0}
+.forge-progress-mark{position:relative;display:grid;place-items:center;flex:0 0 46px;width:46px;height:46px;border:1px solid var(--ff-accent);border-radius:14px;color:var(--ff-accent);font-size:21px;font-weight:700;background:linear-gradient(145deg,transparent,color-mix(in srgb,var(--ff-accent) 15%,transparent));box-shadow:inset 0 0 14px color-mix(in srgb,var(--ff-accent) 12%,transparent)}
+.forge-progress:not(.is-done) .forge-progress-mark{animation:forge-breathe 2.4s ease-in-out infinite}
+.forge-progress-content{flex:1;min-width:0}.forge-progress-top{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap}.forge-progress-top strong{font-size:14px;color:var(--ff-text)}.forge-progress-time{font-size:12px;color:var(--ff-text);font-variant-numeric:tabular-nums}.forge-progress small{display:block;margin-top:7px;color:var(--ff-muted);font-size:12px;line-height:1.5}
+.forge-progress-track{height:5px;overflow:hidden;margin-top:10px;border-radius:10px;background:var(--ff-line)}.forge-progress-track i{display:block;height:100%;width:36%;border-radius:inherit;background:linear-gradient(90deg,transparent,var(--ff-accent),#e5c78b,transparent);animation:forge-flow 2s ease-in-out infinite}.forge-progress-track.is-done i{width:100%;animation:none;background:var(--ff-accent)}
+@keyframes forge-flow{from{transform:translateX(-110%)}to{transform:translateX(280%)}}@keyframes forge-breathe{50%{box-shadow:0 0 16px color-mix(in srgb,var(--ff-accent) 28%,transparent),inset 0 0 14px color-mix(in srgb,var(--ff-accent) 18%,transparent)}}
+@media(prefers-reduced-motion:reduce){.forge-progress-mark,.forge-progress-track i{animation:none!important}.forge-progress-track:not(.is-done) i{width:45%}}
+
+/* Clear focus and readable touch targets across the desktop workspace. */
+.gradio-container button:focus-visible,.gradio-container input:focus-visible,.gradio-container textarea:focus-visible,.gradio-container select:focus-visible,.gradio-container a:focus-visible{outline:2px solid var(--ff-accent)!important;outline-offset:3px!important}
+#asset_drawer .asset-actions button,#asset_drawer .asset-tools button{min-height:38px!important}
+#asset_drawer .ast-name,#asset_drawer .ast-meta{overflow-wrap:anywhere!important}
+#asset_drawer #asset_msg{line-height:1.65!important;font-size:12px!important}
+@media(max-width:1000px){.main-wrap>.asset-col{order:0!important}.main-wrap>.chat-col{order:1!important}.main-wrap>.side-col{order:2!important}}
+
+/* Keep top actions legible even when the history selector grows. */
+#history_delete{min-width:92px!important;flex:0 0 auto!important;white-space:nowrap!important;word-break:keep-all!important}
+#new_project_top{min-width:112px!important;flex:0 0 auto!important;white-space:nowrap!important}
+@media(max-width:700px){#history_delete,#new_project_top{min-width:84px!important;font-size:12px!important}}

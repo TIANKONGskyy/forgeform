@@ -186,6 +186,20 @@ THEME_JS = r"""() => {
       if (event.source === window.parent && event.data && event.data.type === 'forgeform-theme') setTheme(event.data.theme);
     });
   }
+  if (!window.__forgeClockBound) {
+    window.__forgeClockBound = true;
+    const updateForgeClocks = () => document.querySelectorAll('time[data-forge-start]').forEach(node => {
+      const start = Number(node.dataset.forgeStart);
+      if (!Number.isFinite(start)) return;
+      const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
+      const pad = n => String(n).padStart(2, '0');
+      node.textContent = seconds >= 3600
+        ? `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`
+        : `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
+    });
+    setInterval(updateForgeClocks, 1000);
+    updateForgeClocks();
+  }
   if (!window.__forgeCopyBound) {
     window.__forgeCopyBound = true;
     const copyArtifactPath = async () => {
@@ -286,6 +300,8 @@ def on_model_change(img_key: str, key_3d: str, state: dict):
         state["model_3d"] = key_3d
     try:
         pm.save_project(state)
+        if (conv.current_project or {}).get("folder") == state.get("folder"):
+            conv.current_project = state
     except Exception:
         pass
     return state, build_sidebar(state)
@@ -821,10 +837,12 @@ def build():
     def _wire(C):
         state = C["state"]
         history_dd = C["history_dd"]
+        history_delete = C["history_delete"]
         btn_new_top = C["btn_new_top"]
         asset_side = C["asset_side"]
         asset_pick = C["asset_pick"]
         asset_preview = C["asset_preview"]
+        asset_model_preview = C["asset_model_preview"]
         asset_refresh = C["asset_refresh"]
         asset_open = C["asset_open"]
         asset_path = C["asset_path"]
@@ -889,10 +907,28 @@ def build():
         def _asset_refresh():
             return asset_ui.sidebar_html(), gr.update(choices=asset_ui.choices())
 
+        def _sync_model_choices(current):
+            current = current or {}
+            return (gr.update(value=current["image_model"]) if current.get("image_model") else gr.update(),
+                    gr.update(value=current["model_3d"]) if current.get("model_3d") else gr.update())
+
         send.click(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
-            _asset_refresh, outputs=[asset_side, asset_pick])
+            _asset_refresh, outputs=[asset_side, asset_pick]).then(
+            _sync_model_choices, inputs=[state], outputs=[img_model_dd, model_3d_dd])
         msg.submit(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
+            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
+            _asset_refresh, outputs=[asset_side, asset_pick]).then(
+            _sync_model_choices, inputs=[state], outputs=[img_model_dd, model_3d_dd])
+
+        def _quick_action(text, current):
+            if not cap_router.route(text, current or {}):
+                yield "", current, *_update_ui_with_note(current or {}, "请先生成或引用一个 3D 模型，再开始处理。")
+                return
+            yield from on_submit(text, current)
+
+        C["quick_run"].click(fn=_quick_action, inputs=[C["quick_action"], state],
+                             outputs=[msg, state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
             _asset_refresh, outputs=[asset_side, asset_pick])
 
@@ -938,20 +974,21 @@ def build():
         # ── 产物库：刷新 / 打开 ─────────────────────────────
         def _asset_open(path):
             if not path or not Path(path).is_file():
-                return gr.update(), gr.update(), "请先选择存在的产物。"
+                return gr.update(value=None, visible=False), gr.update(value=None, visible=False), "请选择存在的产物。"
             suffix = Path(path).suffix.lower()
             if suffix in (".png", ".jpg", ".jpeg", ".webp"):
-                return gr.update(value=None, visible=False), gr.update(value=path, visible=True), "图片已打开。"
-            if suffix == ".glb":
-                return gr.update(value=path, visible=True), gr.update(value=None, visible=False), "模型已打开。"
-            return gr.update(), gr.update(), "当前界面不能预览此文件类型。"
+                return gr.update(value=path, visible=True), gr.update(value=None, visible=False), "图片已打开。"
+            if suffix in (".glb", ".gltf", ".obj", ".stl"):
+                return gr.update(value=None, visible=False), gr.update(value=path, visible=True), "模型已打开。"
+            return gr.update(value=None, visible=False), gr.update(value=None, visible=False), "当前格式暂不支持预览。"
 
         asset_refresh.click(_asset_refresh, outputs=[asset_side, asset_pick],
                             api_name="asset_refresh")
-        asset_open.click(_asset_open, inputs=[asset_pick], outputs=[viewer, asset_preview, asset_msg],
+        asset_open.click(_asset_open, inputs=[asset_pick], outputs=[asset_preview, asset_model_preview, asset_msg],
                          api_name="asset_open")
-        asset_pick.change(lambda path: path or "", inputs=[asset_pick], outputs=[asset_path],
-                          api_name=False)
+        asset_pick.change(lambda path: path or "", inputs=[asset_pick], outputs=[asset_path], api_name=False)
+        asset_pick.change(_asset_open, inputs=[asset_pick],
+                          outputs=[asset_preview, asset_model_preview, asset_msg], api_name=False)
 
 
         # Keep management events inside the Blocks context so controls really work.
@@ -961,7 +998,7 @@ def build():
             if not path:
                 return ""
             target = Path(path).resolve()
-            for row in asset_store.list_assets(limit=500):
+            for row in asset_store.list_assets(limit=None):
                 if asset_store.absolute(row).resolve() == target:
                     return row["id"]
             return ""
@@ -1010,7 +1047,8 @@ def build():
             yield from on_asset_revise(_asset_id(path), prompt, state)
 
         asset_del.click(_delete_asset, inputs=[asset_pick, asset_confirm],
-                        outputs=[asset_msg, asset_side, asset_pick, asset_confirm])
+                        outputs=[asset_msg, asset_side, asset_pick, asset_confirm],
+                        js="(path, confirmed) => [path, !!path && window.confirm('确定删除这个产物文件吗？此操作不可撤销。')]")
         asset_ref.click(_reference_asset, inputs=[asset_pick, state],
                         outputs=[state, asset_msg] + ui_outputs)
         asset_rev.click(_revise_asset, inputs=[asset_pick, asset_revision_prompt, state],
@@ -1029,6 +1067,25 @@ def build():
                          inputs=[model_mgmt_dd, model_confirm],
                          outputs=[model_mgmt_msg, model_mgmt_html, model_mgmt_dd, model_confirm])
 
+
+        def _delete_conversation(folder, confirmed, current):
+            if not folder or not confirmed:
+                return current, *[gr.update() for _ in ui_outputs], gr.update()
+            try:
+                pm.delete_project(folder, confirmed=True)
+                if (conv.current_project or {}).get("folder") == folder:
+                    # Do not save the deleted conversation when switching to a new one.
+                    conv.current_project = None
+                    current = conv._do_new_project()["project"]
+                return current, *_update_ui(current), gr.Timer(active=False)
+            except Exception as exc:
+                gr.Warning(f"删除对话失败：{exc}")
+                return current, *[gr.update() for _ in ui_outputs], gr.update()
+
+        delete_confirm = gr.State(False)
+        history_delete.click(_delete_conversation, inputs=[history_dd, delete_confirm, state],
+                             outputs=[state] + ui_outputs + [auto_timer],
+                             js="(folder, confirmed, state) => [folder, !!folder && window.confirm('确定删除这段对话吗？生成的图片和模型会保留。'), state]")
 
         history_dd.input(fn=on_switch_project, inputs=[history_dd], outputs=[state]).then(
             fn=_update_ui, inputs=[state], outputs=ui_outputs).then(

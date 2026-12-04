@@ -222,41 +222,19 @@ def auto_update(quiet: bool = False) -> dict:
     if not quiet:
         _log(f"发现新版本 {upd['latest']}（当前 {upd['current']}），正在更新…")
 
-    # 下载 zip：先试 gh-proxy（国内快），再直连
     import tempfile
-    url_name = f"forgeform-{tag}.zip"
-    base = f"https://github.com/{REPO}/releases/download/{tag}/{url_name}"
     try:
-        from backend.mirrors import gh_urls
-        urls = gh_urls(base)
-    except ImportError:
-        urls = [f'https://gh-proxy.com/{base}', base]
-    tmp = Path(tempfile.mkdtemp()) / url_name
-    got = False
-    last = ""
-    for u in urls:
-        try:
-            req = urllib.request.Request(u, headers={"User-Agent": "ForgeForm-updater"})
-            with _route_open(req, timeout=180) as r, open(tmp, "wb") as f:
-                while True:
-                    chunk = r.read(1024 * 256)
-                    if not chunk:
-                        break
-                    f.write(chunk)
-            if tmp.stat().st_size > 1_000_000:
-                got = True
-                break
-        except Exception as exc:
-            last = f"{type(exc).__name__}: {str(exc)[:70]}"
-    if not got:
-        return {"ok": False, "error": f"下载失败: {last}"}
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from tools.fetch_update import fetch, safe_extract
+        tmp = fetch(REPO, tag, ROOT / 'runtime' / 'update-downloads')
+    except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError) as exc:
+        return {"ok": False, "error": f"下载或官方校验失败: {exc}"}
 
     # 解压 + 合并（updater.py 里已实现"保留用户数据"）
-    import zipfile
-    extract = tmp.parent / "pkg"
+    extract = Path(tempfile.mkdtemp(prefix='forgeform-update-')) / 'pkg'
     try:
-        with zipfile.ZipFile(tmp) as z:
-            z.extractall(extract)
+        safe_extract(tmp, extract)
     except Exception as exc:
         return {"ok": False, "error": f"解压失败: {exc}"}
 

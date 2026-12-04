@@ -52,14 +52,14 @@ def _sha256(path):
     return h.hexdigest()
 
 
-def _download_blob(item, dest):
+def _download_blob(item, dest, min_chunk_size=16 << 20):
     """Resume digest-addressed ranges; verify the full SHA-256 before publish."""
     size, digest = item['size'], item['digest'][7:]
     parts = dest.parent / (dest.name + '.parts')
     if parts.is_symlink() or getattr(parts, 'is_junction', lambda: False)():
         raise ValueError('模型分片目录是链接')
     parts.mkdir(exist_ok=True)
-    count = min(4, max(1, (size + (16 << 20) - 1) // (16 << 20)))
+    count = min(4, max(1, (size + min_chunk_size - 1) // min_chunk_size))
     chunk = (size + count - 1) // count
     stop = threading.Event()
     def worker(i):

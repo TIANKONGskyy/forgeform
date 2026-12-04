@@ -67,7 +67,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     with gr.Row(elem_classes="asset-actions"):
                         asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
                         asset_open = gr.Button("打开选中", size="sm", variant="secondary",
-                                               elem_id="asset_open")
+                                               visible=False, elem_id="asset_open")
                     asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
                                              elem_id="asset_preview")
                     asset_model_preview = gr.Model3D(label="模型预览", visible=False, height=240,
@@ -82,7 +82,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="例如：保留主体，把杯身改成蓝色",
                                                             lines=2, elem_id="asset_revision_prompt")
                         with gr.Row(elem_classes="asset-actions"):
-                            asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
+                            asset_ref = gr.Button("用于对话", size="sm", variant="secondary", elem_id="asset_ref")
                             asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
                         asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False, visible=False)
                         asset_del = gr.Button("删除所选产物", size="sm", variant="stop", elem_id="asset_del")
@@ -123,6 +123,17 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                      scale=8, min_width=120, elem_id="chat_input",
                                      show_label=False, container=False)
                     send = gr.Button("发送", variant="primary", scale=0, min_width=76, elem_id="send_btn")
+                with gr.Accordion("一键处理当前模型", open=False):
+                    with gr.Row():
+                        quick_action = gr.Dropdown(
+                            choices=[("绑定骨骼", "给当前模型绑定骨骼"),
+                                     ("生成贴图", "给当前模型贴图"),
+                                     ("精修模型", "精修当前模型"),
+                                     ("走路动作", "让当前模型做走路动画")],
+                            value="给当前模型绑定骨骼", label="选择操作", scale=3)
+                        quick_run = gr.Button("开始", variant="primary", scale=1)
+                    gr.Markdown("也可以直接在对话中说出要求。动画目前支持人形模板和预设动作。")
+
                 with gr.Accordion("＋ 上传参考图", open=False, elem_classes="reference-panel"):
                     with gr.Row(elem_classes="reference-header"):
                         gr.HTML('<div class="reference-title"><strong>参考图建模</strong><span>上传后自动清理背景，也可以先按提示修改。</span></div>')

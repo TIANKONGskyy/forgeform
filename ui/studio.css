@@ -243,3 +243,8 @@ button{transition:background .16s,border-color .16s,transform .16s,box-shadow .1
 .install-tasks{display:grid;gap:8px;margin-top:16px}.install-task{display:flex;justify-content:space-between;gap:12px;padding:10px 13px;border:1px solid var(--line);border-radius:10px;color:var(--text);background:var(--input);font-size:13px}.install-task b{color:var(--accent);font-weight:600;white-space:nowrap}
 .rail nav .update-badge{display:inline-block;margin-left:7px;padding:1px 6px;border-radius:8px;background:var(--accent);color:var(--bg);font-size:10px;font-weight:700;line-height:1.6;vertical-align:middle}
 .rail nav .update-badge[hidden]{display:none}
+
+/* Same forged seal used in the workspace while its window starts. */
+.ws-spin{display:grid;place-items:center;width:54px;height:54px;border:1px solid var(--accent);border-radius:16px;color:var(--accent);font-size:24px;font-weight:700;animation:forge-seal 2.4s ease-in-out infinite;background:linear-gradient(145deg,transparent,color-mix(in srgb,var(--accent) 14%,transparent))}
+@keyframes forge-seal{50%{box-shadow:0 0 22px color-mix(in srgb,var(--accent) 25%,transparent)}}
+@media(prefers-reduced-motion:reduce){.ws-spin{animation:none}}

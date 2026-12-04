@@ -40,6 +40,26 @@ def submit(user_input: str, state: dict, D):
     # Render the user's message before model warm-up or any other slow work.
     yield "", state, *D._update_ui_with_note(state, "正在处理…", pending_input=user_input)
 
+    # Only explicit model switches are intercepted; no download or global config change.
+    if any(word in user_input for word in ("切换", "换成", "换用", "改用", "使用", "选用")):
+        from backend import model_command, model_manager, project_manager
+        try:
+            command = model_command.resolve(user_input, model_manager.list_models())
+        except Exception:
+            command = None
+        if command:
+            D.conv._append_conversation(state, "user", user_input)
+            reply = command.get("error")
+            if not reply:
+                state[command["field"]] = command["key"]
+                reply = f"当前对话已切换到 {command['name']}。"
+            D.conv._append_conversation(state, "assistant", "", reply)
+            project_manager.save_project(state)
+            if (D.conv.current_project or {}).get("folder") == state.get("folder"):
+                D.conv.current_project = state
+            yield "", state, *D._update_ui(state)
+            return
+
     # ★ 2026-11-27：能力路由 —— 「给它绑骨骼 / 上个色 / 精修一下 / 做个走路动画」
     #   这类指令不需要 LLM 理解，直接调产品入口干活。识别不出来就返回 None，
     #   照常走下面的 D.agent / 关键词流程（不改变原有行为）。
@@ -54,16 +74,20 @@ def submit(user_input: str, state: dict, D):
 
     # ── D.agent 主导（流式：边推理边显示，首字不再干等）──
     if D.agent_enabled():
+        from .pure import ring_html
+        inference_started = time.time()
+        def inference_ring():
+            return ring_html("对话推理", started_at=inference_started)
         # 预热的是 D.agent **实际要用**的模型：provider=tuned 时是微调服务，
         # 不能去预热 Ollama —— 那会白占 12.9GB 把微调模型挤出显存（踩过）
         if not D.agent.is_ready():
-            yield "", state, *D._update_ui_with_note(state, "⏳ 正在加载对话模型，首次启动可能需要几分钟…", pending_input=user_input)
+            yield "", state, *D._update_ui_with_note(state, "⏳ 正在加载对话模型，首次启动可能需要几分钟…", pending_input=user_input, ring=inference_ring())
             try:
                 D.agent.warm_up()
             except Exception as exc:
                 yield user_input, state, *D._update_ui_with_note(state, "对话模型加载失败，请检查服务后重试：" + str(exc)[:160])
                 return
-        yield "", state, *D._update_ui_with_note(state, "🤔 正在分析你的意图…", pending_input=user_input)
+        yield "", state, *D._update_ui_with_note(state, "🤔 正在分析你的意图…", pending_input=user_input, ring=inference_ring())
         res, last_emit = None, 0.0
         try:
             for ev in D.conv.handle_agent_turn_stream(user_input):
@@ -77,9 +101,9 @@ def submit(user_input: str, state: dict, D):
                 last_emit = now
                 if partial:
                     # 正文边生成边显示（尾部 700 字，够看清在写什么）
-                    yield "", state, *D._update_ui_with_note(state, "✍️ " + partial[-700:], pending_input=user_input)
+                    yield "", state, *D._update_ui_with_note(state, "✍️ " + partial[-700:], pending_input=user_input, ring=inference_ring())
                 elif tchars:
-                    yield "", state, *D._update_ui_with_note(state, f"🧠 正在推理…（{tchars} 字）", pending_input=user_input)
+                    yield "", state, *D._update_ui_with_note(state, f"🧠 正在推理…（{tchars} 字）", pending_input=user_input, ring=inference_ring())
         except Exception as e:
             # The D.agent may already have started an action. Do not replay the
             # same request through a second execution path after an exception.
@@ -105,7 +129,8 @@ def submit(user_input: str, state: dict, D):
                 yield "", res["project"], *D._update_ui_with_note(
                     res["project"], "⚙️ 执行：" + " → ".join(act_names))
             # 把这一轮真做出来的模型交给查看器（modeling 刚完成时 res 里带 glb）
-            yield "", res["project"], *D._update_ui(res["project"], res.get("glb"))
+            yield "", res["project"], *D._update_ui(res["project"], res.get("glb"),
+                                                        ring=ring_html("对话推理", time.time() - inference_started, done=True))
             return
 
     phase = (state or {}).get("phase", "empty")

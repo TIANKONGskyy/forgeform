@@ -119,47 +119,33 @@ def _buttons_for_phase(phase: str, state: dict = None) -> dict:
                         "model": v(False), "new": v(True)})
     return with_stl(off)
 
-def ring_html(stage: str = "", elapsed: float = 0.0, done: bool = False) -> str:
-    """环形高亮进度条（自包含 HTML/SVG + CSS 动画，**前端自己跑**）。
-
-    为什么这么做：生图/3D 这些长步骤在 Gradio handler 里是**阻塞**的，后端推不出中间进度 ✗。
-    把"实测中位"编成动画时长交给浏览器走，既有真实进度感，又不假装 100%：
-    走到中位时停在 ~95%，真实完成后由后端换成勾（宁可等，也不编假进度）。
-    数字全部来自 backend/timings（实测样本，文案里带上 n 与最长值）。
-    """
-    import html as _h
+def ring_html(stage: str = "", elapsed: float = 0.0, done: bool = False, *, started_at: float | None = None) -> str:
+    """展示真实耗时；未知进度使用流动光带，不把估算伪装成百分比。"""
+    import html
+    import time
     import backend.timings as T
     if not stage:
         return "<div style='height:2px'></div>"
-    med, hi = T.estimate(stage)
-    lab = _h.escape(T.label(stage))
-    R = 26.0
-    C = 2 * 3.141592653589793 * R
+    med, _ = T.estimate(stage)
+    label = html.escape(T.label(stage))
+    samples = T.samples(stage)
+    source = "本机历史参考" if T.is_local(stage) else "历史样本参考"
+    estimate = (f"{source} {T.human(med)}（{samples} 次）" if samples
+                else "暂无耗时样本")
     if done:
-        off, anim, color, inner, dur = 0.0, "", "#1f9d55", "✓", 0.0
-    else:
-        # 关键帧从满圈(C)走到 5%(=95% 进度)，停在 95% 等真实完成
-        off, anim, color, inner, dur = C, f"animation:ringrun {max(1.5, med):.1f}s linear forwards;", "#2563eb", "…", max(1.5, med)
-    note = _h.escape(f"实测通常 {T.human(med)}（n={T.samples(stage)}）· 最长见过 {T.human(hi)}")
-    if done:
-        note = _h.escape(f"实际 {T.human(elapsed)} · 实测中位 {T.human(med)}（n={T.samples(stage)}）")
-    return f"""<style>
-@keyframes ringrun {{ from {{ stroke-dashoffset: {C:.1f} }} to {{ stroke-dashoffset: {C*0.05:.1f} }} }}
-</style>
-<div style="display:flex;align-items:center;gap:12px;padding:4px 2px;font-size:13px;color:#374151">
-  <svg width="60" height="60" viewBox="0 0 60 60" style="flex:0 0 60px">
-    <circle cx="30" cy="30" r="{R}" fill="none" stroke="#e5e7eb" stroke-width="6"/>
-    <circle cx="30" cy="30" r="{R}" fill="none" stroke="{color}" stroke-width="6" stroke-linecap="round"
-            transform="rotate(-90 30 30)" stroke-dasharray="{C:.1f}" stroke-dashoffset="{off:.1f}"
-            style="{anim}"/>
-    <text x="30" y="35" text-anchor="middle" font-size="14" fill="#111827">{inner}</text>
-  </svg>
-  <div>
-    <div style="font-weight:600">{lab}{' · 完成' if done else ' 进行中…'}</div>
-    <div style="color:#6b7280">{note}</div>
-  </div>
-</div>
-"""
+        return f'''<section class="forge-progress is-done" role="status" aria-label="{label}已结束">
+  <div class="forge-progress-mark" aria-hidden="true">铸</div>
+  <div class="forge-progress-content"><div class="forge-progress-top"><strong>{label} · 已结束</strong>
+    <span class="forge-progress-time">实际耗时 {html.escape(T.human(max(0, elapsed)))}</span></div>
+    <div class="forge-progress-track is-done" aria-hidden="true"><i></i></div>
+    <small>{html.escape(estimate)} · 请查看结果确认是否成功</small></div></section>'''
+    start = int((time.time() if started_at is None else started_at) * 1000)
+    return f'''<section class="forge-progress" role="status" aria-label="{label}进行中">
+  <div class="forge-progress-mark" aria-hidden="true">铸</div>
+  <div class="forge-progress-content"><div class="forge-progress-top"><strong>{label} · 正在铸造</strong>
+    <span class="forge-progress-time">已运行 <time data-forge-start="{start}">00:00</time></span></div>
+    <div class="forge-progress-track" role="progressbar" aria-label="{label}进行中，具体进度未知"><i></i></div>
+    <small>{html.escape(estimate)} · 正在处理，进度暂不可量化</small></div></section>'''
 
 HERO_HTML = """
 <div class="empty-hero">
