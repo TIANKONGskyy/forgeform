@@ -121,8 +121,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     asset_msg = gr.Markdown("", elem_id="asset_msg")
             with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
                 gr.HTML('<div class="creation-heading"><div><span class="creation-kicker">CREATIVE WORKSPACE</span><h1>从想法到作品</h1>'
-                        '<p>描述你的想法，逐步生成图片和 3D 模型。</p></div>'
-                        '<div class="creation-steps"><span><b>01</b> 对话</span><i></i><span><b>02</b> 出图</span><i></i><span><b>03</b> 建模</span></div></div>')
+                        '<p>描述你的想法，逐步生成图片和 3D 模型。</p></div>')
                 # 首屏环境提示（缺模型/缺 ComfyUI 时把"该跑哪条命令"直接写在页面上）
                 try:
                     from backend import setup_hint as _setup_hint
@@ -130,6 +129,15 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 except Exception:
                     _hint = ""
                 setup_bar = gr.HTML(_hint, elem_id="setup_hint", visible=bool(_hint))
+
+                # 创作流程轨 + 进度条：放在创作区顶部，
+                # 用户一眼看到"我在第几步 / 下一步该点什么"。
+                try:
+                    from ui import workflow_rail as _rail
+                    _rail_init = _rail.render(initial)
+                except Exception:
+                    _rail_init = ring_html("")
+                progress = gr.HTML(_rail_init, elem_id="progress_ring")
 
                 # 欢迎页（空对话时显示）
                 hero = gr.HTML(HERO_HTML, visible=False,
@@ -157,6 +165,12 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                      scale=8, min_width=120, elem_id="chat_input",
                                      show_label=False, container=False)
                     send = gr.Button("发送", variant="primary", scale=0, min_width=76, elem_id="send_btn")
+                # 首屏示例：点一下就把需求填进输入框（不直接发送，用户还能改）
+                with gr.Row(elem_classes="example-chips", elem_id="example_chips"):
+                    gr.HTML('<span class="chips-label">试试</span>')
+                    ex_chip_1 = gr.Button("不锈钢书签 · 镂空花纹", size="sm", elem_classes="chip")
+                    ex_chip_2 = gr.Button("小夜灯 · 摩擦壳", size="sm", elem_classes="chip")
+                    ex_chip_3 = gr.Button("手机支架 · 可折叠", size="sm", elem_classes="chip")
                 with gr.Accordion("一键处理当前模型", open=False, elem_classes="workspace-menu"):
                     with gr.Row():
                         quick_action = gr.Dropdown(
@@ -262,8 +276,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                             label="建模模型", show_label=True, container=True,
                             elem_id="model_3d_dd", scale=1)
 
-                # 环形进度条（长步骤的实测估算）。空闲时是一块留白，不占视觉。
-                progress = gr.HTML(ring_html(""), elem_id="progress_ring")
                 # 导出 STL 后在这里给一个可点下载/可拖进切片软件的文件卡片
                 # 默认 hidden：gr.File 即使 value=None 也会画一个空框，用户会觉得"一直在那里" ✗
                 # 只有当前组真有 STL 时才显示（值由 _update_ui 按 state["stl_path"] 决定）

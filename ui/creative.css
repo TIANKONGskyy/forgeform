@@ -445,3 +445,63 @@ body[data-ff-theme="light"] .ast-card{background:#fff!important;border-color:#d7
 .hw-cell i{font-style:normal;opacity:.62;font-size:11px}
 .hw-cell b{font-weight:600;font-variant-numeric:tabular-nums}
 .hw-strip.hw-busy .hw-cell b{color:#8fe6d8}
+
+/* ── 创作流程轨（2026-12-04）────────────────────────────────────
+   真实工作流：需求 → 出图 → 选图 → 建模 → 导出。
+   目的：任何时刻都知道"我在第几步 / 下一步该点什么"。 */
+.wf-rail{display:flex;flex-direction:column;gap:8px;padding:12px 14px;margin:0 0 10px;
+  border:1px solid rgba(140,160,190,.16);border-radius:14px;
+  background:linear-gradient(180deg,rgba(30,40,58,.55),rgba(22,30,44,.35));}
+.wf-rail ol{display:flex;align-items:stretch;gap:0;list-style:none;margin:0;padding:0}
+.wf-rail li{flex:1;display:flex;align-items:center;gap:8px;min-width:0;position:relative;
+  color:#8c9ab0;font-size:12px;line-height:1.25}
+.wf-rail li::after{content:"";position:absolute;left:calc(100% - 6px);top:50%;width:12px;height:1px;
+  background:rgba(140,160,190,.28)}
+.wf-rail li:last-child::after{display:none}
+.wf-rail .wf-dot{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  width:24px;height:24px;border-radius:50%;font-size:11px;font-weight:700;
+  border:1px solid rgba(140,160,190,.35);background:rgba(140,160,190,.08);color:#a9b7c9}
+.wf-rail .wf-text{display:flex;flex-direction:column;min-width:0}
+.wf-rail .wf-text b{font-weight:600;font-size:12.5px;color:#c9d5e4;white-space:nowrap}
+.wf-rail .wf-text small{font-size:10.5px;color:#7f8da1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wf-rail li.is-done .wf-dot{background:rgba(120,200,180,.16);border-color:rgba(120,200,180,.45);color:#8fe6d8}
+.wf-rail li.is-done .wf-text b{color:#9fb2c6}
+.wf-rail li.is-now .wf-dot{background:linear-gradient(135deg,#7fe3cf,#57b8f0);border-color:transparent;
+  color:#08222a;box-shadow:0 0 0 3px rgba(110,220,200,.16)}
+.wf-rail li.is-now .wf-text b{color:#eaf4ff}
+.wf-rail li.is-now .wf-text small{color:#9fd8d0}
+.wf-hint{margin:0;font-size:12px;color:#a7b5c7;display:flex;gap:8px;align-items:baseline}
+.wf-hint span{flex:0 0 auto;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;
+  color:#0f2b33;background:#7fe3cf;border-radius:999px;padding:2px 8px;font-weight:700}
+.wf-auto{margin:0;font-size:11.5px;color:#e7c98a;background:rgba(230,190,110,.10);
+  border:1px solid rgba(230,190,110,.28);border-radius:10px;padding:5px 10px}
+
+/* 首屏示例芯片 */
+.example-chips{gap:8px !important;align-items:center;flex-wrap:wrap;margin-top:6px}
+.example-chips .chips-label{font-size:11px;color:#7f8da1;letter-spacing:.06em}
+.example-chips button{font-size:12px !important;padding:4px 10px !important;border-radius:999px !important;
+  background:rgba(140,160,190,.10) !important;border:1px solid rgba(140,160,190,.22) !important;
+  color:#c2cfdf !important;box-shadow:none !important}
+.example-chips button:hover{background:rgba(127,227,207,.14) !important;border-color:rgba(127,227,207,.45) !important;
+  color:#eaf4ff !important}
+
+/* 动作条：一个主 CTA 明确突出，其余收敛 */
+.action-bar{gap:8px !important;flex-wrap:wrap;align-items:center}
+.action-bar button{font-size:13px !important}
+.action-bar button.primary{min-width:132px;font-weight:700;letter-spacing:.02em;
+  background:linear-gradient(135deg,#7fe3cf,#57b8f0) !important;color:#06222a !important;
+  border:none !important;box-shadow:0 6px 18px rgba(87,184,240,.22)}
+.action-bar button.secondary{background:rgba(140,160,190,.10) !important;
+  border:1px solid rgba(140,160,190,.22) !important;color:#c2cfdf !important}
+
+/* 硬件读数条：压缩成一行状态，别抢创作区的注意力 */
+.hw-strip{padding:4px 10px !important;font-size:11px !important;gap:4px 12px !important;
+  border-radius:8px !important;margin-bottom:4px !important;opacity:.9}
+.hw-strip .hw-cell i{font-size:10px !important}
+
+@media (max-width: 720px){
+  .wf-rail .wf-text small{display:none}
+  .wf-rail li{gap:6px}
+  .wf-rail .wf-dot{width:20px;height:20px;font-size:10px}
+  .hw-strip{display:none}
+}

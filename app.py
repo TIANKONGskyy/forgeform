@@ -778,6 +778,16 @@ def on_autopilot_tick(state: dict):
     yield (st, *_update_ui_with_note(st, reply, res.get("glb")), gr.Timer(active=False))
 
 
+def _rail_ring(state: dict, ring: str = None) -> str:
+    """流程轨 + 进度条。跟状态走；出错就退回进度条，不挡主流程。"""
+    base = ring if ring is not None else ring_html("")
+    try:
+        from ui import workflow_rail
+        return workflow_rail.render(state, base)
+    except Exception:
+        return base
+
+
 def _update_ui(state: dict, glb_override: str = None, ring: str = None):
     """返回 13 个值：chat, hero, viewer, 6 个按钮, sidebar, history, 环形进度条, STL 文件卡片。
     第 12/13 个是本轮加的：进度环、以及**按当前组状态**决定的 STL 下载卡片
@@ -806,7 +816,7 @@ def _update_ui(state: dict, glb_override: str = None, ring: str = None):
         btns["refine"], btns["gen"], btns["edit"], btns["model"], btns["new"], btns["stl"], btns["adopt"],
         build_sidebar(state),
         refresh_history(),
-        ring if ring is not None else ring_html(""),      # 第 12 个：环形进度条（空闲时留白）
+        _rail_ring(state, ring),      # 第 12 个：流程轨 + 环形进度条
         # 第 13 个：STL 文件卡片 —— 只显示**当前组**的 STL。没导出过就不画框
         # （gr.File 即使 value=None 也会画空框，用户会觉得"这东西一直在那里" ✗）
         gr.update(value=stl_path if stl_ok else None, visible=stl_ok),
@@ -956,10 +966,22 @@ def build():
             return (gr.update(value=current["image_model"]) if current.get("image_model") else gr.update(),
                     gr.update(value=current["model_3d"]) if current.get("model_3d") else gr.update())
 
+        # 示例芯片：只填输入框，不直接发送（用户可以先改再发）
+        for _name, _fill in ((
+                "ex_chip_1", "一把不锈钢书签，镂空花纹，厚 0.8 mm，长 120 mm，边缘倒角"),
+                ("ex_chip_2", "一个小夜灯外壳，摩擦质感，放在书桌上，直径 90 mm"),
+                ("ex_chip_3", "一个可折叠扎机支架，桌面用，塑料质感，放 6.1 寸手机")):
+            _chip = C.get(_name)
+            if _chip is None:
+                continue
+            try:
+                _chip.click(lambda _t=_fill: _t, inputs=None, outputs=[msg], api_name=False)
+            except Exception:
+                pass
         send.click(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
-            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
-            _asset_refresh, outputs=[asset_side, asset_pick]).then(
-            _sync_model_choices, inputs=[state], outputs=[img_model_dd, model_3d_dd])
+                    fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
+                    _asset_refresh, outputs=[asset_side, asset_pick]).then(
+                    _sync_model_choices, inputs=[state], outputs=[img_model_dd, model_3d_dd])
         msg.submit(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
             _asset_refresh, outputs=[asset_side, asset_pick]).then(
