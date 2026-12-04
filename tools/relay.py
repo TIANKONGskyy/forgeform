@@ -605,6 +605,27 @@ def cmd_mesh(args) -> int:
     return 0 if out.get("success") else 2
 
 
+def cmd_upload(args) -> int:
+    """上传任意文件到信箱（调判据/看产物用）。"""
+    _require_token()
+    path = Path(args.file)
+    if not path.is_file():
+        say(f"文件不存在：{path}")
+        return 2
+    data = path.read_bytes()
+    if len(data) > 32 * 1024 * 1024:
+        say(f"太大了（{len(data) / 1024 / 1024:.1f} MB > 32 MB）")
+        return 2
+    up = upload(path.name, data)
+    say(f"已上传 {up.get('name')}（{up.get('size')} B）")
+    if args.note:
+        payload = {"type": "note", "text": args.note,
+                   "blob": up.get("name"), "bytes": up.get("size")}
+        res = send(args.node, "note", payload)
+        say(f"已留言 #{res['message']['id']}")
+    return 0
+
+
 def cmd_fetch(args) -> int:
     _require_token()
     out = Path(args.out or ".").resolve()
@@ -740,6 +761,12 @@ def main(argv=None) -> int:
     p.add_argument("--quality", default="快速")
     p.add_argument("--model", default="")
     p.set_defaults(func=cmd_mesh)
+
+    p = sub.add_parser("upload", help="上传任意文件（≤32 MB）")
+    p.add_argument("--file", required=True)
+    p.add_argument("--node", default="laptop")
+    p.add_argument("--note", default="")
+    p.set_defaults(func=cmd_upload)
 
     p = sub.add_parser("fetch", help="下载附件")
     p.add_argument("--name", required=True)

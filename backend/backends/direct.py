@@ -191,6 +191,22 @@ def _trim_working_set() -> None:
         pass
 
 
+def _ram_decision(est_gb: float, ram_free_gb: float) -> str:
+    """"够 / 只能内存卸载 / 不够"。抽出来是为了能单测，不用真加载模型。
+
+    ★ 2026-12-04（笔记本 #50）：6 GB 机器上 sd15 要求 "6.1 GB 空闲内存"，实测
+      5.5 GB 就直接失败，用户得手动去停 Ollama 才能出图。只要差得不多，
+      改成走 CPU offload（慢一点但能跑）比直接报错有用得多。
+    """
+    if not est_gb:
+        return "ok"
+    if est_gb * 1.2 <= ram_free_gb:
+        return "ok"
+    if est_gb * 0.9 <= ram_free_gb:
+        return "offload"
+    return "fail"
+
+
 def purge(tag: str = "") -> None:
     """把能放的全放掉：Python 垃圾 + CUDA 缓存 + Windows 工作集。低内存机器上每阶段调用一次。"""
     import gc
@@ -595,8 +611,14 @@ class DirectBackend:
                 ram_free = psutil.virtual_memory().available / (1024 ** 3)
                 if est * 1.2 <= ram_free:
                     break
-        if est and est * 1.2 > ram_free:
+        decision = _ram_decision(est, ram_free)
+        if decision == "fail":
             raise RuntimeError(f"加载需要约 {est * 1.2:.1f} GB 空闲内存，目前 {ram_free:.1f} GB。请关闭其他应用或选择更小的预量化模型。")
+        if decision == "offload" and not offload:
+            # 差得不多：走 CPU offload 换内存（慢一点，但不用让用户先去关别的程序）
+            self._log(f"[direct] 空闲内存 {ram_free:.1f} GB 偏紧（需要约 {est * 1.2:.1f} GB）"
+                      f"→ 改用内存卸载加载，速度会慢一些")
+            dec["offload"] = "model"
         if offload:                       # 插件显式写了就听插件的
             dec["offload"] = offload
         self._log(summary(est, free, dec) + (f"  [{gpu}]" if gpu else ""))

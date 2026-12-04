@@ -46,10 +46,18 @@ def _section_area(mesh: trimesh.Trimesh, z: float) -> float:
 
 
 def cut_base(mesh: trimesh.Trimesh, *, ratio: float = 1.8, drop: float = 0.45,
-             max_cut: float = 0.25, log: list | None = None) -> tuple[trimesh.Trimesh, float | None]:
-    """切掉底部平板。判据：底部截面面积远大于中上部，且在前 max_cut 高度内骤降。
+             max_cut: float = 0.25, levels: int = 120,
+             log: list | None = None) -> tuple[trimesh.Trimesh, float | None]:
+    """切掉底部平板。三条判据依次试，任何一条命中就切。
 
-    返回 (mesh, cut_z 或 None)。
+    1. **平板突宽**：底部区段截面远大于中上部（人造"宽板 + 细主体"）。
+    2. **局部鼓包**：底部 25% 内某一层比最底层宽 3 倍、再往上一层骤降 —— 薄板
+       被细分为 30 层时会被平均掉，120 层才看得见（笔记本实测鸭子模型就中这一条）。
+    3. **平底 + 扁整体**：最底层几乎是一整块水平面，且整体扁平（高 < 0.55×长边）
+       → 说明是靠"地面"封底的扫描式重建，切掉最底下 2%。
+
+    第 3 条只对**扁平**模型生效：竖着的物件（杯子、支架）底面本来就是平的，
+    按这条切会削掉真实几何。
     """
     if not len(mesh.faces):
         return mesh, None
@@ -57,26 +65,47 @@ def cut_base(mesh: trimesh.Trimesh, *, ratio: float = 1.8, drop: float = 0.45,
     height = hi - lo
     if height <= 1e-6:
         return mesh, None
+    extent_x = float(mesh.bounds[1][0] - mesh.bounds[0][0])
+    extent_y = float(mesh.bounds[1][1] - mesh.bounds[0][1])
+    flat_blob = height < 0.55 * max(extent_x, extent_y)
 
-    levels = [lo + height * (i + 0.5) / 30.0 for i in range(30)]
-    areas = np.array([_section_area(mesh, z) for z in levels], dtype=float)
+    zs = [lo + height * (i + 0.5) / levels for i in range(levels)]
+    areas = np.array([_section_area(mesh, z) for z in zs], dtype=float)
     if not np.any(areas > 0):
         return mesh, None
-    upper = areas[9:27]                       # 中上部: 30%~90%
-    if upper.size == 0 or float(np.median(upper)) <= 1e-9:
-        return mesh, None
-    bottom = float(areas[:4].max())           # 底部 0~13% 的最大截面
-    if bottom <= float(np.median(upper)) * ratio:
-        return mesh, None
+    mid = areas[levels // 3: int(levels * 0.9)]
+    mid_median = float(np.median(mid)) if mid.size else 0.0
 
-    # 在底部区段里找"面积第一次掉到 55% 以下"的层 = 平板顶面
     cut = None
-    for i in range(1, 9):
-        if areas[i] <= bottom * (1.0 - drop):
-            cut = float(levels[i])
-            break
+    why = ""
+    # 1) 平板突宽
+    band = max(2, levels // 25)                       # 底部约 4%
+    bottom = float(areas[:band].max())
+    if mid_median > 1e-9 and bottom > mid_median * ratio:
+        for i in range(1, max(3, levels // 8)):
+            if areas[i] <= bottom * (1.0 - drop):
+                cut, why = float(zs[i]), f"平板突宽 {bottom:.4f} / 中上部 {mid_median:.4f}"
+                break
+    # 2) 局部鼓包（薄板被分层平均掉的情况）
     if cut is None:
-        cut = float(levels[4])
+        for i in range(1, max(3, levels // 4) - 1):
+            prev, cur, nxt = areas[i - 1], areas[i], areas[i + 1]
+            if cur <= 1e-9:
+                continue
+            if cur > max(prev, 1e-9) * 3.0 and cur > nxt * 1.5 and areas[0] < cur * 0.5:
+                cut, why = float(zs[i + 1]), f"底部局部鼓包 {cur:.4f}（最底层 {areas[0]:.4f}）"
+                break
+    # 3) 平底 + 扁整体
+    if cut is None and flat_blob:
+        floor_share = _flat_floor_share(mesh, lo, lo + height * 0.02)
+        if floor_share >= 0.55:
+            cut, why = lo + height * 0.02, f"平底占比 {floor_share:.2f} + 整体扁平"
+
+    if cut is None:
+        if log is not None:
+            log.append(f"[base] 未检测到底座（底部/中上部 {bottom:.4f}/{mid_median:.4f}"
+                       f" = {bottom / mid_median if mid_median else 0:.2f}）")
+        return mesh, None
     cut = min(cut, lo + height * max_cut)
     if cut <= lo + 1e-6:
         return mesh, None
@@ -85,17 +114,32 @@ def cut_base(mesh: trimesh.Trimesh, *, ratio: float = 1.8, drop: float = 0.45,
             mesh, plane_normal=[0, 0, 1], plane_origin=[0, 0, cut], cap=True)
     except Exception:
         return mesh, None
-    if out is None or len(out.faces) < max(8, int(len(mesh.faces) * 0.05)):
+    if out is None or len(out.faces) < max(8, int(len(mesh.faces) * 0.02)):
         return mesh, None
-    # 切完把掉落的下半部分（如果 slice 保留了双面）去掉：只留主体连通块
     try:
         out = _largest(out)
     except Exception:
         pass
     if log is not None:
-        log.append(f"[base] 截面面积 {bottom:.4f} vs 中上部 {float(np.median(upper)):.4f}"
-                   f" → 在 z={cut - lo:.3f} 切掉底座")
+        log.append(f"[base] {why} → 在 z={cut - lo:.3f} 切掉底座"
+                   f"（{len(mesh.faces):,} → {len(out.faces):,} 面）")
     return out, cut
+
+
+def _flat_floor_share(mesh: trimesh.Trimesh, z_lo: float, z_hi: float) -> float:
+    """最底层里"水平面"的面积 / 该高度处截面面积。接近 1 说明是平地封底。"""
+    centers = np.asarray(mesh.triangles_center, dtype=float)
+    normals = np.asarray(mesh.face_normals, dtype=float)
+    areas = np.asarray(mesh.area_faces, dtype=float)
+    band = (centers[:, 2] >= z_lo - 1e-6) & (centers[:, 2] <= z_hi)
+    horiz = np.abs(normals[:, 2]) > 0.97
+    floor = float(areas[band & horiz].sum())
+    if floor <= 0:
+        return 0.0
+    section = _section_area(mesh, (z_lo + z_hi) / 2.0)
+    if section <= 1e-9:
+        return 0.0
+    return min(1.0, floor / section)
 
 
 def _largest(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
@@ -143,6 +187,8 @@ def level(mesh: trimesh.Trimesh, *, min_share: float = 0.10,
     areas = np.asarray(mesh.area_faces, dtype=float)
     down = normals[:, 2] < -0.85
     if not np.any(down):
+        if log is not None:
+            log.append("[level] 没有朝下的面，不做回正（不硬扭）")
         return mesh, False
     total = float(areas.sum()) or 1.0
     idx = np.where(down)[0]
@@ -151,9 +197,13 @@ def level(mesh: trimesh.Trimesh, *, min_share: float = 0.10,
     close = idx[normals[idx] @ ref > 0.98]
     share = float(areas[close].sum()) / total
     if share < min_share:
+        if log is not None:
+            log.append(f"[level] 底面只占 {share * 100:.1f}%，判不出主底面，只做居中落地")
         return mesh, False
     if float(np.dot(ref, [0, 0, -1])) > 0.9995:
-        return mesh, False           # 已经水平，不做无意义的旋转
+        if log is not None:
+            log.append("[level] 底面已水平，无需回正")
+        return mesh, False
     rot = _rotation_between(ref, [0, 0, -1])
     if rot is None:
         return mesh, False
@@ -178,19 +228,25 @@ def center_ground(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
 def normalize(mesh: trimesh.Trimesh, *, cut: bool = True, upright: bool = True,
               log: list | None = None) -> tuple[trimesh.Trimesh, dict]:
     """切底座 → 回正 → 居中落地。返回 (mesh, 说明)。"""
-    info = {"cut_z": None, "leveled": False,
+    info = {"cut_z": None, "leveled": False, "leveled_state": "none",
             "faces_in": int(len(mesh.faces)), "faces_out": int(len(mesh.faces))}
     work = mesh
     # 顺序：先回正再切 —— 倾斜的薄板水平截面是一窄条，按面积判会漏；
     # 回正之后底座才是"一眼宽平板"。
     if upright:
+        log_len = len(log) if log is not None else 0
         work, leveled = level(work, log=log)
         info["leveled"] = leveled
+        if leveled:
+            info["leveled_state"] = "rotated"
+        elif log is not None and len(log) > log_len:
+            info["leveled_state"] = "already" if "已水平" in log[-1] else "no_base"
     if cut:
         work, cut_z = cut_base(work, log=log)
         info["cut_z"] = cut_z
         if cut_z is not None:
-            work, _ = level(work, log=log)     # 切完底面可能又歪，再校一次
+            work, leveled2 = level(work, log=log)     # 切完底面可能又歪，再校一次
+            info["leveled"] = bool(info["leveled"] or leveled2)
     work = center_ground(work)
     info["faces_out"] = int(len(work.faces))
     return work, info
@@ -203,5 +259,7 @@ def normalize_file(path: str, out_path: str | None = None, *, cut: bool = True,
     log: list[str] = []
     mesh, info = normalize(mesh, cut=cut, upright=upright, log=log)
     mesh.export(out_path or path)
+    if not log:
+        log.append("[pose] 未切底座、未回正（已居中落地）")
     info["log"] = log
     return info

@@ -80,3 +80,46 @@ def test_normalize_pipeline_end_to_end(tmp_path):
     reloaded = trimesh.load(src, force="mesh")
     assert abs(float(reloaded.bounds[0][2])) < 1e-4      # 落地
     assert float(reloaded.bounds[1][0] - reloaded.bounds[0][0]) < 6.0   # 底座已切
+
+
+def _duck_like():
+    """扁平椭圆体 + 极薄圆盘底座：截面面积**单调变宽**，最底层反而最小。
+
+    这正是笔记本 #50 报的真实 hy3dgen 产物形态（底盘被 30 层采样平均掉，
+    "底部 > 中上部 × 1.8" 判据不成立）。
+    """
+    body = trimesh.creation.icosphere(subdivisions=3, radius=1.0)
+    body.apply_scale((1.0, 0.9, 0.33))
+    body.apply_translation((0, 0, 0.34))
+    plate = trimesh.creation.cylinder(radius=1.02, height=0.012, sections=64)
+    plate.apply_translation((0, 0, 0.006))
+    return trimesh.util.concatenate([plate, body])
+
+
+def test_cut_base_handles_thin_plate_with_monotonic_profile():
+    mesh = _duck_like()
+    log: list[str] = []
+    out, cut_z = mesh_pose.cut_base(mesh, log=log)
+    assert cut_z is not None, log
+    # 切掉薄盘后高度应少一点，且底面回到 z≈0 附近
+    assert len(out.faces) > 0
+    assert any("[base]" in line for line in log)
+
+
+def test_flat_bottom_rule_does_not_touch_tall_object():
+    """竖直件（杯子/支架）底面本来就平，不许按"平底"切掉真实几何。"""
+    mesh = _box((3, 3, 10), (0, 0, 5))
+    out, cut_z = mesh_pose.cut_base(mesh)
+    assert cut_z is None
+    assert len(out.faces) == len(mesh.faces)
+
+
+def test_normalize_reports_reason_in_log(tmp_path):
+    """#50 P1：没切/没回正时也要把原因带回去，否则 pipeline 打印是空的。"""
+    mesh = trimesh.creation.icosphere(subdivisions=2, radius=2.0)
+    src = tmp_path / "sphere.glb"
+    mesh.export(src)
+    info = mesh_pose.normalize_file(str(src))
+    assert info["log"], "log 不能为空"
+    assert info["leveled_state"] in ("already", "no_base", "none")
+

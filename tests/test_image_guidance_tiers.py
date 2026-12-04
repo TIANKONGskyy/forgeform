@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """出图参数链路（2026-12-04 笔记本 #25 现场补的三处）。
 
 1. **档位对 CFG 生效**：以前 快速/标准 只改步数，CFG 永远是插件默认 7.5。
@@ -115,6 +115,14 @@ def _pndm():
     import diffusers
     return diffusers.PNDMScheduler(beta_start=0.00085, beta_end=0.012,
                                    num_train_timesteps=1000)
+
+
+def test_ram_decision_offloads_instead_of_failing():
+    """#50：6.1 GB 需要、5.5 GB 可用 → 走 offload，不是直接报错。"""
+    assert direct._ram_decision(5.08, 8.0) == "ok"
+    assert direct._ram_decision(5.08, 5.5) == "offload"
+    assert direct._ram_decision(5.08, 3.0) == "fail"
+    assert direct._ram_decision(0, 1.0) == "ok"
 
 
 def test_scheduler_switch_to_dpm_solver(tmp_path):

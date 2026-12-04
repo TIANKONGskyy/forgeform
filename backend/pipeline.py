@@ -1042,6 +1042,9 @@ class Pipeline:
             _pose = _normalize_pose(output_path)
             if _pose.get("cut_z") is not None or _pose.get("leveled"):
                 self._log("🧭 摆放归一化: " + "；".join(_pose.get("log") or []))
+            else:
+                self._log("🧭 摆放归一化: "
+                          + "；".join(_pose.get("log") or ["未切底座、未回正"]))
         except Exception as _e:
             self._log(f"[pose] 跳过（{type(_e).__name__}: {_e}）")
 
