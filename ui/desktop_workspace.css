@@ -237,3 +237,7 @@ body[data-ff-theme="dark"] .gradio-container .workspace-menu,body[data-ff-theme=
 body[data-ff-theme="light"] .gradio-container #asset_drawer{--body-text-color:#172b3a;--block-label-text-color:#405b68;--input-background-fill:#fff;--input-border-color:#bdcece;--button-secondary-text-color:#172b3a;--button-secondary-background-fill:#f5f9f8;color:#172b3a!important}
 body[data-ff-theme="dark"] .gradio-container #asset_drawer{--body-text-color:#e9eefb;--block-label-text-color:#b8c4da;--input-background-fill:#172031;--input-border-color:#34465d;--button-secondary-text-color:#e9eefb;--button-secondary-background-fill:#172031;color:#e9eefb!important}
 @media(max-width:800px){.gradio-container .library-model-grid{flex-wrap:wrap!important}.gradio-container .library-model-grid>.column{flex:1 1 40%!important}}
+
+/* Keep the composer visible on typical laptop screens. */
+body[data-ff-view="workspace"] .gradio-container #chatbox{height:clamp(240px,34vh,420px)!important;min-height:240px!important}
+body[data-ff-view="workspace"] .gradio-container .creation-heading{padding:16px 22px!important;margin-bottom:12px!important}

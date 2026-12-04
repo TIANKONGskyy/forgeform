@@ -78,6 +78,13 @@ def route(text: str, state: dict) -> dict | None:
     if not t:
         return None
     mesh = _mesh_of(state)
+    # A new subject must never silently mutate the previous model just because
+    # the description happens to mention bones, texture or animation.
+    new_subject = re.search(r"(?:生成|制作|做|创建|新建|设计|画)(?:一个|一只|一款|一座|一台|个|只|款|台|座)(.{1,48})", t)
+    if new_subject and not any(ref in t for ref in ("当前模型", "这个模型", "这个作品", "给它", "让它")):
+        subject = new_subject.group(1)
+        if not re.fullmatch(r"(?:走路|跑步|挥手|鞠躬|待机)?(?:动画|动作|贴图|骨骼)", subject):
+            return None
     # 造新东西的句子不拦（"做一个会走路的机器人"）；
     # 但"做个走路动画"里的"做个"是给现有模型做动作，不能被当成造新东西
     concrete_action = any(k in t for k in _MOTION_WORDS) or any(

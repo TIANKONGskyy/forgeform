@@ -151,6 +151,8 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
 
                 # Keep message entry directly beside the conversation, even with a 3D preview.
                 with gr.Row(elem_classes="input-row input-row-chat"):
+                    ref_up = gr.UploadButton("添加图片", file_types=["image"],
+                                             size="sm", scale=0, min_width=88, elem_id="ref_up")
                     msg = gr.Textbox(placeholder="描述你想创作的物品…", lines=1, max_lines=6,
                                      scale=8, min_width=120, elem_id="chat_input",
                                      show_label=False, container=False)
@@ -166,13 +168,9 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         quick_run = gr.Button("开始", variant="primary", scale=1)
                     gr.Markdown("也可以直接在对话中说出要求。动画目前支持人形模板和预设动作。")
 
-                with gr.Accordion("上传参考图", open=False, elem_classes="reference-panel"):
+                with gr.Accordion("参考图修改", open=False, elem_classes="reference-panel"):
                     with gr.Row(elem_classes="reference-header"):
-                        gr.HTML('<div class="reference-title"><strong>参考图建模</strong><span>上传后自动清理背景，也可以先按提示修改。</span></div>')
-                        ref_up = gr.UploadButton("上传图片", file_types=["image"],
-                                                 size="sm", scale=0, min_width=112, elem_id="ref_up")
-                        btn_model = gr.Button("生成 3D", variant="primary", scale=0, min_width=104,
-                                              visible=init_btns["model"]["visible"], elem_id="btn_model")
+                        gr.HTML('<div class="reference-title"><strong>参考图建模</strong><span>添加图片后可在这里输入修改要求。</span></div>')
                     with gr.Row(elem_classes="input-row input-row-upload"):
                         edit_prompt = gr.Textbox(
                             placeholder="可选：例如给主体加一对翅膀，保留原有姿势", lines=1,
@@ -184,6 +182,8 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
 
                 # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
                 with gr.Row(elem_classes="action-bar"):
+                    btn_model = gr.Button("生成 3D", variant="primary", scale=0, min_width=104,
+                                          visible=init_btns["model"]["visible"], elem_id="btn_model")
                     btn_refine = gr.Button("继续细化", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")
                     btn_gen = gr.Button("生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
                     btn_edit = gr.Button("修改图片", variant="secondary", visible=init_btns["edit"]["visible"], elem_id="btn_edit")
