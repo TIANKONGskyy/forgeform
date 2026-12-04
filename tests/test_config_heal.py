@@ -151,6 +151,33 @@ def test_think_kept_for_big_model(tmp_path, monkeypatch):
     assert saved["models"]["llm"]["think"] == "low"
 
 
+def test_num_ctx_is_raised_to_8192(tmp_path, monkeypatch):
+    """#54 P0：agent 规划提示词约 3.5k token，4096 窗口只剩 12% 给输出 → 空回复。"""
+    _stub_installed(monkeypatch)
+    monkeypatch.setattr(config_heal, "ollama_models", lambda timeout=2.0: ["qwen3.5:2b-q4_K_M"])
+    monkeypatch.setattr(config_heal, "endpoint_alive", lambda url: True)
+    cfg = _base()
+    cfg["models"]["llm"]["models"] = {"qwen3.5:2b-q4_K_M": {"num_ctx": 4096}}
+    changes = config_heal.heal(_write(tmp_path, cfg))
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert saved["models"]["llm"]["models"]["qwen3.5:2b-q4_K_M"]["num_ctx"] == 8192
+    assert any("num_ctx" in c for c in changes)
+
+
+def test_generic_guidance_tiers_skip_fixed_guidance_models(tmp_path, monkeypatch):
+    """#54 P1：flux 这类按 guidance 缩放补档位；z_image 固定 1.0 不许动。"""
+    _stub_installed(monkeypatch)
+    monkeypatch.setattr(config_heal, "ollama_models", lambda timeout=2.0: [])
+    cfg = _base()
+    cfg.setdefault("models", {}).setdefault("image", {}).update(
+        {"flux": {"path": "x"}, "z_image": {"path": "y"}})
+    config_heal.heal(_write(tmp_path, cfg))
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    flux_tiers = saved["models"]["image"]["flux"].get("guidance_tiers") or {}
+    assert flux_tiers.get("标准") == 3.5 and flux_tiers.get("快速") == 2.98
+    assert not (saved["models"]["image"]["z_image"].get("guidance_tiers"))
+
+
 def test_embedding_models_are_not_chosen(monkeypatch):
     picked = config_heal._pick_chat_model(["nomic-embed-text"], "qwen3.8:latest")
     assert picked == ""

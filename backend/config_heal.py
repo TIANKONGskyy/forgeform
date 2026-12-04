@@ -29,6 +29,9 @@ SKIP_LLM_HINTS = ("embed", "bge", "nomic", "minilm", "rerank")
 # 放在 config.json 的 models.image.sd15.guidance_tiers —— YAML 插件用的是简版解析器，
 # 不收嵌套结构，配置里是 JSON，天然支持。
 SD15_GUIDANCE_TIERS = {"快速": 6.0, "标准": 7.5, "高质量": 8.0, "极致": 8.5}
+# 质量档位对 CFG 的通用缩放（用于没写档位表、但 guidance ≥2 的模型）：
+# 快速收一点避免过曝/条纹，高两档略加细节。z_image 这种固定 1.0 的不动。
+GUIDANCE_TIER_SCALE = {"快速": 0.85, "标准": 1.0, "高质量": 1.15, "极致": 1.25}
 
 
 def _port_open(host: str, port: int, timeout: float = 0.6) -> bool:
@@ -150,6 +153,27 @@ def heal(config_path: Path) -> list[str]:
         sd15_node["guidance_tiers"] = dict(SD15_GUIDANCE_TIERS)
         changed.append("models.image.sd15.guidance_tiers: 补 SD1.5 档位表（快速 6 / 标准 7.5 / 高 8 / 极致 8.5）")
 
+    # ── 其它图模型也吃档位（#54 P1）：按插件 guidance 缩放，没声明 guidance 或 <2 的不动 ──
+    if isinstance(image_models, dict):
+        try:
+            from .plugins.spec import resolve as _resolve_plugin
+            for key, node in image_models.items():
+                if not isinstance(node, dict) or node.get("guidance_tiers") or key == "sd15":
+                    continue
+                plugin = _resolve_plugin('image', key)
+                try:
+                    base_guidance = float((plugin.params() if plugin else {}).get("guidance") or 0)
+                except (TypeError, ValueError):
+                    base_guidance = 0.0
+                if base_guidance < 2.0:
+                    continue            # z_image/klein 固定 1.0，不能动
+                node["guidance_tiers"] = {
+                    q: round(base_guidance * k, 2) for q, k in GUIDANCE_TIER_SCALE.items()
+                }
+                changed.append(f"models.image.{key}.guidance_tiers: 按 guidance {base_guidance} 补档位表")
+        except Exception:
+            pass
+
     installed = ollama_models()    # ── 对话模型：配置里的名字本机没有 → 换成真有的 ──
     llm = cfg.setdefault("models", {}).setdefault("llm", {})
     cur_llm = str(llm.get("default_model") or "").strip()
@@ -174,8 +198,29 @@ def heal(config_path: Path) -> list[str]:
     for name in {default_llm, str(llm.get("fallback_model") or "").strip()}:
         if not name or name in models_map:
             continue
-        models_map[name] = {"num_predict": 1200, "temperature": 0.4, "num_ctx": 4096}
+        models_map[name] = {"num_predict": 1200, "temperature": 0.4, "num_ctx": 8192}
         changed.append(f"llm.models[{name}]: 补默认参数")
+    # ── num_ctx 至少要 8192 ──
+    # ★ 2026-12-04（笔记本 #54）：agent 规划提示词约 3,546 token，4096 的窗口里
+    #   只剩 12% 给输出 → 输出 2 字符、JSON 解析失败；实测 8192 才稳定。
+    MIN_CTX = 8192
+    for name, entry in list(models_map.items()):
+        if not isinstance(entry, dict):
+            continue
+        try:
+            cur_ctx = int(entry.get("num_ctx") or 0)
+        except (TypeError, ValueError):
+            cur_ctx = 0
+        if cur_ctx and cur_ctx < MIN_CTX:
+            entry["num_ctx"] = MIN_CTX
+            changed.append(f"llm.models[{name}].num_ctx: {cur_ctx} → {MIN_CTX}")
+    try:
+        top_ctx = int(llm.get("num_ctx") or 0)
+    except (TypeError, ValueError):
+        top_ctx = 0
+    if top_ctx and top_ctx < MIN_CTX:
+        llm["num_ctx"] = MIN_CTX
+        changed.append(f"llm.num_ctx: {top_ctx} → {MIN_CTX}")
 
     # ── think：2B 级模型开着 think 会只吐思考、正文为空（实测 21–25 s 且空回复）──
     if default_llm and llm.get("think"):

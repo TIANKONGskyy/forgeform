@@ -19,6 +19,11 @@
 """
 from __future__ import annotations
 
+import json
+import shutil
+import time
+from pathlib import Path
+
 import numpy as np
 import trimesh
 
@@ -109,21 +114,49 @@ def cut_base(mesh: trimesh.Trimesh, *, ratio: float = 1.8, drop: float = 0.45,
     cut = min(cut, lo + height * max_cut)
     if cut <= lo + 1e-6:
         return mesh, None
+
+    # ★ 2026-12-04（笔记本 #53）：第 3 条判据命中了但只切 636 面（0.4%），
+    #   平板还在。切完自检：高度没缩 4% 以上、或底面仍是大平地 → 往下多切一档。
+    depths = [cut]
+    for frac in (0.02, 0.04, 0.08):
+        z = min(lo + height * frac, lo + height * max_cut)
+        if z > cut + 1e-9:
+            depths.append(z)
+    out, used = None, None
+    floor_before = _flat_floor_share(mesh, lo, lo + height * 0.02)
+    for z in depths:
+        piece, _ = _slice_keep_upper(mesh, z)
+        if piece is None:
+            continue
+        out, used = piece, z
+        shrink = (height - float(piece.bounds[1][2] - piece.bounds[0][2])) / height
+        floor_after = _flat_floor_share(piece, piece.bounds[0][2],
+                                        piece.bounds[0][2] + height * 0.02)
+        if shrink >= 0.04 or (floor_before >= 0.55 and floor_after < 0.45):
+            break
+    if out is None:
+        return mesh, None
+    if log is not None:
+        shrink_pct = (height - float(out.bounds[1][2] - out.bounds[0][2])) / height * 100
+        log.append(f"[base] {why} → 在 z={used - lo:.3f} 切掉底座"
+                   f"（{len(mesh.faces):,} → {len(out.faces):,} 面，高度 -{shrink_pct:.1f}%）")
+    return out, used
+
+
+def _slice_keep_upper(mesh: trimesh.Trimesh, z: float) -> tuple[trimesh.Trimesh | None, float]:
+    """在 z 处切，保留上半；切完只留最大连通块。"""
     try:
         out = trimesh.intersections.slice_mesh_plane(
-            mesh, plane_normal=[0, 0, 1], plane_origin=[0, 0, cut], cap=True)
+            mesh, plane_normal=[0, 0, 1], plane_origin=[0, 0, z], cap=True)
     except Exception:
-        return mesh, None
+        return None, z
     if out is None or len(out.faces) < max(8, int(len(mesh.faces) * 0.02)):
-        return mesh, None
+        return None, z
     try:
         out = _largest(out)
     except Exception:
         pass
-    if log is not None:
-        log.append(f"[base] {why} → 在 z={cut - lo:.3f} 切掉底座"
-                   f"（{len(mesh.faces):,} → {len(out.faces):,} 面）")
-    return out, cut
+    return out, z
 
 
 def _flat_floor_share(mesh: trimesh.Trimesh, z_lo: float, z_hi: float) -> float:
@@ -253,13 +286,51 @@ def normalize(mesh: trimesh.Trimesh, *, cut: bool = True, upright: bool = True,
 
 
 def normalize_file(path: str, out_path: str | None = None, *, cut: bool = True,
-                   upright: bool = True) -> dict:
-    """对 GLB 文件做一次归一化（原地或另存）。供 pipeline 直接调用。"""
-    mesh = trimesh.load(path, force="mesh")
-    log: list[str] = []
-    mesh, info = normalize(mesh, cut=cut, upright=upright, log=log)
-    mesh.export(out_path or path)
-    if not log:
-        log.append("[pose] 未切底座、未回正（已居中落地）")
-    info["log"] = log
+                   upright: bool = True, force: bool = False) -> dict:
+    """对 GLB 做一次归一化。**默认幂等**：处理过就打标记，不会反复切。
+
+    ★ 2026-12-04（笔记本 #53，P0）：原来是原地覆盖，同一个文件跑两次就切两刀
+      （164832 → 164196 → 163370），用户作品被静默削掉，原始数据不可逆。
+      现在：
+      * 旁边写 `<名字>.pose.json` 标记；再次调用直接跳过（除非 force=True）
+      * 第一次处理前留一份 `<名字>.orig.glb` 备份
+    """
+    src = Path(path)
+    sidecar = src.with_name(src.stem + ".pose.json")
+    info = {"cut_z": None, "leveled": False, "leveled_state": "none",
+            "faces_in": 0, "faces_out": 0, "skipped": False, "log": []}
+    if sidecar.exists() and not force:
+        try:
+            prev = json.loads(sidecar.read_text(encoding="utf-8"))
+        except Exception:
+            prev = {}
+        info.update({"skipped": True, "cut_z": prev.get("cut_z"),
+                     "leveled": bool(prev.get("leveled")),
+                     "log": ["[pose] 已归一化过，跳过（防止重复切底座）"]})
+        return info
+
+    mesh = trimesh.load(str(src), force="mesh")
+    info["faces_in"] = int(len(mesh.faces))
+    backup = src.with_name(src.stem + ".orig" + src.suffix)
+    if not backup.exists():
+        try:
+            shutil.copy2(src, backup)
+        except OSError:
+            pass
+
+    mesh, detail = normalize(mesh, cut=cut, upright=upright, log=info["log"])
+    info.update({k: v for k, v in detail.items() if k != "log"})
+    mesh.export(out_path or str(src))
+    if not info["log"]:
+        info["log"].append("[pose] 未切底座、未回正（已居中落地）")
+    try:
+        sidecar.write_text(json.dumps({"cut_z": info.get("cut_z"),
+                                       "leveled": info.get("leveled"),
+                                       "leveled_state": info.get("leveled_state"),
+                                       "faces_in": info["faces_in"],
+                                       "faces_out": info["faces_out"],
+                                       "at": time.strftime("%Y-%m-%d %H:%M:%S")},
+                                      ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
     return info

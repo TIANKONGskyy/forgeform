@@ -114,6 +114,38 @@ def test_flat_bottom_rule_does_not_touch_tall_object():
     assert len(out.faces) == len(mesh.faces)
 
 
+def test_normalize_file_is_idempotent_and_keeps_backup(tmp_path):
+    """P0（#53）：同一个文件跑两次不能切两刀；第一次要留 .orig 备份。"""
+    src = tmp_path / "duck.glb"
+    _duck_like().export(src)
+    first = mesh_pose.normalize_file(str(src))
+    assert first["skipped"] is False
+    assert first["faces_out"] <= first["faces_in"]
+    backup = tmp_path / "duck.orig.glb"
+    assert backup.is_file(), "第一次处理前必须留备份"
+    assert (tmp_path / "duck.pose.json").is_file(), "要打归一化标记"
+
+    second = mesh_pose.normalize_file(str(src))
+    assert second["skipped"] is True
+    assert second["faces_in"] == 0            # 没读模型
+    assert any("跳过" in line for line in second["log"])
+
+    # force=True 才允许再处理
+    third = mesh_pose.normalize_file(str(src), force=True)
+    assert third["skipped"] is False
+    assert third["faces_in"] > 0
+
+
+def test_cut_base_cuts_deep_enough_to_change_height():
+    """#53：只切 0.4% 面时平板其实还在，自检要往下多切一档。"""
+    mesh = _duck_like()
+    out, cut_z = mesh_pose.cut_base(mesh)
+    assert cut_z is not None
+    h_before = float(mesh.bounds[1][2] - mesh.bounds[0][2])
+    h_after = float(out.bounds[1][2] - out.bounds[0][2])
+    assert h_after < h_before * 0.99
+
+
 def test_normalize_reports_reason_in_log(tmp_path):
     """#50 P1：没切/没回正时也要把原因带回去，否则 pipeline 打印是空的。"""
     mesh = trimesh.creation.icosphere(subdivisions=2, radius=2.0)

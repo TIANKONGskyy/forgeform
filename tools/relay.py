@@ -590,6 +590,20 @@ def cmd_mesh(args) -> int:
         if ok:
             path = Path(got.output_path)
             out.update({"path": str(path), "kb": path.stat().st_size // 1024})
+            # #54 P2：3D 质量指标（面数/水密/连通块/包围盒）—— trimesh 读一次很便宜
+            try:
+                import trimesh
+                mesh = trimesh.load(str(path), force="mesh")
+                lo, hi = mesh.bounds
+                out.update({
+                    "faces": int(len(mesh.faces)),
+                    "verts": int(len(mesh.vertices)),
+                    "watertight": bool(mesh.is_watertight),
+                    "components": int(len(mesh.split(only_watertight=False))),
+                    "bounds": [round(float(v), 3) for v in (hi - lo)],
+                })
+            except Exception as exc:
+                out["metrics_error"] = f"{type(exc).__name__}: {exc}"
         else:
             out["error"] = str(getattr(got, "error", "没有结果"))[:400]
     except Exception as exc:

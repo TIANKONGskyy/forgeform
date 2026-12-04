@@ -988,22 +988,34 @@ def enhance_image_prompt(zh_prompt: str, timeout: int = 90) -> str:
     # 快速判断：是不是已知 IP？优先用英文别名（spec 里特别要求）
     ip_english = _detect_known_ip(zh)
     if ip_english:
-        # IP 角色：直接给一个稳的英文 prompt，不走对话模型（避免超时 80% 概率）
+        # IP 角色：模板保证不跑题，再**限时**用对话模型补用户细节（#54 P0）。
+        # 以前完全不走模型 —— 宇凯做钢铁侠时反复出同一套模板，姿势/场景/材质全丢。
+        # 现在模板照旧先拼好，模型只负责"额外细节"，失败/超时就退回模板。
         base = ip_english["base_en"]
         extra = _ip_specific_pose(zh, ip_english)
-        # ★ 2026-10-15：把用户说的属性也拼进去。
-        #   原来是 base + 姿态 + 固定尾巴 —— 用户写的"红色马甲"这类**几何差异**
-        #   完全没进提示词，出图和需求对不上（用户报"准确性不行"的根因之一）。
         attrs = _ip_specific_attrs(zh)
         parts = [base]
         if attrs:
             parts.append(attrs)
         parts.append(extra)
+        detail = ""
+        if len(zh) > 4:                     # 只有一句话里还有别的内容才值得问模型
+            try:
+                raw = _chat_call(
+                    "把用户对这台模型的额外要求翻成英文细节（姿势/场景/材质/镜头/配件），"
+                    "只输出 20 个单词以内的逗号分隔短语，不要重复角色名，不要解释：\n"
+                    f"{zh}", timeout=min(8, max(3, int(timeout / 3))))
+                detail = _clean_ip_detail(raw)
+            except Exception as exc:
+                print(f"[DSH] IP 细节增强跳过（{type(exc).__name__}），用模板")
+        if detail:
+            parts.append(detail)
         parts.append("clean light background, ultra detailed, sharp focus")
         en = ", ".join(parts)
         _IMG_EN_CACHE[zh] = en
-        print(f"[DSH] 命中已知 IP 角色「{ip_english['zh_name']}」→ 模板直出"
-              f"（含用户属性: {attrs or '无'}）")
+        print(f"[DSH] 命中已知 IP 角色「{ip_english['zh_name']}」→ 模板"
+              f"{' + 模型细节' if detail else '直出'}"
+              f"（用户属性: {attrs or '无'}；细节: {detail or '无'}）")
         return en
     try:
         raw = _chat_call(f"{_IMG_PROMPT_SPEC}\n\nUser requirement (Chinese):\n{zh}\n\nEnglish prompt:", timeout=timeout)
@@ -1153,6 +1165,22 @@ try:
     from .web_ref import CHARACTER_NAME_ALIASES as _IP_TABLE
 except Exception:
     _IP_TABLE = {}
+
+
+def _clean_ip_detail(raw: str) -> str:
+    """清洗"IP 细节增强"的输出：必须是英文短语，短、无解释、无角色名重复。"""
+    text = (raw or "").strip().strip('"').strip()
+    if not text:
+        return ""
+    text = text.splitlines()[0].strip()
+    # 中文占比过高 = 模型没翻译，直接丢掉（宁可用模板）
+    zh_chars = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    if zh_chars > max(1, len(text) * 0.1):
+        return ""
+    text = text.replace("，", ",").strip(" ,.")
+    words = [w.strip() for w in text.split(",") if w.strip()]
+    text = ", ".join(words[:8])
+    return text[:120]
 
 
 def _detect_known_ip(zh: str) -> dict | None:

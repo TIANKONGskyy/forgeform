@@ -178,6 +178,46 @@ def test_failure_text_404_maps_to_no_model(monkeypatch):
     assert describer._failure_text(urllib.error.HTTPError("u", 404, "Not Found", {}, None)) == describer.NO_MODEL_MSG
 
 
+def _ip_stubs(monkeypatch, reply):
+    from backend import describer
+    describer._IMG_EN_CACHE.clear()
+    monkeypatch.setattr(describer, "_detect_known_ip",
+                        lambda zh: {"zh_name": "钢铁侠", "base_en": "Iron Man"} if "钢铁侠" in zh else None)
+    monkeypatch.setattr(describer, "_ip_specific_pose", lambda zh, d: "standing")
+    monkeypatch.setattr(describer, "_ip_specific_attrs", lambda zh: "red and golden armor")
+    return describer
+
+
+def test_ip_prompt_merges_model_details(monkeypatch):
+    """#54 P0：IP 角色不再一律模板直出，模型的细节要拼进去。"""
+    describer = _ip_stubs(monkeypatch, "holding a hammer")
+    monkeypatch.setattr(describer, "_chat_call",
+                        lambda *a, **k: "holding a hammer, night city rooftop, cinematic lighting")
+    out = describer.enhance_image_prompt("做一个钢铁侠，举着锤子站在夜里的楼顶，电影感", timeout=30)
+    assert "Iron Man" in out and "red and golden armor" in out
+    assert "holding a hammer" in out and "cinematic lighting" in out
+
+
+def test_ip_prompt_ignores_chinese_model_output(monkeypatch):
+    """模型没翻译（回中文）时宁可退回模板，也不能把中文塞进 SD 提示词。"""
+    describer = _ip_stubs(monkeypatch, "x")
+    monkeypatch.setattr(describer, "_chat_call", lambda *a, **k: "举着锤子，夜晚楼顶")
+    out = describer.enhance_image_prompt("做一个钢铁侠，举着锤子站在夜里的楼顶", timeout=30)
+    assert "Iron Man" in out
+    assert "举着锤子" not in out
+
+
+def test_ip_prompt_falls_back_when_model_errors(monkeypatch):
+    describer = _ip_stubs(monkeypatch, "x")
+
+    def boom(*a, **k):
+        raise TimeoutError("model timeout")
+
+    monkeypatch.setattr(describer, "_chat_call", boom)
+    out = describer.enhance_image_prompt("做一个钢铁侠，举着锤子站在夜里的楼顶", timeout=30)
+    assert "Iron Man" in out and "standing" in out
+
+
 def test_image_failure_reply_keeps_actionable_reason():
     from backend.conversation import _image_fail_reply
     msg = _image_fail_reply(
