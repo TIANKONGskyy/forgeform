@@ -69,6 +69,17 @@ python tools\relay.py fetch --name report-3.46.0-20261203-225613.zip --out D:\ha
 python tools\relay.py release --version 3.46.1 --note "torch 走国内镜像；安装器修复"
 ```
 
+**标准验证套件**（笔记本侧跑，结果自动打包上报）：
+
+```powershell
+# 对话 ×3 + 出图 快速/标准 + 可选 3D；GPU ≥85°C 直接不跑
+python tools\relay.py verify --node laptop --with-3d --note "3.47.6 复验"
+```
+
+它固定采集：耗时、字数、是否空、**实际** `guidance_scale`/`scheduler`/步数、图片字节数，
+打成 `verify-<版本>-<时间>.zip` 上传，并在信箱里留一条 `kind=verify`。
+比"每轮手写探针"可靠 —— 之前 CFG 记错就是这么来的。
+
 诊断摘要那一路直接看目录：
 
 ```powershell

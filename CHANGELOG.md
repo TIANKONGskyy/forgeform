@@ -2,6 +2,18 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.47.6 — 验证套件变成一条命令
+
+每轮都让对面手写探针，字段各不相同、还漏过 CFG/scheduler —— 这轮把验证固定下来：
+
+- 新增 `python tools/relay.py verify`：对话 ×N + 出图 快速/标准（可选 `--with-3d`），
+  固定采集耗时/字数/是否空/**实际** `guidance_scale`、`scheduler`、步数、图片字节数，
+  打包 `verify-<版本>-<时间>.zip` 上传并在信箱留一条 `kind=verify`。
+  GPU ≥ `--max-temp`（默认 85°C）直接拒绝跑，不靠对面自觉。
+- `docs/RELAY-LOOP.md` 补验证套件与开机自启用例。
+- `docs/CAPABILITIES.md` 记录一条实测修正：sd15 的"平行条纹+齿形崩坏"主因是
+  **PNDM scheduler**，不是高 CFG（同 CFG 换 DPM-Solver++ 后消失，耗时还略降）。
+
 ## v3.47.5 — 出图档位真正作用到 CFG；噪声闸按模型族分档
 
 笔记本（6 GB，sd15 直连）用只读钩子抓真实 kwargs，发现 `快速`/`标准` 两档的

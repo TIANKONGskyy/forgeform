@@ -39,11 +39,15 @@
 
 笔记本（RTX 3060 Laptop 6 GB / 16 GB）2026-12-04 实测：`tools/doctor.py` 10/11
 （Torch CUDA ✓、3.11.9、依赖齐全），**装齐完成** —— `backend.mode=direct`、
-`stages.image=sd15`、`stages.3d=hunyuan_mini`、`runtime.low_memory=true`，
-`auto_setup --verify` 自出的验证图 435 KB。剩余尾巴已由 v3.47.1 收拾：
-`models.llm.default_model` 当时还是 `qwen3.8:latest`（本机没有）、`agent.provider=strata`
-（strata_url 指向 Ollama 的 11434）—— 现在启动即自愈成 `qwen3.5:2b-q4_K_M` + `ollama`。
-ComfyUI 相关的三项（贴图/多视图/精修）在那台机器上按设计不启用。
+`stages.image=sd15`、`stages.3d=hunyuan_mini`、`runtime.low_memory=true`。
+实跑：对话 0.21–0.58 s 非空（3/3）、出图 sd15 512²（快速 6.0/12 步 8.6 s、标准 7.5/25 步 10.9 s）、
+建模 hy3dgen 2mini 端到端出一条 3D。
+
+**一条实测修正**（3.47.5）：sd15 之前的"背景平行条纹 + 齿形崩坏"**主因是 PNDM scheduler**，
+不是高 CFG —— 同样 CFG 7.5 换成 DPM-Solver++ 后条纹消失、齿形可数，耗时还略降。
+另外它的合法出图拉普拉斯方差 0.0161–0.0227，旧噪声闸 0.015 会误判成"量化坏了"，
+现在 SD 族阈值是 0.08。
+
 
 ## 三、3.46.2 → 3.47.0 的依据
 

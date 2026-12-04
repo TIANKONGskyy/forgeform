@@ -343,6 +343,132 @@ def cmd_inbox(args) -> int:
     return 0
 
 
+def cmd_verify(args) -> int:
+    """标准验证套件：对话 ×N、出图（快速/标准）、可选 3D —— 结果打包上报。
+
+    为什么做成命令而不是让对面写脚本：
+    每轮都手写探针，数据格式各不相同、还容易漏字段（CFG/scheduler 就是这么漏的）。
+    这里固定采集：耗时、字数、是否空、实际 guidance_scale/scheduler/步数、
+    图片字节数，热的时候直接拒绝跑（不靠对面自觉）。
+    """
+    _require_token()
+    info = collect()
+    temp = None
+    try:
+        raw = _sh(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"])
+        temp = float(raw.splitlines()[0].strip()) if raw else None
+    except (ValueError, IndexError):
+        temp = None
+    if temp is not None and temp >= args.max_temp:
+        say(f"GPU {temp:.0f}°C ≥ {args.max_temp}°C，先不跑（降温后再 verify）。")
+        return 2
+
+    result: dict = {"type": "verify", "version": info.get("version"),
+                    "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "profile": info.get("config"), "ollama_models": info.get("ollama_models"),
+                    "gpu_temp_c": temp, "chat": [], "image": {}, "model_3d": None,
+                    "note": (args.note or "")[:400]}
+    files: list[Path] = []
+
+    # ── 对话 ──
+    try:
+        from backend import describer
+        for i in range(max(1, args.chat_times)):
+            started = time.time()
+            try:
+                out = describer._call_ollama("用一句话说明你现在能帮我做什么", timeout=args.chat_timeout)
+            except Exception as exc:
+                out = f"[{type(exc).__name__}: {exc}]"
+            text = str(out or "").strip()
+            result["chat"].append({"i": i + 1, "seconds": round(time.time() - started, 2),
+                                   "chars": len(text), "blank": not text,
+                                   "sample": text[:120]})
+            say(f"  对话 {i+1}: {result['chat'][-1]['seconds']}s chars={len(text)}")
+    except Exception as exc:
+        result["chat_error"] = f"{type(exc).__name__}: {exc}"
+
+    # ── 出图（按档位）──
+    pipe = None
+    try:
+        from backend.pipeline import Pipeline
+        pipe = Pipeline(str(ROOT / "config.json"))
+        for quality in (args.qualities or ["快速", "标准"]):
+            started = time.time()
+            item: dict = {"quality": quality}
+            try:
+                res = pipe.generate_images("a wooden duck figurine on a clean white background",
+                                          count=1, quality_name=quality, resolution="512×512",
+                                          seed=args.seed, skip_cache=True)
+                ok = bool(res and res[0].success and res[0].output_path
+                          and Path(res[0].output_path).is_file())
+                item.update({"seconds": round(time.time() - started, 2), "success": ok})
+                if ok:
+                    meta = res[0].metadata or {}
+                    item.update({k: meta.get(k) for k in
+                                 ("model", "steps", "guidance_scale", "scheduler", "resolution")})
+                    path = Path(res[0].output_path)
+                    item["kb"] = path.stat().st_size // 1024
+                    item["file"] = f"{quality}_{path.name}"
+                    files.append(path)
+                else:
+                    item["error"] = (getattr(res[0], "error", "") if res else "没有结果")
+            except Exception as exc:
+                item.update({"success": False, "error": f"{type(exc).__name__}: {exc}"})
+            result["image"][quality] = item
+            say(f"  出图 {quality}: {item.get('success')} {item.get('seconds')}s "
+                f"CFG={item.get('guidance_scale')} scheduler={item.get('scheduler')}")
+
+        # ── 可选 3D ──
+        if args.with_3d and files:
+            started = time.time()
+            model_3d = ((pipe.config.get("stages") or {}).get("3d") or {}).get("default_model") or ""
+            try:
+                got = pipe.generate_3d(image_path=str(files[-1]), model_key=model_3d,
+                                       quality_name="快速")
+                ok = bool(getattr(got, "success", False) and getattr(got, "output_path", ""))
+                entry = {"model": model_3d, "seconds": round(time.time() - started, 2),
+                         "success": ok}
+                if ok:
+                    path = Path(got.output_path)
+                    entry.update({"file": path.name, "kb": path.stat().st_size // 1024})
+                    files.append(path)
+                else:
+                    entry["error"] = str(getattr(got, "error", "没有结果"))[:300]
+                result["model_3d"] = entry
+                say(f"  建模 {model_3d}: {ok} {entry['seconds']}s")
+            except Exception as exc:
+                result["model_3d"] = {"model": model_3d, "success": False,
+                                      "error": f"{type(exc).__name__}: {exc}"}
+    except Exception as exc:
+        result["image_error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        try:
+            if pipe is not None:
+                pipe.close()
+        except Exception:
+            pass
+
+    # ── 打包上传 ──
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("verify.json", json.dumps(result, ensure_ascii=False, indent=2))
+        for path in files:
+            if path.is_file() and path.stat().st_size < 8 * 1024 * 1024:
+                z.write(path, f"images/{path.name}")
+    name = f"verify-{info.get('version') or 'unknown'}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    up = upload(name, buf.getvalue())
+    payload = {"type": "verify", "version": info.get("version"),
+               "blob": up.get("name"), "bytes": up.get("size"),
+               "gpu_temp_c": temp, "summary": result,
+               "note": (args.note or "")[:400]}
+    res = send(args.node, "verify", payload)
+    say(f"已上报验证结果 #{res['message']['id']}（{up.get('name')}，{up.get('size')} B）")
+    failed = [q for q, v in (result.get("image") or {}).items() if not v.get("success")]
+    if any(c["blank"] for c in result["chat"]) or failed:
+        say(f"  ⚠️ 有失败项：对话空={sum(1 for c in result['chat'] if c['blank'])}，出图失败={failed}")
+    return 0
+
+
 def cmd_fetch(args) -> int:
     _require_token()
     out = Path(args.out or ".").resolve()
@@ -450,6 +576,17 @@ def main(argv=None) -> int:
     p.add_argument("--follow", action="store_true")
     p.add_argument("--interval", type=int, default=15)
     p.set_defaults(func=cmd_inbox)
+
+    p = sub.add_parser("verify", help="标准验证套件：对话 ×N + 出图分档（可选 3D），打包上报")
+    p.add_argument("--node", default="laptop")
+    p.add_argument("--note", default="")
+    p.add_argument("--chat-times", type=int, default=3)
+    p.add_argument("--chat-timeout", type=int, default=120)
+    p.add_argument("--qualities", nargs="*", default=["快速", "标准"])
+    p.add_argument("--seed", type=int, default=12345)
+    p.add_argument("--with-3d", action="store_true")
+    p.add_argument("--max-temp", type=float, default=85.0, help="GPU 到这个温度就不跑")
+    p.set_defaults(func=cmd_verify)
 
     p = sub.add_parser("fetch", help="下载附件")
     p.add_argument("--name", required=True)
