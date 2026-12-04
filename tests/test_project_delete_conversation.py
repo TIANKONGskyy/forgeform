@@ -31,3 +31,30 @@ def test_delete_requires_confirmation_and_valid_project(tmp_path, monkeypatch):
         pm.delete_project('../outside', confirmed=True)
     with pytest.raises(FileNotFoundError):
         pm.delete_project('missing', confirmed=True)
+
+
+def test_workspace_delete_confirmation_switches_to_new_conversation(tmp_path, monkeypatch):
+    from unittest.mock import patch
+    from backend.conversation import ConversationManager
+    monkeypatch.setattr(pm, 'PROJECTS_DIR', tmp_path)
+    with patch('threading.Thread.start'):
+        import app
+        project = pm.create_project()
+        project['user_prompt'] = 'example'
+        project['conversation'] = [{'role': 'user', 'content': 'example'}]
+        pm.save_project(project)
+        asset = tmp_path / project['folder'] / 'model.glb'
+        asset.write_bytes(b'asset')
+        manager = ConversationManager(project=project)
+        with patch.object(app, 'conv', manager):
+            blocks = app.build()
+            callbacks = {getattr(v.fn, '__name__', ''): v.fn for v in blocks.fns.values() if v.fn}
+            target, panel = callbacks['_ask_delete'](project['folder'], project)
+            assert target == project['folder'] and panel['visible'] is True
+            result = callbacks['_delete_conversation'](target, project)
+        new = result[0]
+        assert new['folder'] != project['folder']
+        assert manager.current_project['folder'] == new['folder']
+        assert project['folder'] not in [p['folder'] for p in pm.list_projects()]
+        assert asset.read_bytes() == b'asset'
+        assert result[-1]['visible'] is False

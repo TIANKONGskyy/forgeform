@@ -1106,24 +1106,37 @@ def build():
                          outputs=[model_mgmt_msg, model_mgmt_html, model_mgmt_dd, model_confirm])
 
 
-        def _delete_conversation(folder, confirmed, current):
-            if not folder or not confirmed:
-                return current, *[gr.update() for _ in ui_outputs], gr.update()
+        delete_panel = C["delete_conversation_panel"]
+        delete_target = gr.State("")
+
+        def _ask_delete(folder, current):
+            target = folder or (current or {}).get("folder") or ""
+            if not target:
+                gr.Warning("请先选择要删除的对话。")
+                return "", gr.update(visible=False)
+            return target, gr.update(visible=True)
+
+        def _delete_conversation(folder, current):
+            if not folder:
+                return current, *[gr.update() for _ in ui_outputs], gr.update(), gr.update(visible=False)
             try:
                 pm.delete_project(folder, confirmed=True)
-                if (conv.current_project or {}).get("folder") == folder:
-                    # Do not save the deleted conversation when switching to a new one.
-                    conv.current_project = None
-                    current = conv._do_new_project()["project"]
-                return current, *_update_ui(current), gr.Timer(active=False)
+                if (current or {}).get("folder") == folder:
+                    # Avoid saving deleted state through ConversationManager.new_project.
+                    current = pm.create_project()
+                    conv.current_project = current
+                elif (conv.current_project or {}).get("folder") == folder:
+                    conv.current_project = current
+                return current, *_update_ui(current), gr.Timer(active=False), gr.update(visible=False)
             except Exception as exc:
                 gr.Warning(f"删除对话失败：{exc}")
-                return current, *[gr.update() for _ in ui_outputs], gr.update()
+                return current, *[gr.update() for _ in ui_outputs], gr.update(), gr.update(visible=False)
 
-        delete_confirm = gr.State(False)
-        history_delete.click(_delete_conversation, inputs=[history_dd, delete_confirm, state],
-                             outputs=[state] + ui_outputs + [auto_timer],
-                             js="(folder, confirmed, state) => [folder, !!folder && window.confirm('确定删除这段对话吗？生成的图片和模型会保留。'), state]")
+        history_delete.click(_ask_delete, inputs=[history_dd, state], outputs=[delete_target, delete_panel])
+        C["delete_conversation_no"].click(lambda: ("", gr.update(visible=False)),
+                                           outputs=[delete_target, delete_panel])
+        C["delete_conversation_yes"].click(_delete_conversation, inputs=[delete_target, state],
+                                            outputs=[state] + ui_outputs + [auto_timer, delete_panel])
 
         history_dd.input(fn=on_switch_project, inputs=[history_dd], outputs=[state]).then(
             fn=_update_ui, inputs=[state], outputs=ui_outputs).then(

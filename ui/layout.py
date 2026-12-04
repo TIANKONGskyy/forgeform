@@ -46,6 +46,12 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
             btn_new_top = gr.Button("新建作品", variant="secondary", scale=1, min_width=96, elem_id="new_project_top")
             history_delete = gr.Button("删除对话", variant="secondary", scale=0, min_width=84, elem_id="history_delete")
 
+        with gr.Group(visible=False, elem_id="delete_conversation_confirm") as delete_conversation_panel:
+            gr.Markdown("确定删除这段对话吗？对话记录将被清除，生成的图片和模型会保留。")
+            with gr.Row():
+                delete_conversation_yes = gr.Button("确认删除", variant="stop", size="sm")
+                delete_conversation_no = gr.Button("取消", variant="secondary", size="sm")
+
         gr.HTML('<nav class="workspace-jumps" aria-label="创作区快捷导航">'
                 '<a href="#chatbox">对话</a><a href="#asset_pick">产物库</a>'
                 '<a href="#workspace_details">项目与模型</a></nav>')
