@@ -31,7 +31,7 @@ def gpu():
     try:
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=memory.used,temperature.gpu,utilization.gpu",
-             "--format=csv,noheader,nounits"], text=True, timeout=10).strip()
+             "--format=csv,noheader,nounits"], text=True, errors="replace", timeout=10).strip()
         return [int(x.strip()) for x in out.split(",")[:3]]
     except Exception:
         return [-1, -1, -1]

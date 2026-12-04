@@ -42,7 +42,7 @@ def _vram_watch() -> None:
         try:
             out = subprocess.check_output(
                 ["nvidia-smi", "--query-gpu=memory.used,temperature.gpu",
-                 "--format=csv,noheader,nounits"], text=True, timeout=8).strip().splitlines()[0]
+                 "--format=csv,noheader,nounits"], text=True, errors="replace", timeout=8).strip().splitlines()[0]
             mb = int(out.split(",")[0])
             VRAM_PEAK["mb"] = max(VRAM_PEAK["mb"], mb)
         except Exception:

@@ -35,8 +35,8 @@ def _run_bambu(args, timeout=60):
     try:
         r = subprocess.run(
             [BAMBU_EXE] + args,
-            capture_output=True, text=True, timeout=timeout,
-            encoding="utf-8", errors="replace",
+            capture_output=True, text=True, errors="replace", timeout=timeout,
+            encoding="utf-8",
         )
         return r.returncode, r.stdout, r.stderr
     except FileNotFoundError:
@@ -147,7 +147,7 @@ def _ping_host(ip: str) -> bool:
     try:
         r = subprocess.run(
             ["ping", "-n", "1", "-w", "1500", ip],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, errors="replace", timeout=5,
         )
         return r.returncode == 0
     except Exception:
@@ -265,7 +265,7 @@ def open_in_bambu_studio(file_path: str) -> tuple:
             result = _sys.modules[__name__].__dict__.get('_subprocess') or subprocess
             r = subprocess.run(
                 [_sys.executable, str(auto_script), str(Path(file_path).resolve())],
-                capture_output=True, text=True, timeout=5,
+                capture_output=True, text=True, errors="replace", timeout=5,
                 env={**os.environ, "PYTHONPATH": ""},
             )
             return True, f"✅ 已启动 Bambu Studio，自动启用支撑+自适应层高，请在界面确认并打印"

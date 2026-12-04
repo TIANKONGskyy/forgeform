@@ -195,7 +195,7 @@ $sc.Save()
 '''
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
-                           capture_output=True, text=True, timeout=30,
+                           capture_output=True, text=True, errors="replace", timeout=30,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if target.exists():
             return {"ok": True, "created": True, "path": str(target)}
@@ -244,7 +244,7 @@ def auto_update(quiet: bool = False) -> dict:
 
     cmd = [sys.executable, str(ROOT / "tools" / "updater.py"),
            "--from", str(root), "--to", str(ROOT)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600,
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=600,
                        env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
     ok = r.returncode == 0
     if not quiet:

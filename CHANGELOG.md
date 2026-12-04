@@ -2,6 +2,18 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.47.15 — 启动器/更新器不再被 GBK 输出打断
+
+实装时踩到：桌面启动（`studio.py` 读 `app.py` 输出）和更新器（`bootstrap.py` 读 `updater.py`）
+都会在 `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd4` 上炸掉线程 ——
+因为脚本自己设了 `PYTHONUTF8=1`，`subprocess.run(text=True)` 于是按 UTF-8 解码，
+而 `nvidia-smi`／PowerShell／pip 这些原生工具输出的是 GBK。
+
+- 34 个文件里所有读取外部进程输出的 `text=True` 都补了 `errors="replace"`：
+  认不出的字节变成替换符，不再抛异常、不再打断启动/更新流程。
+- 实测：`D:\ForgeForm` 从 3.25.0 升到 3.47.14 的更新全程走完（此前会在中途抛解码异常）；
+  创作空间在 7860 起得来，`/healthz` 报 `version 3.47.14`、`root D:\ForgeForm-oss`。
+
 ## v3.47.14 — 模型驻留：显存够就并存，不够才按 LRU 卸
 
 之前后端只有一个模型槽位：换模型、换阶段（出图 → 建模 → 再出图）都整体卸载再重载。

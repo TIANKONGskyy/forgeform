@@ -111,7 +111,7 @@ class VramSampler(threading.Thread):
             try:
                 r = subprocess.run(['nvidia-smi', '--query-gpu=memory.used,utilization.gpu',
                                     '--format=csv,noheader,nounits'],
-                                   capture_output=True, text=True, timeout=10)
+                                   capture_output=True, text=True, errors="replace", timeout=10)
                 line = (r.stdout or '').strip().splitlines()[0]
                 mem, util = [int(x.strip()) for x in line.split(',')[:2]]
                 self.samples.append((round(time.time(), 1), mem, util))

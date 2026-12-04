@@ -100,12 +100,12 @@ def push(token: str) -> dict:
         (["git", "remote", "set-url", "gitee", remote], True),
     ]
     for cmd, _ in subs:
-        r = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
+        r = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, errors="replace")
         if r.returncode == 0:
             break
     print("  git push gitee main --tags …")
     r = subprocess.run(["git", "push", "gitee", "main", "--tags", "--force"],
-                       cwd=str(ROOT), capture_output=True, text=True, timeout=600)
+                       cwd=str(ROOT), capture_output=True, text=True, errors="replace", timeout=600)
     out = (r.stdout or "") + (r.stderr or "")
     ok = r.returncode == 0
     print(f"  {'✓ 推送成功' if ok else '✗ 推送失败'}")

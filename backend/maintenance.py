@@ -86,7 +86,7 @@ def _gpu() -> dict:
             ["nvidia-smi",
              "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
              "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, errors="replace", timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         line = (out.stdout or "").strip().splitlines()
         if not line:
@@ -131,7 +131,7 @@ def _cpu() -> dict:
             ["powershell", "-NoProfile", "-Command",
              "(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage "
              "-Average).Average"],
-            capture_output=True, text=True, timeout=8,
+            capture_output=True, text=True, errors="replace", timeout=8,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         v = (out.stdout or "").strip()
         return {"cpu_pct": int(float(v))} if v else {}

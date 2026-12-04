@@ -186,7 +186,7 @@ def updater_dryrun():
     env = {**__import__("os").environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "updater.py"),
                         "--from", str(pkg), "--to", str(inst)],
-                       capture_output=True, text=True, timeout=120, env=env)
+                       capture_output=True, text=True, errors="replace", timeout=120, env=env)
     assert r.returncode == 0, r.stderr[:300]
     assert (inst / "VERSION").read_text(encoding="utf-8").strip() == "9.9.9"
     assert (inst / "config.json").read_text(encoding="utf-8") == '{"keep":1}', "config 被覆盖"
@@ -196,7 +196,7 @@ def updater_dryrun():
 # ── 6. pytest / verify ─────────────────────────────────────
 def run_pytest():
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:warnings"],
-                       cwd=str(ROOT), capture_output=True, text=True, timeout=900,
+                       cwd=str(ROOT), capture_output=True, text=True, errors="replace", timeout=900,
                        env={**__import__("os").environ, "PYTHONPATH": ""})
     tail = [l for l in r.stdout.splitlines() if l.strip()][-1:]
     assert r.returncode == 0, (tail[0] if tail else "pytest 失败")
@@ -205,7 +205,7 @@ def run_pytest():
 
 def run_verify():
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py")],
-                       cwd=str(ROOT), capture_output=True, text=True, timeout=600,
+                       cwd=str(ROOT), capture_output=True, text=True, errors="replace", timeout=600,
                        env={**__import__("os").environ, "PYTHONPATH": ""})
     tail = [l for l in r.stdout.splitlines() if l.strip()][-1:]
     assert r.returncode == 0, (tail[0] if tail else "verify 失败")

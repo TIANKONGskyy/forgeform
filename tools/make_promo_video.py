@@ -144,7 +144,7 @@ def encode(frames: list[Path]) -> None:
     cmd = [ffmpeg, "-y", "-framerate", str(FPS), "-i", str(TMP / "f%04d.png"),
            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
            "-vf", f"scale={W}:{H}", str(mp4)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         print("  ✗ mp4 失败:", r.stderr[-400:])
     else:
@@ -152,7 +152,7 @@ def encode(frames: list[Path]) -> None:
 
     cmd2 = [ffmpeg, "-y", "-framerate", str(FPS), "-i", str(TMP / "f%04d.png"),
             "-vf", f"scale=720:-1:flags=lanczos,fps=15", "-loop", "0", str(gif)]
-    r2 = subprocess.run(cmd2, capture_output=True, text=True)
+    r2 = subprocess.run(cmd2, capture_output=True, text=True, errors="replace")
     if r2.returncode == 0 and gif.exists():
         print(f"  gif: {gif}  {gif.stat().st_size // 1024} KB")
 

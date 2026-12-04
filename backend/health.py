@@ -67,7 +67,7 @@ def _gpu() -> dict:
         import subprocess
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=name,memory.total,memory.used",
-             "--format=csv,noheader"], text=True, timeout=6).strip().splitlines()
+             "--format=csv,noheader"], text=True, errors="replace", timeout=6).strip().splitlines()
         if out:
             name, total, used = [x.strip() for x in out[0].split(",")]
             return {"name": name, "vram_total": total, "vram_used": used}

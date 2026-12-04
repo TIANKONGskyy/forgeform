@@ -194,7 +194,7 @@ def pick_hf() -> str:
 # ══════════════════════════════════════════════════════════════════
 def _run(argv: list[str], timeout: int = 8) -> tuple[int, str]:
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+        p = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except Exception as e:

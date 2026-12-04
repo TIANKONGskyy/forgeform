@@ -45,7 +45,7 @@ def _gpu_info():
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=memory.free,temperature.gpu",
              "--format=csv,noheader,nounits", "-i", "0"],
-            timeout=10, text=True,
+            timeout=10, text=True, errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         free, temp = out.splitlines()[0].split(",")[:2]
         from .nvparse import to_int

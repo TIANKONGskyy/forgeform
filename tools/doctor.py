@@ -39,8 +39,8 @@ sys.path.insert(0, str(ROOT))
 
 def _run(cmd: list[str], timeout: int = 20) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=timeout, text=True,
-                           encoding="utf-8", errors="replace")
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout, text=True, errors="replace",
+                           encoding="utf-8")
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except Exception as e:
         return -1, f"{type(e).__name__}: {e}"

@@ -498,7 +498,7 @@ def check_agent_layer() -> None:
         [sys.executable, "-c",
          "import matplotlib, backend.render3d as r; print('ok', matplotlib.__version__)"],
         cwd=str(ROOT), env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
-        capture_output=True, text=True, timeout=180)
+        capture_output=True, text=True, errors="replace", timeout=180)
     # 自动继续（宇凯 2026-09-23）：图片就绪后 N 秒无修改需求就自动建模
     src_conv = (ROOT / "backend" / "conversation.py").read_text(encoding="utf-8")
     src_app = _read_app_and_ui()
@@ -833,7 +833,7 @@ def check_canonical_suite() -> None:
     log_path.parent.mkdir(exist_ok=True)
     with log_path.open('w', encoding='utf-8') as log:
         res = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
-                             cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT, text=True, timeout=300)
+                             cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
     tail = log_path.read_text(encoding='utf-8', errors='replace').strip().splitlines()
     ck("canonical_suite_passes", res.returncode == 0 and any(line.startswith('Ran ') for line in tail),
        " | ".join(tail[-3:]) or f'无测试输出，exit={res.returncode}，日志={log_path}')

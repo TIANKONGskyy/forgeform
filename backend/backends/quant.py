@@ -34,7 +34,7 @@ def probe_vram() -> tuple[float, float, str]:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,memory.total,memory.free",
              "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=8,
+            capture_output=True, text=True, errors="replace", timeout=8,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         line = (out.stdout or "").strip().splitlines()
         if not line:

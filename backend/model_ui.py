@@ -104,8 +104,8 @@ def do_download(choice: str, progress=None) -> str:
     if progress:
         progress(0, desc=f"下载 {key}（{suite} 套件）…")
     p = subprocess.run([sys.executable, str(root / "tools" / "bootstrap_models.py"),
-                        "--only", suite], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=7200)
+                        "--only", suite], capture_output=True, text=True, errors="replace",
+                       encoding="utf-8", timeout=7200)
     tail = (p.stdout or "").strip().splitlines()[-1:] or [""]
     if p.returncode == 0:
         return f"✓ {suite} 套件下载完成；请查看模型状态确认 {key} 是否已安装。"

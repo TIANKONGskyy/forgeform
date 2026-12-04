@@ -10,7 +10,7 @@ def extract_middle_frame(video_path: str) -> Path:
     r = subprocess.run(
         ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", video_path],
-        capture_output=True, text=True,
+        capture_output=True, text=True, errors="replace",
     )
     duration = float(r.stdout.strip() or "5.0")
     mid = duration / 2
@@ -38,7 +38,7 @@ def get_video_info(video_path: str) -> dict:
     r = subprocess.run(
         ["ffprobe", "-v", "quiet", "-print_format", "json",
          "-show_format", "-show_streams", video_path],
-        capture_output=True, text=True,
+        capture_output=True, text=True, errors="replace",
     )
     data = json.loads(r.stdout)
     duration = float(data.get("format", {}).get("duration", 0))

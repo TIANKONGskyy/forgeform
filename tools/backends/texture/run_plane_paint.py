@@ -30,7 +30,7 @@ def vram():
     try:
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=memory.used,temperature.gpu,utilization.gpu",
-             "--format=csv,noheader,nounits"], text=True, timeout=10).strip()
+             "--format=csv,noheader,nounits"], text=True, errors="replace", timeout=10).strip()
         m, t, u = [x.strip() for x in out.split(",")[:3]]
         return int(m), int(t), int(u)
     except Exception:

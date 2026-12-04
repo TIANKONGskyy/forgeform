@@ -231,8 +231,8 @@ def main() -> int:
                               "--repo", "tencent/Hunyuan3D-2mini",
                               "--dest", str(home / "_probe"),
                               "--include", "^config\\.json$", "--dry-run"],
-                             capture_output=True, text=True, timeout=120,
-                             encoding="utf-8", errors="replace")
+                             capture_output=True, text=True, errors="replace", timeout=120,
+                             encoding="utf-8")
         txt = (out.stdout or "") + (out.stderr or "")
         ok = "待下载" in txt or "使用:" in txt
         mirror = next((l.strip() for l in txt.splitlines() if "使用:" in l), "")

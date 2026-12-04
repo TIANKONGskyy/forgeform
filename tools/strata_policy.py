@@ -32,7 +32,7 @@ def used_mib() -> int:
     try:
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-            timeout=10, text=True)
+            timeout=10, text=True, errors="replace")
         return int(out.strip().splitlines()[0])
     except Exception:
         return 0

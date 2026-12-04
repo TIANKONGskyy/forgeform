@@ -201,7 +201,7 @@ def paint(mesh: str | Path, image: str | Path, out: str | Path, *,
             try:
                 peak = max(peak, int(subprocess.check_output(
                     ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-                    text=True, timeout=10).strip().splitlines()[0]))
+                    text=True, errors="replace", timeout=10).strip().splitlines()[0]))
             except Exception:
                 pass
             try:

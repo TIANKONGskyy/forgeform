@@ -98,8 +98,8 @@ def _resource_plan(need_vram_mb: int, need_ram_mb: int = 0):
         out = subprocess.run(
             [str(TSX), str(RESOURCE_GUARD), "check",
              "--vram", str(int(need_vram_mb)), "--ram", str(int(need_ram_mb))],
-            cwd=str(ZYKT_DIR), capture_output=True, text=True, timeout=45,
-            encoding="utf-8", errors="replace",
+            cwd=str(ZYKT_DIR), capture_output=True, text=True, errors="replace", timeout=45,
+            encoding="utf-8",
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
         text = (out.stdout or "") + (out.stderr or "")

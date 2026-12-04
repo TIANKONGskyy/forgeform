@@ -118,8 +118,8 @@ def _require_token() -> None:
 # ── 采集 ────────────────────────────────────────────────────────────
 def _sh(argv: list[str], timeout: int = 8) -> str:
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
-                           encoding="utf-8", errors="replace")
+        p = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
+                           encoding="utf-8")
         return (p.stdout or p.stderr or "").strip()
     except Exception:
         return ""
@@ -537,8 +537,8 @@ def _spawn_json(argv_list: list[str], timeout: int) -> tuple[dict | None, str]:
     exe = Path(__file__).resolve()
     try:
         proc = subprocess.run([sys.executable, "-u", str(exe), *argv_list],
-                              capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout, cwd=str(ROOT))
+                              capture_output=True, text=True, errors="replace", encoding="utf-8",
+                              timeout=timeout, cwd=str(ROOT))
     except subprocess.TimeoutExpired:
         return None, f"超时（>{timeout}s）"
     for line in reversed((proc.stdout or "").splitlines()):
@@ -732,15 +732,15 @@ def _update_and_setup(log=say) -> int:
     log("→ 检查并安装最新版：python tools/bootstrap.py --auto-update --quiet")
     proc = subprocess.run([sys.executable, "-u", str(ROOT / "tools" / "bootstrap.py"),
                            "--auto-update", "--quiet"],
-                          cwd=str(ROOT), capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
+                          cwd=str(ROOT), capture_output=True, text=True, errors="replace",
+                          encoding="utf-8")
     log((proc.stdout or "").strip()[-600:] or "(无输出)")
     if proc.returncode != 0:
         return proc.returncode
     log("→ 装齐缺失组件：python tools/auto_setup.py")
     proc = subprocess.run([sys.executable, "-u", str(ROOT / "tools" / "auto_setup.py")],
-                          cwd=str(ROOT), capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
+                          cwd=str(ROOT), capture_output=True, text=True, errors="replace",
+                          encoding="utf-8")
     log((proc.stdout or "").strip()[-1200:] or "(无输出)")
     return proc.returncode
 

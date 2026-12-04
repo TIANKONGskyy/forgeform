@@ -108,7 +108,7 @@ def main() -> int:
         try:
             u = subprocess.check_output(
                 ["powershell", "-NoProfile", "-Command",
-                 f"(Get-PSDrive {d[0]}).Free"], text=True, timeout=20).strip()
+                 f"(Get-PSDrive {d[0]}).Free"], text=True, errors="replace", timeout=20).strip()
             data["disk"][d] = human(int(u))
         except Exception:
             pass

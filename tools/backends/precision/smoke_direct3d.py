@@ -114,7 +114,7 @@ def gpu_temp():
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=temperature.gpu,memory.used,utilization.gpu", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, errors="replace", timeout=15,
         )
         parts = [p.strip() for p in out.stdout.strip().split(",")]
         return {"temp_c": int(parts[0]), "vram_mib": int(parts[1]), "util": int(parts[2])}

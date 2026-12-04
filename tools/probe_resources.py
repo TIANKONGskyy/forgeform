@@ -40,7 +40,7 @@ def _sample() -> None:
             out = subprocess.run(
                 ["nvidia-smi", "--query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu",
                  "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, timeout=6,
+                capture_output=True, text=True, errors="replace", timeout=6,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             line = (out.stdout or "").strip().splitlines()
             if line:

@@ -82,7 +82,7 @@ print(f"  ✓ stub {{target.name}}（{{len(mods)+1}} 个文件）")
 def install_via(python: str, package: str, mods: list[str]) -> None:
     site = subprocess.check_output(
         [python, "-c", "import sysconfig;print(sysconfig.get_paths()['purelib'])"],
-        text=True).strip()
+        text=True, errors="replace").strip()
     target = f"{site}/{package}"
     code = MAKER.format(target=target.replace("\\", "/"), body=STUB_BODY, mods=mods)
     subprocess.run([python, "-c", code], check=True)

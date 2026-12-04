@@ -118,7 +118,7 @@ def probe_hardware(disk_path: str = ".", include_cuda: bool = True) -> Hardware:
         (['nvcc', '--version'], 'cuda_toolkit', r'release\s+([\d.]+)'),
     )):
         try:
-            result = subprocess.run(argv, capture_output=True, text=True, timeout=3,
+            result = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=3,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             match = re.search(pattern, result.stdout or '') if result.returncode == 0 else None
             if match:

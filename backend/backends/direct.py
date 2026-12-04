@@ -416,7 +416,7 @@ class DirectBackend:
             from ..nvparse import to_int
             out = subprocess.run(
                 ["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader"],
-                capture_output=True, text=True, timeout=6,
+                capture_output=True, text=True, errors="replace", timeout=6,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             # 旧代码用 isdigit() 过滤，笔记本的 "74.16" 会被整列丢掉 → 返回 None
             vals = [v for v in (to_int(x) for x in out.stdout.strip().splitlines())

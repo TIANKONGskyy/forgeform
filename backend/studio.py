@@ -1200,7 +1200,7 @@ class Studio:
                 env['PYTHONPATH'] = str(self.root)
                 proc = subprocess.run(
                     [self.python, '-u', str(self.root / 'tools/calibrate.py'), '--quick'],
-                    cwd=str(self.root), env=env, capture_output=True, text=True,
+                    cwd=str(self.root), env=env, capture_output=True, text=True, errors="replace",
                     timeout=180)
                 tail = [ln for ln in (proc.stdout or '').splitlines() if 'tok/s' in ln]
                 if tail:

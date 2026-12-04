@@ -86,7 +86,7 @@ def _probe() -> dict:
         if python.is_file():
             result = subprocess.run([str(python), '-c',
                 'import importlib.util,json; print(json.dumps({x: importlib.util.find_spec(x) is not None for x in ("hy3dgen", "diffusers", "torch")}))'],
-                capture_output=True, text=True, timeout=8,
+                capture_output=True, text=True, errors="replace", timeout=8,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             modules = json.loads(result.stdout) if result.returncode == 0 else {}
             p['hy3dgen'] = bool(modules.get('hy3dgen') and modules.get('torch'))
@@ -112,7 +112,7 @@ def _probe() -> dict:
         import subprocess
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, errors="replace", timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         line = (out.stdout or "").strip().splitlines()
         if line:
