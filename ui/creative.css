@@ -532,3 +532,10 @@ body[data-ff-theme="light"] .ast-card{background:#fff!important;border-color:#d7
 .action-bar:has(#btn_model:not([style*="display: none"])) #btn_model,
 .action-bar:has(#btn_stl:not([style*="display: none"])) #btn_stl{
   box-shadow:0 6px 18px rgba(87,184,240,.22)}
+
+/* 标题压缩：品牌字保留一行，不再当整块 banner 占掉首屏 */
+.creation-heading.slim{padding:10px 16px !important;margin:0 0 6px !important;
+  border-radius:12px;background:linear-gradient(180deg,rgba(30,40,58,.45),rgba(22,30,44,.25));
+  border:1px solid rgba(140,160,190,.14)}
+.creation-heading.slim h1{font-size:17px !important;margin:0 !important;letter-spacing:.01em}
+.creation-heading.slim p{margin:2px 0 0 !important;font-size:12px !important;color:#8c9ab0 !important}

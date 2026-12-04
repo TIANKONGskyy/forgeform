@@ -120,8 +120,9 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                 asset_delete_no = gr.Button("取消", size="sm")
                     asset_msg = gr.Markdown("", elem_id="asset_msg")
             with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
-                gr.HTML('<div class="creation-heading"><div><span class="creation-kicker">CREATIVE WORKSPACE</span><h1>从想法到作品</h1>'
-                        '<p>描述你的想法，逐步生成图片和 3D 模型。</p></div>')
+                gr.HTML('<div class="creation-heading slim"><div>'
+                        '<h1>创作空间</h1>'
+                        '<p>需求 → 出图 → 选图 → 建模 → 导出，下面的流程轨会告诉你现在该做什么。</p></div></div>')
                 # 首屏环境提示（缺模型/缺 ComfyUI 时把"该跑哪条命令"直接写在页面上）
                 try:
                     from backend import setup_hint as _setup_hint
