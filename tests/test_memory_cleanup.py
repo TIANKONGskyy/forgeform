@@ -27,6 +27,7 @@ def test_auto_cleanup_runs_after_inference_even_with_model_retention(monkeypatch
     app._run_image = lambda params: calls.append('inference') or []
     app._lock = threading.Lock()
     app._jobs = {}
+    app._job_metadata = {}
     monkeypatch.setattr(direct, 'low_memory_mode', lambda: False)
     monkeypatch.setattr(direct, 'purge', lambda *args: calls.append('purge'))
     app.submit_workflow({'stage': 'image', 'params': {}})

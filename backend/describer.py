@@ -892,9 +892,23 @@ def _force_single_object(prompt: str) -> str:
         return prompt
 
     low = prompt.lower()
+    subject = low.split(',', 1)[0]
+    if re.search(r'\b(?:pair|set|group|collection|two|three|four|five)\b', subject):
+        return low
     for plural, single in _SUBJECT_PLURALS.items():
         # \b 保证整词匹配，避免 "shoes" 命中 "shoeshine"
         low = re.sub(rf"\b{plural}\b", f"a single {single}", low, flags=re.I)
+
+    # For recognized singular objects, make the one-object requirement explicit.
+    # An indefinite article alone often yields multiple objects in SD1.5.
+    # Do not rewrite explicit groups or conjunctions in the subject phrase.
+    head = low.split(',', 1)[0]
+    singular = '|'.join(re.escape(s) for s in _SUBJECT_PLURALS.values())
+    if (re.match(r'^\s*an?\s+', head) and
+            not re.match(r'^\s*a\s+single\b', head) and
+            not re.search(r'\b(?:pair|set|group|collection|two|three|and|with)\b', head) and
+            re.search(rf'\b(?:{singular})\b', head)):
+        return re.sub(r'^\s*an?\s+', 'a single ', low, count=1)
 
     # 已经是单数形态（含 a single / one / a / an 开头）就不重复加
     if re.match(r"^\s*(a\s+single|one|a|an)\b", low, re.I):

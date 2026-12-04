@@ -319,7 +319,8 @@ class Pipeline:
                        negative: str = "", progress_cb: Callable = None,
                        skip_cache: bool = False,
                        steps_override: int = 0,
-                       reference_image: str = None) -> List:
+                       reference_image: str = None,
+                       guidance_override: float = None) -> List:
         """生成图片，返回 StageResult 列表。
 
         steps_override：>0 时覆盖质量档位计算的步数，让 UI 步数滑块生效。
@@ -451,7 +452,9 @@ class Pipeline:
             steps = int(model_cfg.get("steps", 20))       # 参考图分支固定用模型自带步数
 
         quality_guidance = {"快速": 3.0, "标准": 3.5, "高质量": 3.5, "极致": 4.0}
-        guidance = quality_guidance.get(quality_name, 3.5)
+        guidance = float(guidance_override) if guidance_override is not None else quality_guidance.get(quality_name, 3.5)
+        if not 0 <= guidance <= 30:
+            raise ValueError('guidance 必须在 0 到 30 之间')
 
         # 缓存
         cache_dir = Path(self.config["paths"]["output"]) / ".cache" / "images"
@@ -468,15 +471,33 @@ class Pipeline:
             # 缓存命中
             cache_key = None
             if img_seed > 0 and not skip_cache and not reference_image:
+                from .plugins.spec import resolve as resolve_plugin
+                plugin = resolve_plugin('image', model_key)
+                cache_backend = self.backend_mode
+                if cache_backend == 'hybrid':
+                    cache_backend = getattr(self.comfy.pick('image', model_cfg), 'name', 'unknown')
                 cache_key = hashlib.md5(json.dumps({
+                    "schema": 2, "model_config": model_cfg,
+                    "plugin_defaults": plugin.params() if plugin else {},
+                    "backend_mode": cache_backend, "guidance_override": guidance_override,
                     "prompt": prompt, "negative": negative,
                     "model": model_key, "resolution": f"{width}x{height}",
                     "quality": quality_name, "steps": steps, "seed": img_seed,
                     "teacache_thresh": model_cfg.get("teacache_thresh", 0),
                     "teacache_enabled": model_cfg.get("teacache", False),
-                }, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+                }, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
                 cached = cache_dir / f"{cache_key}.png"
-                if cached.exists():
+                cache_metadata = cache_dir / f"{cache_key}.json"
+                if cached.exists() and cache_metadata.is_file():
+                    try:
+                        actual_metadata = json.loads(cache_metadata.read_text(encoding='utf-8'))
+                        if not isinstance(actual_metadata, dict):
+                            raise ValueError('invalid cache metadata')
+                    except (OSError, ValueError):
+                        actual_metadata = None
+                else:
+                    actual_metadata = None
+                if actual_metadata is not None:
                     self.state.image_paths.append(str(cached))
                     self._log(f"⚡ 命中缓存: {cached.name}")
                     results.append(StageResult(True, str(cached), metadata={
@@ -487,6 +508,7 @@ class Pipeline:
                         #   用户拿这个判断"到底细不细"，编的数字等于骗人。
                         "model": model_key, "steps": steps,
                         "resolution": f"{width}x{height}", "quality": quality_name,
+                        **actual_metadata,
                     }))
                     continue
 
@@ -501,6 +523,8 @@ class Pipeline:
                 "seed": img_seed,
                 "guidance": guidance,
             }
+            if guidance_override is not None:
+                params['guidance_scale'] = guidance
             if ref_name:
                 if sdxl_edit:
                     params["init_image"] = ref_name
@@ -533,9 +557,11 @@ class Pipeline:
                     if resp.status_code == 200:
                         with open(output_path, "wb") as f:
                             f.write(resp.content)
+                        actual_metadata = result.get('metadata') or {'backend': 'unknown'}
                         if cache_key:
                             try:
                                 shutil.copy2(output_path, cache_dir / f"{cache_key}.png")
+                                (cache_dir / f"{cache_key}.json").write_text(json.dumps(actual_metadata, ensure_ascii=False), encoding='utf-8')
                             except Exception:
                                 pass
                         self.state.image_paths.append(str(output_path))
@@ -545,6 +571,7 @@ class Pipeline:
                             # ★ 2026-10-15：同上面缓存分支 —— 把真实参数带回去给 UI 显示
                             "model": model_key, "steps": steps,
                             "resolution": f"{width}x{height}", "quality": quality_name,
+                            **actual_metadata,
                             "edit_mode": "sdxl_img2img" if sdxl_edit else "",
                             "edit_denoise": params.get("denoise") if sdxl_edit else None,
                         }))

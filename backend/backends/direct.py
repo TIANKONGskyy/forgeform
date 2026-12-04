@@ -248,6 +248,7 @@ class DirectBackend:
         self._server = _ArtifactServer(out)
         self._keeper = _ModelKeeper(log=self._log)
         self._jobs: dict[str, list[Path]] = {}
+        self._job_metadata: dict[str, dict] = {}
         self._lock = threading.Lock()
         self._current: dict | None = None   # 正在执行的 spec（interrupt 用）
         self._interrupted = False
@@ -307,8 +308,10 @@ class DirectBackend:
         job_id = uuid.uuid4().hex
         _INFERENCE_LOCK.acquire()
         try:
+            metadata = {}
             if stage_name == "image":
                 produced = self._run_image(params)
+                metadata = dict(getattr(self, '_last_image_metadata', {}))
             elif stage_name == "3d":
                 produced = self._run_3d(params)
             elif stage_name == "video":
@@ -330,6 +333,7 @@ class DirectBackend:
 
         with self._lock:
             self._jobs[job_id] = produced
+            self._job_metadata[job_id] = metadata
         return job_id
 
     def wait_for_completion(self, prompt_id: str, timeout: int = 600,
@@ -337,6 +341,7 @@ class DirectBackend:
         # 推理在 submit 阶段已经同步做完了，这里只把产物吐出去
         files = self._jobs.get(prompt_id) or []
         return {"outputs": {"__files__": [str(p) for p in files]},
+                "metadata": self._job_metadata.get(prompt_id, {}),
                 "status": {"status_str": "success" if files else "error"}}
 
     def _first(self, outputs: dict) -> str:
@@ -463,10 +468,16 @@ class DirectBackend:
             kwargs["guidance_scale"] = float(params["guidance_scale"])
         elif guidance is not None:
             kwargs["guidance_scale"] = float(guidance)
+        elif params.get("guidance") is not None:
+            kwargs["guidance_scale"] = float(params["guidance"])
         if negative and "guidance_scale" in kwargs and float(kwargs["guidance_scale"]) > 1.0:
             kwargs["negative_prompt"] = negative
 
-        self._log(f"[direct] 出图 {key} ({pipe_cls_name}) {w}x{h} {steps}步 …")
+        actual_guidance = kwargs.get('guidance_scale')
+        scheduler = type(pipe.scheduler).__name__ if getattr(pipe, 'scheduler', None) is not None else ''
+        self._last_image_metadata = {'guidance_scale': actual_guidance, 'scheduler': scheduler,
+                                     'backend': 'direct'}
+        self._log(f"[direct] 出图 {key} ({pipe_cls_name}) {w}x{h} {steps}步 CFG={actual_guidance} scheduler={scheduler or '未知'} …")
         t0 = time.time()
         out = pipe(**kwargs)
         img = out.images[0]

@@ -294,7 +294,7 @@ def check_prompt_and_preview() -> None:
     # 所以这里只验"前缀被去掉"，不要求整串完全相等
     ck("clean_strips_prompt_prefix",
        D._clean_image_prompt('Prompt: a matte blue phone stand, studio light, 8k')
-       .startswith("a matte blue phone stand, studio light, 8k"))
+       .startswith("a single matte blue phone stand, studio light, 8k"))
     ck("clean_adds_white_background",
        "white background" in D._clean_image_prompt(
            'Prompt: a matte blue phone stand, studio light, 8k'))
