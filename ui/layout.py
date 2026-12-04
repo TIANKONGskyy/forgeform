@@ -139,10 +139,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     _rail_init = ring_html("")
                 progress = gr.HTML(_rail_init, elem_id="progress_ring")
 
-                # 欢迎页（空对话时显示）
-                hero = gr.HTML(HERO_HTML, visible=False,
-                               elem_classes="hero-block")
-
+                hero = gr.HTML("", visible=False, elem_classes="hero-block")
                 gr.HTML('<div class="conversation-heading"><div><span class="live-dot"></span><strong>创作对话</strong><small>说说你想做什么</small></div><span>本地工作区</span></div>')
                 chatbot = gr.Chatbot(
                     label="",
@@ -191,16 +188,16 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                             scale=8, min_width=120, show_label=False, container=False,
                             elem_id="edit_prompt")
                         # 2026-11-29：动作条里已有「修改图片」，这里不再重复
-                        btn_edit_submit = gr.Button("修改图片", variant="secondary",
+                        btn_edit_submit = gr.Button("按描述改图", variant="secondary",
                                                     scale=0, min_width=96, elem_id="btn_edit_submit")
 
                 # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
                 with gr.Row(elem_classes="action-bar"):
                     btn_model = gr.Button("生成 3D", variant="primary", scale=0, min_width=104,
                                           visible=init_btns["model"]["visible"], elem_id="btn_model")
-                    btn_refine = gr.Button("继续细化", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")
+                    btn_refine = gr.Button("补充要求", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")
                     btn_gen = gr.Button("生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
-                    btn_edit = gr.Button("修改图片", variant="secondary", visible=init_btns["edit"]["visible"], elem_id="btn_edit")
+                    btn_edit = gr.Button("按描述改图", variant="secondary", visible=init_btns["edit"]["visible"], elem_id="btn_edit")
                     btn_new = gr.Button("新建作品", variant="secondary", visible=init_btns["new"]["visible"], elem_id="btn_new")
                     btn_stl = gr.Button("导出 STL", variant="secondary", visible=init_btns["stl"]["visible"], elem_id="btn_stl")
                     # 「采用为参考图」：联网找图后必须确认 → 端到端 bug A 修
@@ -223,7 +220,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 #   现在四个档位直接点，写进 state.quality（生图）和
                 #   state.auto_params.quality_3d（建模）两个位置 —— 它们本来
                 #   分别被 conversation 的两条路径读。
-                with gr.Accordion("生成设置 · 模型与质量", open=False, elem_classes="generation-settings"):
+                with gr.Accordion("画质与模型（当前生效）", open=True, elem_classes="generation-settings"):
                     with gr.Row(elem_classes="quality-bar"):
                         quality_radio = gr.Radio(
                             choices=["快速", "标准", "高质量", "极致"],

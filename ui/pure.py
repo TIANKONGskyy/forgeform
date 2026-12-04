@@ -66,17 +66,34 @@ def _buttons_for_phase(phase: str, state: dict = None) -> dict:
         return d
     if phase == "empty":
         return off
-    if phase == "confirm":
-        return with_stl({"refine": v(True), "gen": v(True), "edit": v(False), "model": v(False), "new": v(False)})
-    if phase == "refining":
-        return with_stl({"refine": v(True), "gen": v(True), "edit": v(False), "model": v(False), "new": v(False)})
+    if phase in ("confirm", "refining"):
+        # 需求已明确、还没有图：主操作是出图；「补充要求」只是微调，不该跟出图抢位置。
+        return with_stl({"refine": v(True), "gen": v(True), "edit": v(False),
+                         "model": v(False), "new": v(False)})
     if phase in ("selecting", "editing"):
-        # 生成图后：修改图片 / 生成建模；刚联网找的图还要"🎯 采用"按钮
-        out = with_stl({"refine": v(False), "gen": v(False), "edit": v(True),
+        # 有了候选图：主操作是建模；同时必须能**再来一版**（原来只有改图，想换构图只能重说需求）。
+        out = with_stl({"refine": v(False), "gen": v(True), "edit": v(True),
                         "model": v(True), "new": v(False),
                         "adopt": v(bool((state or {}).get("ref_upload_pending")))})
         return out
     if phase == "generating":
+        if (state or {}).get("candidates"):
+            return with_stl({"refine": v(False), "gen": v(True), "edit": v(True),
+                             "model": v(True), "new": v(False)})
+        return with_stl({"refine": v(True), "gen": v(True), "edit": v(False),
+                         "model": v(False), "new": v(False)})
+    if phase == "3d":
+        if has_model:
+            # ★ 2026-12-04：模型出来了不是终点。原来这里把按钮全藏掉，
+            #   用户想"换一版""按描述改图""重新建模"都没入口，只能新建作品重来。
+            return with_stl({"refine": v(False), "gen": v(True), "edit": v(True),
+                             "model": v(True), "new": v(True)})
+        return with_stl({"refine": v(False), "gen": v(True), "edit": v(True),
+                         "model": v(True), "new": v(True)})
+    if phase == "stl":
+        # 导出之后同样要能回退：改图/重新建模/新建，而不是只能干看着文件卡片。
+        return with_stl({"refine": v(False), "gen": v(True), "edit": v(True),
+                         "model": v(True), "new": v(True)})
         # ★★ 2026-10-19 修「出图后按钮全消失」★★
         #
         # 现象（宇凯报的、我按官方启动入口复现）：

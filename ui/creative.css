@@ -505,3 +505,30 @@ body[data-ff-theme="light"] .ast-card{background:#fff!important;border-color:#d7
   .wf-rail .wf-dot{width:20px;height:20px;font-size:10px}
   .hw-strip{display:none}
 }
+
+/* ── 创作区可用性修整（2026-12-04 第二轮）──────────────────────── */
+
+/* 对话区高度跟屏幕走：固定 420 在大屏上留一大片空白，小屏又挤 */
+#chatbox{min-height:320px !important;max-height:58vh !important}
+
+/* 画质与模型常驻：之前折在"生成设置"里，用户看不到当前用的是什么 */
+.generation-settings{margin-top:2px !important}
+.generation-settings .quality-bar{gap:6px !important}
+.generation-settings .quality-bar label{font-size:11.5px !important;padding:2px 8px !important}
+.generation-settings .model-bar label{font-size:11px !important}
+.generation-settings .model-bar select,.generation-settings .model-bar input{font-size:12px !important}
+.generation-settings .calib-bar button{font-size:11px !important;padding:2px 8px !important}
+
+/* 主按钮只有一个视觉重心：
+   出现「生成 3D」时，把「生成图片」降级；出现「导出 STL」时，把前两个都降级。
+   用 :has() 读可见性，不改 Gradio 的 variant（那需要动态更新，风险大）。 */
+.action-bar:has(#btn_model:not([style*="display: none"])) #btn_gen{
+  background:rgba(140,160,190,.10) !important;color:#c2cfdf !important;
+  border:1px solid rgba(140,160,190,.22) !important;box-shadow:none !important}
+.action-bar:has(#btn_stl:not([style*="display: none"])) #btn_gen,
+.action-bar:has(#btn_stl:not([style*="display: none"])) #btn_model{
+  background:rgba(140,160,190,.10) !important;color:#c2cfdf !important;
+  border:1px solid rgba(140,160,190,.22) !important;box-shadow:none !important}
+.action-bar:has(#btn_model:not([style*="display: none"])) #btn_model,
+.action-bar:has(#btn_stl:not([style*="display: none"])) #btn_stl{
+  box-shadow:0 6px 18px rgba(87,184,240,.22)}
