@@ -2,6 +2,23 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.47.5 — 出图档位真正作用到 CFG；噪声闸按模型族分档
+
+笔记本（6 GB，sd15 直连）用只读钩子抓真实 kwargs，发现 `快速`/`标准` 两档的
+`guidance_scale` **都是 7.5**（插件默认），档位只改了步数。三处一起修：
+
+- **档位 → CFG 打通**：`config.json → models.image.sd15.guidance_tiers`
+  （快速 6.0 / 标准 7.5 / 高质量 8.0 / 极致 8.5）存在时，`pipeline` 显式写
+  `params["guidance_scale"]`，direct 后端里优先级最高。**只有声明了档位表的模型才吃档位**
+  —— z_image 固定 1.0、flux2klein 1.0 这类不会被 3.0–4.0 的通用档位改糊。
+  `config_heal` 会给已装 sd15 的机器补这张表。
+- **噪声闸按模型族分档**：SD1.5 合法出图拉普拉斯方差 0.0161，被旧阈值 0.015 判成
+  "量化坏了"。现在 `StableDiffusionPipeline` 一族用 0.08（FLUX 一族仍是 0.015），
+  并支持模型配置 `noise_threshold` 覆盖；报错信息不再把"高 CFG 锐度"说成量化不兼容。
+- **scheduler 可切**：sd15 默认 `DPMSolverMultistepScheduler`（12 步以下比 PNDM 稳），
+  名字写错直接报错；`[direct]` 日志与 `StageResult.metadata` 记录真实
+  `guidance_scale`/`scheduler`。
+
 ## v3.47.4 — 出图参数与单主体提示词
 
 - 显式 CFG 传给直连模型，生成记录显示实际 CFG 与 scheduler，缓存按实际配置区分。

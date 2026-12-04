@@ -52,9 +52,12 @@ _PIPELINE_BY_BACKEND = {
     "sd_turbo": "StableDiffusionPipeline",
 }
 
-# 噪声判定阈值。实测：正常出图 0.0022–0.0029，量化坏掉的噪声 0.041–0.044，
-# 差 7-10 倍，所以中间留很宽的余量。
+# 噪声判定阈值。FLUX 一类实测：正常出图 0.0022–0.0029，量化坏掉的噪声 0.041–0.044。
+# ★ 2026-12-04（笔记本 #25 实测）：SD1.5 合法出图在 CFG 7.5 下就是 0.0161 —— 比 0.015 高，
+#   被这个闸当成"量化坏了"。像素级方差跟模型族强相关，所以按 pipeline 分档，
+#   并且允许模型/插件用 `noise_threshold` 覆盖。
 NOISE_THRESHOLD = 0.015
+NOISE_THRESHOLD_BY_PIPE = {"StableDiffusionPipeline": 0.08}
 _INFERENCE_LOCK = threading.Lock()
 
 
@@ -416,6 +419,29 @@ class DirectBackend:
         key, merged, _plugin = self._resolve(stage, params)
         return key, merged
 
+    def _apply_scheduler(self, pipe, name: str):
+        """按名字换 scheduler（sd15 → DPM-Solver++）。
+
+        只换 scheduler，不动其它任何东西：`from_config` 复用现有 config，
+        所以 beta/timestep 间距这些保持不变。名字写错直接报错，不静默忽略。
+        """
+        try:
+            import diffusers
+        except Exception as exc:
+            raise RuntimeError('没装 diffusers，无法设置 scheduler') from exc
+        cls = getattr(diffusers, name, None)
+        if cls is None or not hasattr(cls, 'from_config'):
+            raise ValueError(f'未知的 scheduler：{name}')
+        current = getattr(pipe, 'scheduler', None)
+        config = getattr(current, 'config', None)
+        if config is None:
+            # 不是 diffusers 的 scheduler（或自定义实现）→ 没法迁移，保持原样。
+            # 这里不能抛：切不了 scheduler 不该让整张图失败。
+            self._log(f"[direct] 当前 scheduler 没有 config，跳过切换为 {name}")
+            return None
+        pipe.scheduler = cls.from_config(config)
+        return pipe.scheduler
+
     def _run_image(self, params: dict) -> list[Path]:
         import torch
 
@@ -473,6 +499,11 @@ class DirectBackend:
         if negative and "guidance_scale" in kwargs and float(kwargs["guidance_scale"]) > 1.0:
             kwargs["negative_prompt"] = negative
 
+        # 2026-12-04：允许按模型指定 scheduler（sd15 用 DPM-Solver++，12 步以下比 PNDM 稳）
+        sched_name = str(cfg.get("scheduler") or opts.get("scheduler") or "").strip()
+        if sched_name:
+            self._apply_scheduler(pipe, sched_name)
+
         actual_guidance = kwargs.get('guidance_scale')
         scheduler = type(pipe.scheduler).__name__ if getattr(pipe, 'scheduler', None) is not None else ''
         self._last_image_metadata = {'guidance_scale': actual_guidance, 'scheduler': scheduler,
@@ -484,12 +515,21 @@ class DirectBackend:
 
         # 出完先验一下是不是噪声。量化/加载出问题时模型会"正常"跑完、不报错、
         # 速度快得可疑，但图是纯噪声 —— 宁可直接失败，也不要静默存一张垃圾。
+        threshold = NOISE_THRESHOLD_BY_PIPE.get(pipe_cls_name, NOISE_THRESHOLD)
+        try:
+            override = cfg.get("noise_threshold", opts.get("noise_threshold"))
+            if override is not None:
+                threshold = float(override)
+        except (TypeError, ValueError):
+            pass
         score = _noise_score(img)
-        if score > NOISE_THRESHOLD:
+        if score > threshold:
             raise RuntimeError(
-                f"出图异常（拉普拉斯方差 {score:.4f} > {NOISE_THRESHOLD}，正常图约 0.002-0.003）。"
+                f"出图异常（拉普拉斯方差 {score:.4f} > {threshold:.3f}，"
+                f"{pipe_cls_name} 这一族的正常范围见 logs）。"
                 f"通常是量化后端与这个模型不兼容 —— 常见于 quant=bnb8/bnb4 加载 Flux2/Klein。"
-                f"改用 quant=none + offload=model 重试。")
+                f"改用 quant=none + offload=model 重试；若确认模型正常，"
+                f"可在模型配置里调 noise_threshold。")
 
         name = f"direct_{int(time.time())}_{uuid.uuid4().hex[:6]}.png"
         path = self.out_root / "images" / name

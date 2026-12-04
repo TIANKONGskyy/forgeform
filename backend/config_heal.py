@@ -25,6 +25,11 @@ from . import model_policy
 OLLAMA_URL = "http://127.0.0.1:11434"
 SKIP_LLM_HINTS = ("embed", "bge", "nomic", "minilm", "rerank")
 
+# SD1.5 的质量档位 CFG 表（笔记本 #25 实测：不声明的话档位只改步数，CFG 永远 7.5）。
+# 放在 config.json 的 models.image.sd15.guidance_tiers —— YAML 插件用的是简版解析器，
+# 不收嵌套结构，配置里是 JSON，天然支持。
+SD15_GUIDANCE_TIERS = {"快速": 6.0, "标准": 7.5, "高质量": 8.0, "极致": 8.5}
+
 
 def _port_open(host: str, port: int, timeout: float = 0.6) -> bool:
     try:
@@ -138,8 +143,14 @@ def heal(config_path: Path) -> list[str]:
             node["default_model"] = alt
             changed.append(f"{stage}: {cur or '未设置'} → {alt}")
 
-    installed = ollama_models()
-    # ── 对话模型：配置里的名字本机没有 → 换成真有的 ──
+    # ── SD1.5 档位 CFG：装了 sd15 但配置里没有档位表 → 补上（否则档位只改步数）──
+    image_models = (cfg.get("models") or {}).get("image") or {}
+    sd15_node = image_models.get("sd15") if isinstance(image_models, dict) else None
+    if isinstance(sd15_node, dict) and not sd15_node.get("guidance_tiers"):
+        sd15_node["guidance_tiers"] = dict(SD15_GUIDANCE_TIERS)
+        changed.append("models.image.sd15.guidance_tiers: 补 SD1.5 档位表（快速 6 / 标准 7.5 / 高 8 / 极致 8.5）")
+
+    installed = ollama_models()    # ── 对话模型：配置里的名字本机没有 → 换成真有的 ──
     llm = cfg.setdefault("models", {}).setdefault("llm", {})
     cur_llm = str(llm.get("default_model") or "").strip()
     pick = _pick_chat_model(installed, cur_llm)

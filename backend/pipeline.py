@@ -456,6 +456,29 @@ class Pipeline:
         if not 0 <= guidance <= 30:
             raise ValueError('guidance 必须在 0 到 30 之间')
 
+        # ★ 2026-12-04（笔记本 #25 实测）：上面这套 3.0–4.0 的档位是给 FLUX 一类调的，
+        #   而且以前只写进 `params["guidance"]`，direct 后端里被插件默认值盖住 ——
+        #   sd15 的"快速/标准"实际都是 CFG 7.5，档位形同虚设。
+        #   现在：**模型自己声明档位表才生效**（plugins/image/sd15.yaml → defaults.guidance_tiers），
+        #   声明了就用它并显式写 `guidance_scale`（direct 里优先级最高）；
+        #   没声明就维持插件默认 —— z_image 固定 1.0 这类不能被档位改掉。
+        tier_guidance = None
+        try:
+            from .plugins.spec import resolve as _resolve_plugin
+            _plugin = _resolve_plugin('image', model_key)
+            _tiers: dict = {}
+            if _plugin is not None:
+                _tiers.update((_plugin.params() or {}).get('guidance_tiers') or {})
+            _tiers.update(model_cfg.get('guidance_tiers') or {})
+            if quality_name in _tiers:
+                tier_guidance = float(_tiers[quality_name])
+                if not 0 <= tier_guidance <= 30:
+                    raise ValueError('guidance 必须在 0 到 30 之间')
+        except ValueError:
+            raise
+        except Exception:
+            tier_guidance = None
+
         # 缓存
         cache_dir = Path(self.config["paths"]["output"]) / ".cache" / "images"
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -523,7 +546,11 @@ class Pipeline:
                 "seed": img_seed,
                 "guidance": guidance,
             }
-            if guidance_override is not None:
+            if tier_guidance is not None:
+                # 模型声明了档位表：这个值就是这一档真正该用的 CFG
+                params["guidance"] = tier_guidance
+                params["guidance_scale"] = tier_guidance
+            elif guidance_override is not None:
                 params['guidance_scale'] = guidance
             if ref_name:
                 if sdxl_edit:

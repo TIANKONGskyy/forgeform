@@ -11,3 +11,5 @@ defaults:
   height: 512
   guidance: 7.5
   dtype: float16
+  # PNDM 在 12 步以下损失明显；DPM-Solver++ 低步数更稳（笔记本现场 #25 P1 建议）
+  scheduler: DPMSolverMultistepScheduler
