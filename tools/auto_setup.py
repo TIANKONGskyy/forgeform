@@ -224,6 +224,8 @@ def run_install(studio, key: str, llm: str, resume: bool, dry: bool,
 
     seen = 0
     last_pct = -1.0
+    started_at = time.time()
+    last_beat = time.time()
     try:
         while True:
             st = studio.status()
@@ -237,6 +239,13 @@ def run_install(studio, key: str, llm: str, resume: bool, dry: bool,
                 last_pct = pct
                 if pct > 0:
                     say(f"  … 下载进度 {pct:.0f}%")
+            # 心跳：pip 下载、SD 管线加载、模型校验这些阶段是**静默**的（进度条用 \r，
+            # 抓不到）。现场就有人因此以为卡死、发了误报。这里每 20 秒说一句还在动。
+            if time.time() - last_beat >= 20:
+                last_beat = time.time()
+                mins = int((time.time() - started_at) // 60)
+                label = job.get("label") or "进行中"
+                say(f"  … 仍在进行（已 {mins} 分）：{label}")
             status = job.get("status")
             if status in ("done", "failed", "paused", "cancelled", "idle"):
                 if status == "idle":

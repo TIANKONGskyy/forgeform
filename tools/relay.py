@@ -154,6 +154,23 @@ def collect() -> dict:
         bootstrap = json.loads((ROOT / "logs" / "bootstrap.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
+    # 现场踩过：报告里只有 install_state，看不出"配置到底切到哪套方案/哪个对话模型"，
+    # 于是要靠人再问一轮。这里把关键配置项一起带上（不含密钥）。
+    cfg: dict = {}
+    try:
+        cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        pass
+    agent_cfg = (cfg.get("agent") or {}) if isinstance(cfg, dict) else {}
+    llm_cfg = ((cfg.get("models") or {}).get("llm") or {}) if isinstance(cfg, dict) else {}
+    stages = (cfg.get("stages") or {}) if isinstance(cfg, dict) else {}
+    ollama_models: list = []
+    try:
+        import urllib.request as _u
+        with _u.urlopen("http://127.0.0.1:11434/api/tags", timeout=2) as r:
+            ollama_models = [m.get("name") for m in (json.loads(r.read()).get("models") or [])][:5]
+    except Exception:
+        ollama_models = []
     return {
         "version": version,
         "host": socket.gethostname(),
@@ -164,6 +181,16 @@ def collect() -> dict:
         "healthz": health,
         "install_session": install,
         "bootstrap": bootstrap,
+        "config": {
+            "backend_mode": ((cfg.get("backend") or {}).get("mode") if isinstance(cfg, dict) else None),
+            "image_model": ((stages.get("image") or {}).get("default_model")),
+            "model_3d": ((stages.get("3d") or {}).get("default_model")),
+            "agent_provider": agent_cfg.get("provider"),
+            "llm_default": llm_cfg.get("default_model"),
+            "llm_installed": "qwen" if ollama_models else "",
+            "runtime_low_memory": bool((cfg.get("runtime") or {}).get("low_memory")) if isinstance(cfg, dict) else False,
+        },
+        "ollama_models": ollama_models,
     }
 
 
@@ -257,6 +284,8 @@ def cmd_report(args) -> int:
         "disk_free_gb": info.get("disk_free_gb"),
         "healthz_ok": not (info.get("healthz") or {}).get("error"),
         "install_state": (info.get("install_session") or {}).get("state", ""),
+        "profile": info.get("config") or {},
+        "ollama_models": info.get("ollama_models") or [],
         "blob": up.get("name"),
         "bytes": up.get("size"),
         "notes": (args.note or "")[:800],

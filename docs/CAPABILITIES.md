@@ -37,10 +37,13 @@
 | 诊断摘要上传 | Studio「上传诊断」 | 站点 `/v1/diagnostics` + 本机接收器 | ✓（201 + 落盘） | **就绪** |
 | PyTorch 安装 | 安装器 pydeps 步骤 | 阿里云 wheel 镜像 | ✓（torch 2.14.1+cu126，2.48 GB） | **就绪** |
 
-笔记本（RTX 3060 Laptop 6 GB / 16 GB / 盘剩 25.9 GB）2026-12-03 实测：
-`tools/doctor.py` 10/11（Torch CUDA ✓），`install_session=failed`、`config.json` 仍是默认
-ComfyUI 方案 —— 能力矩阵在它上面是"装到一半"，不是代码问题；按 `docs/WINDOWS-NVIDIA-6GB.md`
-重新点一次安装（先把磁盘余量拉到 35 GB 以上）即可。
+笔记本（RTX 3060 Laptop 6 GB / 16 GB）2026-12-04 实测：`tools/doctor.py` 10/11
+（Torch CUDA ✓、3.11.9、依赖齐全），**装齐完成** —— `backend.mode=direct`、
+`stages.image=sd15`、`stages.3d=hunyuan_mini`、`runtime.low_memory=true`，
+`auto_setup --verify` 自出的验证图 435 KB。剩余尾巴已由 v3.47.1 收拾：
+`models.llm.default_model` 当时还是 `qwen3.8:latest`（本机没有）、`agent.provider=strata`
+（strata_url 指向 Ollama 的 11434）—— 现在启动即自愈成 `qwen3.5:2b-q4_K_M` + `ollama`。
+ComfyUI 相关的三项（贴图/多视图/精修）在那台机器上按设计不启用。
 
 ## 三、3.46.2 → 3.47.0 的依据
 

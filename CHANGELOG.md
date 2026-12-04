@@ -2,6 +2,26 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.47.1 — 安装收尾写对配置 + 状态不再假装"进行中"
+
+6 GB 笔记本装完 `minimal` 后仍有三个尾巴，这版一起收掉：
+
+- **安装收尾写对对话模型与 provider**：方案里带了 `llm` 下载，但 config_patch 不写
+  `models.llm.default_model`，装完还是出厂默认 `qwen3.8:latest`（那台机器没有）——
+  提示词扩写/非 Agent 路径一路 404；`agent.provider` 也会残留示例配置里的 `strata`
+  （V100 的 8091，那台机器只有 Ollama）。现在装了对话模型就把 provider/默认/回退
+  一起钉到这台机器上（`backend/studio.py`）。
+- **`install-session.json` 不再永远停在 `running`**：装到一半关窗口/崩溃不会清文件，
+  现场出现过"auto_setup 已经成功、报告里还写 running"的误报。现在按 `pid`（进程还在吗）
+  与 `started_at`/mtime（超过 2–3 小时）判成 `interrupted`（`backend/studio.py`）。
+- **启动自愈补两条**（`backend/config_heal.py`）：`models.llm.default_model` 不在
+  Ollama 里 → 换成本机真有的（跳过 embedding 模型）；`agent.provider=strata/tuned` 但
+  本机端口没监听、而 Ollama 有模型 → 换成 `ollama`。只在"有据可依"时改，读不到一律不动。
+- **`auto_setup.py` 每 20 秒心跳**（"仍在进行（已 N 分）：<步骤>"）：pip 下载、SD 管线加载
+  这些阶段是静默的（进度条用 `\r`，外部抓不到），之前被误判成卡死。
+- **`relay.py` 报告带 profile**：`backend.mode / image / 3d / agent.provider /
+  llm.default_model / 已装 Ollama 模型 / runtime.low_memory`，服务端不用再问一轮。
+
 ## v3.47.0 — 按能力矩阵补正版本
 
 本版**不改功能**，只把版本号补正到与能力集合一致，并把"版本号 ≠ 能力全开"写清楚。

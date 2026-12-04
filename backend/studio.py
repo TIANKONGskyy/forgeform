@@ -206,6 +206,31 @@ class Studio:
                     or not data['key'] or not isinstance(data.get('model_root'), str)
                     or not isinstance(data.get('llm', ''), str)):
                 return None
+            # ★ 2026-12-04：装到一半关窗口/崩溃不会清 session，文件会永远停在
+            #   "running"（现场：auto_setup 明明成功了，报告里还写 running，
+            #   看起来像卡死）。这里判定"是否还有活着的安装进程"：
+            #   · 有 started_at：超过 3 小时算中断
+            #   · 有 pid：进程不在了算中断
+            #   · 老格式两者都没有：按文件 mtime 超过 2 小时算中断
+            if data.get('state') == 'running':
+                stale = False
+                started = data.get('started_at')
+                if isinstance(started, (int, float)):
+                    stale = (time.time() - float(started)) > 3 * 3600
+                else:
+                    try:
+                        stale = (time.time() - path.stat().st_mtime) > 2 * 3600
+                    except OSError:
+                        stale = True
+                pid = data.get('pid')
+                if not stale and isinstance(pid, int) and pid > 0:
+                    try:
+                        import psutil
+                        stale = not psutil.pid_exists(pid)
+                    except Exception:
+                        stale = False
+                if stale:
+                    data['state'] = 'interrupted'
             return data
         except (OSError, ValueError, TypeError, AttributeError):
             return None
@@ -1045,8 +1070,24 @@ class Studio:
             plan.config_patch.setdefault('models', {})['llm'] = {'default_model': llm,
                 'fallback_model': llm, 'think': False, 'models': {llm: {'num_ctx': 2048 if hw['ram_gb'] < 20 else 4096}}}
         selected_llm = llm or next((d.repo for d in plan.downloads if d.kind == 'llm'), '')
+        # ★ 2026-12-04 现场（6 GB 笔记本，plan=minimal）：
+        #   方案里带了对话模型下载，但 config_patch 没写 `models.llm.default_model`，
+        #   装完 config 里还是出厂默认 `qwen3.8:latest` —— 那台机器根本没这个模型，
+        #   提示词扩写/非 Agent 路径一律 404。Agent 的 provider 也会残留成
+        #   `strata`（示例配置里的 V100 专用值），在没有 8091 服务的机器上必失败。
+        #   所以：只要这次装了对话模型，就把 provider/默认模型一起钉到这台机器上。
+        if selected_llm:
+            plan.config_patch.setdefault('agent', {}).update(
+                {'enabled': True, 'provider': 'ollama'})
+            llm_cfg = plan.config_patch.setdefault('models', {}).setdefault('llm', {})
+            llm_cfg.setdefault('default_model', selected_llm)
+            llm_cfg.setdefault('fallback_model', selected_llm)
+            llm_cfg.setdefault('think', False)
+            llm_cfg.setdefault('models', {}).setdefault(
+                selected_llm, {'num_ctx': 2048 if (self.snapshot or {}).get('hardware', {}).get('ram_gb', 16) < 20 else 4096})
         self._write_install_session({'version': 1, 'key': key, 'llm': selected_llm,
-                                     'model_root': self.model_root, 'state': 'running'})
+                                     'model_root': self.model_root, 'state': 'running',
+                                     'pid': os.getpid(), 'started_at': time.time()})
         serial_items = [d for d in plan.downloads if d.kind in ('framework', 'llm')]
         model_items = [d for d in plan.downloads if d.kind not in ('framework', 'llm')]
         chat_items = [d for d in serial_items if d.kind == 'llm' or d.plugin_id == 'ollama']
