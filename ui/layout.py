@@ -43,7 +43,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 scale=2,
                 min_width=220,
             )
-            btn_new_top = gr.Button("＋ 新建作品", variant="secondary", scale=1, min_width=96, elem_id="new_project_top")
+            btn_new_top = gr.Button("新建作品", variant="secondary", scale=1, min_width=96, elem_id="new_project_top")
             history_delete = gr.Button("删除对话", variant="secondary", scale=0, min_width=84, elem_id="history_delete")
 
         gr.HTML('<nav class="workspace-jumps" aria-label="创作区快捷导航">'
@@ -59,7 +59,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
         with gr.Row(elem_classes="main-wrap"):
             # 左侧作品入口：展开后浏览和管理所有产物。
             with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
-                with gr.Accordion("◇  作品库", open=False, elem_id="asset_drawer"):
+                with gr.Accordion("作品库", open=False, elem_id="asset_drawer"):
                     asset_side = gr.HTML(asset_ui.sidebar_html(), elem_id="asset_side")
                     asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
                                              label="选择产物", show_label=True,
@@ -134,7 +134,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         quick_run = gr.Button("开始", variant="primary", scale=1)
                     gr.Markdown("也可以直接在对话中说出要求。动画目前支持人形模板和预设动作。")
 
-                with gr.Accordion("＋ 上传参考图", open=False, elem_classes="reference-panel"):
+                with gr.Accordion("上传参考图", open=False, elem_classes="reference-panel"):
                     with gr.Row(elem_classes="reference-header"):
                         gr.HTML('<div class="reference-title"><strong>参考图建模</strong><span>上传后自动清理背景，也可以先按提示修改。</span></div>')
                         ref_up = gr.UploadButton("上传图片", file_types=["image"],
@@ -146,26 +146,26 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                             placeholder="可选：例如给主体加一对翅膀，保留原有姿势", lines=1,
                             scale=8, min_width=120, show_label=False, container=False,
                             elem_id="edit_prompt")
-                        # 2026-11-29：动作条里已有「✏️ 修改图片」，这里不再重复
+                        # 2026-11-29：动作条里已有「修改图片」，这里不再重复
                         btn_edit_submit = gr.Button("修改图片", variant="secondary",
                                                     scale=0, min_width=96, elem_id="btn_edit_submit")
 
                 # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
                 with gr.Row(elem_classes="action-bar"):
-                    btn_refine = gr.Button("✨ 继续细化", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")
-                    btn_gen = gr.Button("🎨 生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
-                    btn_edit = gr.Button("✏️ 修改图片", variant="secondary", visible=init_btns["edit"]["visible"], elem_id="btn_edit")
-                    btn_new = gr.Button("➕ 新建作品", variant="secondary", visible=init_btns["new"]["visible"], elem_id="btn_new")
-                    btn_stl = gr.Button("📦 导出 STL", variant="secondary", visible=init_btns["stl"]["visible"], elem_id="btn_stl")
-                    # 「🎯 采用为参考图」：联网找图后必须确认 → 端到端 bug A 修
-                    btn_adopt = gr.Button("🎯 采用为参考图", variant="primary",
+                    btn_refine = gr.Button("继续细化", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")
+                    btn_gen = gr.Button("生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
+                    btn_edit = gr.Button("修改图片", variant="secondary", visible=init_btns["edit"]["visible"], elem_id="btn_edit")
+                    btn_new = gr.Button("新建作品", variant="secondary", visible=init_btns["new"]["visible"], elem_id="btn_new")
+                    btn_stl = gr.Button("导出 STL", variant="secondary", visible=init_btns["stl"]["visible"], elem_id="btn_stl")
+                    # 「采用为参考图」：联网找图后必须确认 → 端到端 bug A 修
+                    btn_adopt = gr.Button("采用为参考图", variant="primary",
                                          visible=init_btns.get("adopt", {"visible": False})["visible"],
                                          elem_id="btn_adopt")
 
                 # 3D 查看器（旧版同款 gr.Model3D，v3 改版漏移植）：
                 # 建模完成后在这里展示 GLB，可拖动旋转/缩放
                 viewer = gr.Model3D(
-                    label="🧊 3D 模型（拖动旋转 · 滚轮缩放）",
+                    label="3D 模型（拖动旋转 · 滚轮缩放）",
                     value=init_glb if init_glb_ok else None,
                     visible=init_glb_ok,
                     height=320,
@@ -217,7 +217,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     #   装完 setup/Studio 会自动测对话；这里的按钮是给"想重新测"用的
                     #   （换了显卡、换了权重、或觉得数字不对时点一下）。
                     with gr.Row(elem_classes="calib-bar"):
-                        btn_calib = gr.Button("📏 校准本机耗时", variant="secondary",
+                        btn_calib = gr.Button("校准本机耗时", variant="secondary",
                                               size="sm", elem_id="btn_calib")
 
                     with gr.Row(elem_classes="model-bar"):
@@ -235,7 +235,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 # 导出 STL 后在这里给一个可点下载/可拖进切片软件的文件卡片
                 # 默认 hidden：gr.File 即使 value=None 也会画一个空框，用户会觉得"一直在那里" ✗
                 # 只有当前组真有 STL 时才显示（值由 _update_ui 按 state["stl_path"] 决定）
-                stl_file = gr.File(label="📦 STL 文件（下载 / 拖进 Bambu）", value=init_stl if init_stl_ok else None,
+                stl_file = gr.File(label="STL 文件（下载 / 拖进 Bambu）", value=init_stl if init_stl_ok else None,
                                    visible=init_stl_ok, elem_id="stl_file")
 
                 # 「自动继续」心跳：**默认不跳**（active=False）。
@@ -247,8 +247,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 auto_timer = gr.Timer(value=float(conv.autopilot_cfg()["delay_sec"]), active=False)
 
             # 侧边栏（窄）
-            with gr.Column(scale=3, min_width=260, elem_classes="side-col", elem_id="workspace_details"):
-                gr.HTML('<div class="panel-heading"><div><span class="panel-kicker">PROJECT</span><h2>项目详情</h2></div><span class="panel-glyph">◈</span></div>')
+            with gr.Accordion("项目详情与模型", open=False, elem_classes="side-col", elem_id="workspace_details"):
                 sidebar = gr.HTML(build_sidebar(initial), elem_id="sidebar")
 
                 # ── 模型管理（2026-11-28）：单独下载 / 切换默认 / 删除 ──

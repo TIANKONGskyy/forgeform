@@ -197,6 +197,27 @@ THEME_JS = r"""() => {
       if (button) button.click();
     }, 800);
   }
+  if (!assetView) {
+    const arrangeWorkspace = () => {
+      const row = document.querySelector('.main-wrap');
+      const chat = document.querySelector('.main-wrap > .chat-col');
+      const details = document.getElementById('workspace_details');
+      if (!row || !chat || !details) return false;
+      row.style.setProperty('display', 'flex', 'important');
+      row.style.setProperty('flex-direction', 'column', 'important');
+      row.style.setProperty('max-width', '1080px', 'important');
+      row.style.setProperty('margin', '0 auto', 'important');
+      for (const el of [chat, details]) {
+        el.style.setProperty('width', '100%', 'important');
+        el.style.setProperty('max-width', 'none', 'important');
+      }
+      return true;
+    };
+    if (!arrangeWorkspace()) {
+      const observer = new MutationObserver(() => { if (arrangeWorkspace()) observer.disconnect(); });
+      observer.observe(document.body, {childList:true, subtree:true});
+    }
+  }
   if (!window.__forgeThemeBound) {
     window.__forgeThemeBound = true;
     window.addEventListener('message', event => {

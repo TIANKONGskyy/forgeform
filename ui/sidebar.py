@@ -29,8 +29,8 @@ def build_sidebar(state: dict) -> str:
     phase_txt = _escape(PHASE_CN.get(phase, phase))
     phase_done = phase in ("stl", "done")
 
-    steps = [("confirm", "◐", "图片"), ("selecting", "◈", "选图"),
-             ("3d", "◇", "3D"), ("stl", "▤", "STL")]
+    steps = [("confirm", "01", "图片"), ("selecting", "02", "选图"),
+             ("3d", "03", "3D"), ("stl", "04", "STL")]
     # Intermediate phases refer to the same visible step, not extra steps.
     current_step = {"confirm": 0, "refining": 0, "generating": 0,
                     "selecting": 1, "editing": 1, "3d": 2,
@@ -42,9 +42,9 @@ def build_sidebar(state: dict) -> str:
         idx = step_phases.index(key)
         cls = ("pipe-step done" if current_step is not None and idx < current_step else
                "pipe-step active" if idx == current_step else "pipe-step")
-        pipe_html += f'<div class="{cls}">{icon}<br><small>{name}</small></div>'
+        pipe_html += f'<div class="{cls}"><span class="pipe-number">{icon}</span><small>{name}</small></div>'
         if idx < 3:
-            pipe_html += '<div class="pipe-arrow">→</div>'
+            pipe_html += '<div class="pipe-arrow" aria-hidden="true"></div>'
     pipe_html += '</div>'
 
     params = state.get("auto_params", {}) or {}
@@ -86,17 +86,17 @@ def build_sidebar(state: dict) -> str:
         sel = cands[0] if cands else ""
     u = _furl(sel)
     if u:
-        rows.append(("◈", "选中图", _fsize(sel), u))
+        rows.append(("", "选中图", _fsize(sel), u))
 
     glb = state.get("glb_path", "")
     u = _furl(glb)
     if u:
-        rows.append(("◇", "3D 模型 .glb", _fsize(glb), u))
+        rows.append(("", "3D 模型 .glb", _fsize(glb), u))
 
     stl = state.get("stl_path", "")
     u = _furl(stl)
     if u:
-        rows.append(("▤", "打印模型 .stl", _fsize(stl), u))
+        rows.append(("", "打印模型 .stl", _fsize(stl), u))
 
     # ★ 2026-11-15：模型详情（厂商/量化/框架/本机实测耗时）。
     #   之前只显示名字，用户不知道 Q5_K_M 是几 bit、哪个公司的、跑一张要多久。

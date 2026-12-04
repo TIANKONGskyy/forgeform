@@ -248,3 +248,12 @@ button{transition:background .16s,border-color .16s,transform .16s,box-shadow .1
 .ws-spin{display:grid;place-items:center;width:54px;height:54px;border:1px solid var(--accent);border-radius:16px;color:var(--accent);font-size:24px;font-weight:700;animation:forge-seal 2.4s ease-in-out infinite;background:linear-gradient(145deg,transparent,color-mix(in srgb,var(--accent) 14%,transparent))}
 @keyframes forge-seal{50%{box-shadow:0 0 22px color-mix(in srgb,var(--accent) 25%,transparent)}}
 @media(prefers-reduced-motion:reduce){.ws-spin{animation:none}}
+
+/* A consistent, readable outline icon set for primary navigation. */
+.rail nav button{display:flex;align-items:center;gap:12px}
+.rail nav button svg{width:18px;height:18px;flex:0 0 18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rail nav button span{margin-left:0}
+body.light{--muted:#4e6272;--text:#182e3a;--line:#cbd8dd}
+body.light .hw-card,body.light .panel,body.light .job{box-shadow:none!important}
+body.light .hw-card b,body.light .hw-card .hw-big{color:var(--text)!important}
+body.light .hw-card small,body.light .hw-card .hw-foot{color:var(--muted)!important}

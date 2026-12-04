@@ -195,3 +195,20 @@ body[data-ff-view="assets"] #asset_side .ast-list{max-height:300px!important}
 body[data-ff-view="assets"] .gradio-container .main-wrap #workspace_details{display:none!important}
 body[data-ff-view="assets"] .gradio-container .main-wrap{display:flex!important;max-width:900px!important}
 body[data-ff-view="assets"] .gradio-container .main-wrap .asset-col{flex:1 1 100%!important;width:100%!important;max-width:none!important}
+
+/* Workspace clarity: one generous conversation column and optional details. */
+body[data-ff-view="workspace"] .gradio-container .main-wrap{display:flex!important;flex-direction:column!important;gap:18px!important;max-width:1080px!important;margin:0 auto!important}
+body[data-ff-view="workspace"] .gradio-container .main-wrap>.chat-col{width:100%!important;max-width:none!important;flex:1 1 auto!important}
+body[data-ff-view="workspace"] .gradio-container .main-wrap>#workspace_details{width:100%!important;max-width:none!important;min-width:0!important;display:block!important;padding:0!important;background:var(--ff-panel)!important}
+body[data-ff-view="workspace"] .gradio-container .creation-heading{min-height:0!important;padding:22px 26px!important;margin-bottom:20px!important}
+body[data-ff-view="workspace"] .gradio-container #chatbox{height:clamp(380px,52vh,640px)!important;min-height:380px!important}
+.gradio-container #chatbox .message,.gradio-container #chatbox .bubble,.gradio-container .block,.gradio-container button,.gradio-container input,.gradio-container textarea,.gradio-container select{box-shadow:none!important;text-shadow:none!important}
+.gradio-container #chatbox .message,.gradio-container #chatbox .bubble{color:var(--ff-text)!important;line-height:1.8!important}
+.gradio-container #hw_panel .hw-strip{background:var(--ff-panel)!important;border:1px solid var(--ff-line)!important}
+.gradio-container #hw_panel .hw-cell i{color:var(--ff-text-2)!important;opacity:1!important}
+.gradio-container #hw_panel .hw-cell b{color:var(--ff-text)!important;opacity:1!important}
+body[data-ff-theme="light"] .gradio-container #chatbox .message,body[data-ff-theme="light"] .gradio-container #chatbox .bubble{color:#172b3a!important;background:#edf4f4!important;border-color:#c8d9d7!important}
+body[data-ff-theme="light"] .gradio-container input,body[data-ff-theme="light"] .gradio-container textarea,body[data-ff-theme="light"] .gradio-container select{color:#172b3a!important;background:#fff!important}
+body[data-ff-theme="light"] .gradio-container input::placeholder,body[data-ff-theme="light"] .gradio-container textarea::placeholder{color:#596d78!important;opacity:1!important}
+.pipe-step{display:flex!important;flex-direction:column;align-items:center;gap:4px}.pipe-number{font-size:12px;font-weight:700}.pipe-arrow{height:1px;width:12px;background:var(--ff-line)}
+@media(max-width:700px){body[data-ff-view="workspace"] .gradio-container #chatbox{min-height:300px!important;height:42vh!important}body[data-ff-view="workspace"] .gradio-container .creation-heading{padding:16px!important}}

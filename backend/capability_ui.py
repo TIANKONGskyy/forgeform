@@ -439,7 +439,7 @@ def render():
             with gr.Tab("⑥ 我的资产"):
                 gr.Markdown("所有能力的产物都在这里，按类型和时间排列。")
                 asset_html = gr.HTML(_asset_html())
-                asset_refresh = gr.Button("🔄 刷新", size="sm")
+                asset_refresh = gr.Button("刷新", size="sm")
                 asset_refresh.click(lambda: _asset_html(), outputs=[asset_html], api_name="cap_assets")
 
 

@@ -588,9 +588,9 @@ def check_agent_layer() -> None:
        _func_auto_sets_ref_upload(src_app2, "on_adopt_as_reference"),
        "on_adopt_as_reference 必须设 ref_upload（用户点了 → 才标参考图）")
     ck("adopt_button_wired_in_ui",
-       'gr.Button("🎯 采用为参考图"' in src_app2
+       'gr.Button("采用为参考图"' in src_app2
        and "btn_adopt.click(fn=on_adopt_as_reference" in src_app2,
-       "🎯 采用按钮 + 接线")
+       "采用按钮 + 接线")
     ck("ref_upload_pending_persisted",
        'ref_upload_pending' in src_pm2,
        "ref_upload_pending 必须落盘（刷新就丢，按钮可见性算不准）")
