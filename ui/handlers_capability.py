@@ -67,7 +67,7 @@ def run(cap: dict, state: dict, D):
     except Exception as exc:
         _register_report(action, state, exc)
         yield _cap_reply_impl(state, f"✗ {label}失败：{type(exc).__name__}: {str(exc)[:200]}\n"
-                                f"（想上报就跑 `python tools/report.py` 生成诊断包）", D)
+                                f"请检查模型和运行环境后重试。", D)
         return
 
     ok = bool(path) and Path(str(path)).is_file()

@@ -601,21 +601,27 @@ def _strip_think_tags(text: str) -> str:
 #
 # ★ 只在缺的时候补
 #   提示词里已经写了 white background / isolated 之类就不再重复。
-_BG_MARKERS = (
-    "white background", "isolated on", "seamless background",
-    "plain background", "transparent background", "product photo on white",
-)
 _BG_SUFFIX = ", isolated on a pure white background, evenly lit, shadowless lighting"
+# Remove only explicit, comma-delimited background clauses; leave subject colour
+# and material descriptions intact. The model is still responsible for rendering.
+_BACKGROUND_CLAUSE = re.compile(
+    r"(?:^|,\s*)(?:(?:isolated\s+)?(?:on|against|with)\s+)?"
+    r"(?:an?\s+|the\s+)?(?:pure\s+|plain\s+|seamless\s+|clean\s+|light\s+|"
+    r"dark\s+|white\s+|black\s+|gr[ae]y\s+|colou?red\s+|transparent\s+)*"
+    r"background(?:\s+only)?(?=\s*(?:,|$))", re.I)
 
 
 def _ensure_clean_background(prompt: str) -> str:
-    """给出图提示词补"干净背景"，减少后续 2mini 把背景重建进几何的概率。"""
+    """Require an explicit white background for generated 3D reference images."""
     if not prompt:
         return prompt
-    low = prompt.lower()
-    if any(m in low for m in _BG_MARKERS):
-        return prompt
-    return prompt.rstrip(" ,.") + _BG_SUFFIX
+    text = prompt
+    if text.lower().endswith(_BG_SUFFIX.lower()):
+        text = text[:-len(_BG_SUFFIX)]
+    text = _BACKGROUND_CLAUSE.sub("", text)
+    text = re.sub(r"\s*,\s*,+", ", ", text).strip(" ,.")
+    # Reserve room for the background when the prompt reaches model length limits.
+    return text[:900 - len(_BG_SUFFIX)].rstrip(" ,.") + _BG_SUFFIX
 
 
 def _clean_image_prompt(raw: str) -> str:
@@ -640,7 +646,7 @@ def _clean_image_prompt(raw: str) -> str:
         return ""
     if len(t) < 30:                            # 太短 = 没扩写
         return ""
-    return _ensure_clean_background(_strip_negations(t))[:900]
+    return _ensure_clean_background(_strip_negations(t))
 
 
 # ══════════════════════════════════════════════════════════════════════

@@ -614,7 +614,8 @@ class TestPromptEnhanceAndPreview(unittest.TestCase):
                       "seamless white background, ultra detailed product shot")
         m._do_generate_images(m.current_project)
         gen_prompt = [c[1] for c in self.calls if c[0] == "gen"][0]
-        self.assertTrue(gen_prompt.startswith("a matte blue phone stand"))
+        self.assertIn("matte blue phone stand", gen_prompt)
+        self.assertIn("pure white background", gen_prompt)
         self.assertIn("手机支架", m.current_project["gen_prompt_zh"],
                       "中文原句要留存（展示/回溯用）")
 
@@ -632,8 +633,9 @@ class TestPromptEnhanceAndPreview(unittest.TestCase):
         m._do_generate_images(m.current_project)
         m._do_generate_3d(m.current_project)
         hd_prompt = [c[1] for c in self.calls if c[0] == "hd"][0]
-        self.assertTrue(hd_prompt.startswith("a matte blue phone stand"),
-                        "高清重绘必须复用英文提示词，否则与预览构图不一致")
+        self.assertIn("matte blue phone stand", hd_prompt,
+                      "高清重绘必须复用英文提示词，否则与预览构图不一致")
+        self.assertIn("pure white background", hd_prompt)
 
     def test_3d_stays_in_same_group_and_defers_rotation(self):
         """3D 完成后：**留在本组**（这样用户才看得到刚做出来的模型），

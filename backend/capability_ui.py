@@ -439,26 +439,8 @@ def render():
             with gr.Tab("⑥ 我的资产"):
                 gr.Markdown("所有能力的产物都在这里，按类型和时间排列。")
                 asset_html = gr.HTML(_asset_html())
-                with gr.Row():
-                    asset_refresh = gr.Button("🔄 刷新", size="sm")
-                    report_btn = gr.Button("🩺 遇到问题？生成诊断包", size="sm")
-                report_file = gr.File(label="诊断包（已脱敏，可直接贴 issue）", visible=False)
-                report_note = gr.Markdown("")
-
-                def _refresh():
-                    return _asset_html()
-
-                def _report():
-                    try:
-                        from tools.doctor import build_report
-                        p = build_report()
-                        return gr.update(value=str(p), visible=True), \
-                            f"✓ 诊断包已生成：`{p}`（key/token/密码已打码，发之前可先自己看一遍）"
-                    except Exception as e:
-                        return gr.update(visible=False), f"✗ 生成失败：{type(e).__name__}: {e}"
-
-                asset_refresh.click(_refresh, outputs=[asset_html], api_name="cap_assets")
-                report_btn.click(_report, outputs=[report_file, report_note], api_name="cap_report")
+                asset_refresh = gr.Button("🔄 刷新", size="sm")
+                asset_refresh.click(lambda: _asset_html(), outputs=[asset_html], api_name="cap_assets")
 
 
 # ── 并发防护（2026-11-28）──

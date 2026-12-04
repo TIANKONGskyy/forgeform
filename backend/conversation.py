@@ -1431,6 +1431,9 @@ class ConversationManager:
             print(f"[DSH] ⚠️ 扩写+英译失败: {e!r}")
         # enhance 失败时返回 "" 才回退原句 —— 现在 _safe_english_template 几乎不可能空
         prompt = en_prompt if en_prompt else f"a high quality 3D figurine of {base_prompt}, clean light background, ultra detailed, sharp focus"
+        # Normalize once before recording or dispatching, so the visible prompt
+        # matches the white-background instruction submitted to the image model.
+        prompt = describer._ensure_clean_background(describer._strip_negations(prompt))
         # 兜底：原 zh_prompt 不再喂给模型（中文短句 → 陶土饼那种偏移）。
         state["gen_prompt"] = prompt          # 高清重绘复用同一 prompt（保持构图一致）
         state["gen_prompt_zh"] = zh_prompt    # 展示/回溯用
@@ -1557,8 +1560,8 @@ class ConversationManager:
         # 把实际使用的英文提示词亮出来（用户要能看出"到底细不细"）
         en_line = ""
         if en_prompt:
-            shown = en_prompt if len(en_prompt) <= 340 else en_prompt[:340] + "…"
-            en_line = (f"\n\n🔤 **实际喂给模型的英文提示词**（扩写+英译后 {len(en_prompt)} 字符）：\n"
+            shown = prompt if len(prompt) <= 340 else prompt[:340] + "…"
+            en_line = (f"\n\n🔤 **实际喂给模型的英文提示词**（扩写+英译后 {len(prompt)} 字符）：\n"
                        f"> {shown}")
         # ★ 2026-10-15：显示**真实**用的模型/分辨率/步数/质量档。
         #
@@ -1580,10 +1583,12 @@ class ConversationManager:
                 f"{real.get('quality')}档" if real.get("quality") else None,
             ) if x
         )
+        white_note = real.get("white_background_note") or ""
         reply = (
             f"🎨 **图片生成完毕！**\n\n"
             f"风格：{style} ｜ 颜色：{color_txt} ｜ 预计打印尺寸：{size_txt:g}mm\n"
             f"（{spec}）"
+            f"{chr(10) + '背景：' + white_note if white_note else ''}"
             f"{en_line}\n\n"
             "满意的话点「🧊 生成建模」进入 3D，或点「🔧 修改图片」重新生成。"
         )
@@ -1679,6 +1684,9 @@ class ConversationManager:
             if getattr(self, '_interactive', True):
                 _rewarm_tuned_async()
             if hd and Path(hd).exists():
+                from .white_background import composite_white
+                _white_ok, _white_note = composite_white(hd)
+                print(f"[DSH] 高清图白底：{_white_note}")
                 bytes_ = Path(hd).read_bytes()
                 new_path = pm.save_candidate_image(Path(state["path"]), bytes_,
                                                    len(state.get("candidates", [])))

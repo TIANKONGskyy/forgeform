@@ -302,10 +302,13 @@ class Pipeline:
                 path = _cloud.image(prompt, str(dest),
                                     size=overlay.get("size", "1024x1024"),
                                     cfg=_cc or None)
+                from .white_background import composite_white
+                white_ok, white_note = composite_white(path)
                 outs.append(StageResult(
                     success=True, output_path=path,
                     duration_s=_t.time() - t0,
-                    metadata={"cloud": True, "model": model_key, "engine": "cloud"}))
+                    metadata={"cloud": True, "model": model_key, "engine": "cloud",
+                              "white_background": white_ok, "white_background_note": white_note}))
             except Exception as exc:
                 outs.append(StageResult(
                     success=False, output_path="",
@@ -336,6 +339,8 @@ class Pipeline:
         if _mc.get("cloud"):
             if reference_image:
                 return [StageResult(False, error="当前云端模型未接入参考图修改")]
+            from .describer import _ensure_clean_background, _strip_negations
+            prompt = _ensure_clean_background(_strip_negations(prompt))
             return self._generate_images_cloud(prompt, model_key, _mc, count, StageResult)
 
         direct_edit = bool(reference_image and self.backend_mode == "direct")
@@ -400,7 +405,8 @@ class Pipeline:
             # 补干净背景（必须在 _strip_negations 之后：它会把 "no shadow" 删掉）。
             # 参考图的灰底+投影是 2mini 重建出"底部地毯"的根因，见 docs/MODEL-BENCH.md。
             _bg_before = prompt
-            prompt = _ensure_clean_background(prompt)
+            if not reference_image:
+                prompt = _ensure_clean_background(prompt)
             if prompt != _bg_before:
                 print(f"[prompt] 🧼 补干净背景: +{len(prompt) - len(_bg_before)} 字符")
         except Exception as _e:
@@ -500,7 +506,7 @@ class Pipeline:
                 if cache_backend == 'hybrid':
                     cache_backend = getattr(self.comfy.pick('image', model_cfg), 'name', 'unknown')
                 cache_key = hashlib.md5(json.dumps({
-                    "schema": 2, "model_config": model_cfg,
+                    "schema": 3, "model_config": model_cfg,
                     "plugin_defaults": plugin.params() if plugin else {},
                     "backend_mode": cache_backend, "guidance_override": guidance_override,
                     "prompt": prompt, "negative": negative,
@@ -584,7 +590,12 @@ class Pipeline:
                     if resp.status_code == 200:
                         with open(output_path, "wb") as f:
                             f.write(resp.content)
-                        actual_metadata = result.get('metadata') or {'backend': 'unknown'}
+                        actual_metadata = dict(result.get('metadata') or {'backend': 'unknown'})
+                        if not reference_image:
+                            from .white_background import composite_white
+                            white_ok, white_note = composite_white(str(output_path))
+                            actual_metadata.update(white_background=white_ok, white_background_note=white_note)
+                            self._log(white_note)
                         if cache_key:
                             try:
                                 shutil.copy2(output_path, cache_dir / f"{cache_key}.png")
