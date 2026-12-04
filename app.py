@@ -178,7 +178,13 @@ CSS += (ROOT / "ui" / "desktop_workspace.css").read_text(encoding="utf-8")
 
 
 THEME_JS = r"""() => {
-  const setTheme = value => { document.body.dataset.ffTheme = value === 'light' ? 'light' : 'dark'; };
+  const setTheme = value => {
+    const theme = value === 'light' ? 'light' : 'dark';
+    document.body.dataset.ffTheme = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.body.classList.toggle('dark', theme === 'dark');
+    document.documentElement.style.colorScheme = theme;
+  };
   setTheme(new URLSearchParams(location.search).get('__theme'));
   const assetView = new URLSearchParams(location.search).get('__view') === 'assets';
   document.body.dataset.ffView = assetView ? 'assets' : 'workspace';
@@ -1020,8 +1026,39 @@ def build():
                 return gr.update(value=None, visible=False), gr.update(value=path, visible=True), "模型已打开。"
             return gr.update(value=None, visible=False), gr.update(value=None, visible=False), "当前格式暂不支持预览。"
 
+        def _library_page(page, delta=0):
+            images, models = asset_ui.visual_assets()
+            page = max(0, min(int(page or 0) + delta, max(0, (len(models) - 1) // 4)))
+            previews, buttons = [], []
+            for index in range(4):
+                pos = page * 4 + index
+                path, label = models[pos] if pos < len(models) else (None, "模型")
+                previews.append(gr.update(value=path, label=label, visible=bool(path)))
+                buttons.append(gr.update(visible=bool(path)))
+            return (gr.update(value=images), [p for p, _ in models], page,
+                    f"第 {page + 1} 页 · 共 {len(models)} 件模型", *previews, *buttons)
+
+        library_outputs = [C["asset_gallery"], C["model_paths"], C["model_page"], C["model_page_info"]] + C["model_previews"] + C["model_selects"]
+        C["model_prev"].click(lambda p: _library_page(p, -1), inputs=[C["model_page"]], outputs=library_outputs)
+        C["model_next"].click(lambda p: _library_page(p, 1), inputs=[C["model_page"]], outputs=library_outputs)
+        def _choose_picture(evt: gr.SelectData):
+            images, _ = asset_ui.visual_assets()
+            index = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
+            path = images[index][0] if isinstance(index, int) and 0 <= index < len(images) else ""
+            return gr.update(value=path or None), *_asset_open(path)
+        C["asset_gallery"].select(_choose_picture, outputs=[asset_pick, asset_preview, asset_model_preview, asset_msg])
+        def _choose_model(paths, page, index):
+            pos = int(page or 0) * 4 + index
+            path = paths[pos] if paths and 0 <= pos < len(paths) else ""
+            return gr.update(value=path or None), *_asset_open(path)
+        for i, button in enumerate(C["model_selects"]):
+            button.click(lambda paths, page, i=i: _choose_model(paths, page, i),
+                         inputs=[C["model_paths"], C["model_page"]],
+                         outputs=[asset_pick, asset_preview, asset_model_preview, asset_msg])
+
         asset_refresh.click(_asset_refresh, outputs=[asset_side, asset_pick],
-                            api_name="asset_refresh")
+                            api_name="asset_refresh").then(
+                                lambda page: _library_page(page, 0), inputs=[C["model_page"]], outputs=library_outputs)
         asset_open.click(_asset_open, inputs=[asset_pick], outputs=[asset_preview, asset_model_preview, asset_msg],
                          api_name="asset_open")
         asset_pick.change(lambda path: path or "", inputs=[asset_pick], outputs=[asset_path], api_name=False)
@@ -1084,9 +1121,17 @@ def build():
         def _revise_asset(path, prompt, state):
             yield from on_asset_revise(_asset_id(path), prompt, state)
 
-        asset_del.click(_delete_asset, inputs=[asset_pick, asset_confirm],
-                        outputs=[asset_msg, asset_side, asset_pick, asset_confirm],
-                        js="(path, confirmed) => [path, !!path && window.confirm('确定删除这个产物文件吗？此操作不可撤销。')]")
+        def _ask_asset_delete(path):
+            if not path:
+                return gr.update(visible=False), "请先选择产物。"
+            return gr.update(visible=True), ""
+        asset_del.click(_ask_asset_delete, inputs=[asset_pick], outputs=[C["asset_delete_panel"], asset_msg])
+        C["asset_delete_no"].click(lambda: gr.update(visible=False), outputs=[C["asset_delete_panel"]])
+        confirmed_asset = gr.State(True)
+        C["asset_delete_yes"].click(_delete_asset, inputs=[asset_pick, confirmed_asset],
+                        outputs=[asset_msg, asset_side, asset_pick, asset_confirm]).then(
+                            lambda page: _library_page(page, 0), inputs=[C["model_page"]], outputs=library_outputs).then(
+                            lambda: gr.update(visible=False), outputs=[C["asset_delete_panel"]])
         asset_ref.click(_reference_asset, inputs=[asset_pick, state],
                         outputs=[state, asset_msg] + ui_outputs)
         asset_rev.click(_revise_asset, inputs=[asset_pick, asset_revision_prompt, state],

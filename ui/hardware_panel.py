@@ -92,5 +92,6 @@ def wire(components: dict, interval: float = 2.0):
     if panel is None:
         return None
     timer = gr.Timer(value=interval, active=True)
-    timer.tick(tick, inputs=None, outputs=[panel], api_name=False)
+    timer.tick(tick, inputs=None, outputs=[panel], api_name=False,
+               show_progress="hidden", queue=False)
     return timer

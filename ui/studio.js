@@ -26,7 +26,18 @@ document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',(
 //   `HW` 是后面才 `const` 声明的 —— 带 #create / #setup 打开时直接抛
 //   "Cannot access 'HW' before initialization"，**后面所有按钮的 onclick 都没绑上**，
 //   用户看到的就是"点检测环境、点打开创作空间都没反应"。
-$('theme').onclick=()=>{document.body.classList.toggle('light');const theme=document.body.classList.contains('light')?'light':'dark';localStorage.setItem('forgeform-theme',theme);const frame=$('workspace');if(frame&&frame.contentWindow&&frame.getAttribute('src')){try{frame.contentWindow.postMessage({type:'forgeform-theme',theme},new URL(frame.src).origin)}catch(_){}}};if(localStorage.getItem('forgeform-theme')==='light')document.body.classList.add('light');
+$('theme').onclick=()=>{
+  document.body.classList.toggle('light');
+  const theme=document.body.classList.contains('light')?'light':'dark';
+  localStorage.setItem('forgeform-theme',theme);
+  for(const id of ['workspace','assets-frame']){
+    const frame=$(id);
+    if(frame&&frame.contentWindow&&frame.getAttribute('src')){
+      try{frame.contentWindow.postMessage({type:'forgeform-theme',theme},new URL(frame.src).origin)}catch(_){}
+    }
+  }
+};
+if(localStorage.getItem('forgeform-theme')==='light')document.body.classList.add('light');
 // 2026-11-16：用户反馈"点了没反应"。原来的 action() 只在 catch 里 toast，
 // 成功路径**什么反馈都没有** —— 而检测环境/启动创作空间都可能几秒到几十秒
 // （或者本来就已经就绪，瞬间完成），界面上看起来就像没点。现在：
@@ -96,7 +107,7 @@ async function syncWorkspace(s) {
     const theme = document.body.classList.contains('light') ? 'light' : 'dark';
     const url = base + '/?__theme=' + theme;
     frame.dataset.appBase = base;
-    syncAssetsFrame();
+    if (!$('assets').hidden) syncAssetsFrame();
     if (window.__wsWait) window.__wsWait(url);
     frame.src = url;
     frame.hidden = false; wrap.hidden = false; empty.hidden = true;

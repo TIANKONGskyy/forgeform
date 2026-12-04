@@ -66,7 +66,28 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
             # 左侧作品入口：展开后浏览和管理所有产物。
             with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
                 with gr.Accordion("作品库", open=False, elem_id="asset_drawer"):
-                    asset_side = gr.HTML(asset_ui.sidebar_html(), elem_id="asset_side")
+                    gr.HTML('<div class="library-heading"><h2>你的作品</h2><p>浏览生成的图片和 3D 模型，选择后可以预览或管理。</p></div>')
+                    _library_images, _library_models = asset_ui.visual_assets()
+                    with gr.Tab("图片"):
+                        asset_gallery = gr.Gallery(value=_library_images, label="图片作品", columns=4,
+                                                   height=280, object_fit="cover", elem_id="asset_gallery")
+                    with gr.Tab("3D 模型"):
+                        model_page = gr.State(0)
+                        model_paths = gr.State([p for p, _ in _library_models])
+                        model_previews, model_selects = [], []
+                        with gr.Row(elem_classes="library-model-grid"):
+                            for _i in range(4):
+                                _path, _label = _library_models[_i] if _i < len(_library_models) else (None, "")
+                                with gr.Column():
+                                    model_previews.append(gr.Model3D(value=_path, label=_label or "模型", height=220,
+                                                                      clear_color=(0.30, 0.34, 0.36, 1.0),
+                                                                      visible=bool(_path), interactive=False))
+                                    model_selects.append(gr.Button("选择模型", visible=bool(_path), size="sm"))
+                        with gr.Row():
+                            model_prev = gr.Button("上一页", size="sm")
+                            model_next = gr.Button("下一页", size="sm")
+                            model_page_info = gr.Markdown(f"第 1 页 · 共 {len(_library_models)} 件模型")
+                    asset_side = gr.HTML(asset_ui.sidebar_html(), elem_id="asset_side", visible=False)
                     asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
                                              label="选择产物", show_label=True,
                                              container=True, elem_id="asset_pick")
@@ -92,6 +113,11 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                             asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
                         asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False, visible=False)
                         asset_del = gr.Button("删除所选产物", size="sm", variant="stop", elem_id="asset_del")
+                        with gr.Group(visible=False) as asset_delete_panel:
+                            gr.Markdown("确定删除所选产物文件？此操作不可撤销。")
+                            with gr.Row():
+                                asset_delete_yes = gr.Button("确认删除", size="sm", variant="stop")
+                                asset_delete_no = gr.Button("取消", size="sm")
                     asset_msg = gr.Markdown("", elem_id="asset_msg")
             with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
                 gr.HTML('<div class="creation-heading"><div><span class="creation-kicker">CREATIVE WORKSPACE</span><h1>从想法到作品</h1>'
@@ -129,7 +155,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                      scale=8, min_width=120, elem_id="chat_input",
                                      show_label=False, container=False)
                     send = gr.Button("发送", variant="primary", scale=0, min_width=76, elem_id="send_btn")
-                with gr.Accordion("一键处理当前模型", open=False):
+                with gr.Accordion("一键处理当前模型", open=False, elem_classes="workspace-menu"):
                     with gr.Row():
                         quick_action = gr.Dropdown(
                             choices=[("绑定骨骼", "给当前模型绑定骨骼"),

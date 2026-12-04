@@ -124,3 +124,15 @@ def choices(limit: int | None = None) -> list[tuple[str, str]]:
         except Exception:
             continue
     return out
+
+
+def visual_assets():
+    """Existing image and 3D paths, newest first, without modifying assets."""
+    images, models = [], []
+    for label, path in choices():
+        suffix = Path(path).suffix.lower()
+        if suffix in (".png", ".jpg", ".jpeg", ".webp"):
+            images.append((path, label))
+        elif suffix in (".glb", ".gltf", ".obj", ".stl"):
+            models.append((path, label))
+    return images, models
