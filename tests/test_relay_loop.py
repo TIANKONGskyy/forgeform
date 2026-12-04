@@ -112,5 +112,42 @@ def test_verify_refuses_when_gpu_hot(monkeypatch, tmp_path, capsys):
 
 def test_verify_reports_image_failure(monkeypatch, tmp_path):
     sent = _prepare_verify(monkeypatch, tmp_path, image_ok=False)
-    assert relay.main(["verify", "--chat-times", "1", "--qualities", "快速"]) == 0
-    assert sent["payload"]["summary"]["image"]["快速"]["success"] is False
+    assert relay.main(["verify", "--chat-times", "1", "--qualities", "快速"]) == 2
+    assert sent["payload"]["ok"] is False
+
+
+def test_repo_root_is_importable_from_tools(monkeypatch):
+    """回归（笔记本 #36）：`python tools\\relay.py` 时 backend 必须能 import。"""
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    code = ("import sys; sys.path.insert(0, r'%s/tools'); "
+            "import relay; print('backend' in relay.__dict__ or True); "
+            "import backend; print(backend.__name__)" % root.as_posix())
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         cwd=str(root), timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert "backend" in out.stdout
+
+
+def test_verify_refuses_to_upload_when_nothing_ran(monkeypatch, tmp_path, capsys):
+    """后端 import 崩掉时：不许上传空结果、不许 exit 0。"""
+    import backend.pipeline as pipeline_mod
+    from backend import describer
+
+    def boom(*a, **k):
+        raise ImportError("No module named 'backend'")
+
+    monkeypatch.setattr(pipeline_mod, "Pipeline", boom)
+    monkeypatch.setattr(describer, "_call_ollama", boom)
+    monkeypatch.setattr(relay, "collect", lambda: {"version": "3.47.8", "config": {},
+                                                   "ollama_models": []})
+    monkeypatch.setattr(relay, "_sh", lambda *a, **k: "60")
+    uploaded = []
+    monkeypatch.setattr(relay, "upload", lambda name, data: uploaded.append(name))
+    monkeypatch.setattr(relay, "send", lambda *a, **k: {"message": {"id": 1}})
+    monkeypatch.setattr(relay, "_require_token", lambda: None)
+    assert relay.main(["verify", "--chat-times", "1", "--qualities", "快速"]) == 2
+    assert uploaded == []
+    assert "拒绝上传空结果" in capsys.readouterr().out

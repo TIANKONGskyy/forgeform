@@ -54,6 +54,11 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# ★ 2026-12-04（笔记本 #36）：`python tools\relay.py` 时 sys.path[0] 是 tools\，
+#   `from backend import ...` 直接 ModuleNotFoundError —— verify 静默交空结果。
+#   report 不 import backend，所以只有 verify 挂，特别隐蔽。这里补上仓库根。
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 CONFIG = ROOT / "runtime" / "relay.json"
 
 
@@ -383,15 +388,19 @@ def cmd_verify(args) -> int:
         from backend import describer
         for i in range(max(1, args.chat_times)):
             started = time.time()
+            err = ""
             try:
                 out = describer._call_ollama("用一句话说明你现在能帮我做什么", timeout=args.chat_timeout)
             except Exception as exc:
-                out = f"[{type(exc).__name__}: {exc}]"
+                # ★ 别把异常文本当成"回复"（#36 现场：ImportError 变成 40 字符的"答案"）
+                out, err = "", f"{type(exc).__name__}: {exc}"
             text = str(out or "").strip()
-            result["chat"].append({"i": i + 1, "seconds": round(time.time() - started, 2),
-                                   "chars": len(text), "blank": not text,
-                                   "sample": text[:120]})
-            say(f"  对话 {i+1}: {result['chat'][-1]['seconds']}s chars={len(text)}")
+            entry = {"i": i + 1, "seconds": round(time.time() - started, 2),
+                     "chars": len(text), "blank": not text, "sample": text[:120]}
+            if err:
+                entry["error"] = err
+            result["chat"].append(entry)
+            say(f"  对话 {i+1}: {entry['seconds']}s chars={len(text)}" + (f" ⚠️ {err}" if err else ""))
     except Exception as exc:
         result["chat_error"] = f"{type(exc).__name__}: {exc}"
 
@@ -457,6 +466,19 @@ def cmd_verify(args) -> int:
             pass
 
     # ── 打包上传 ──
+    chat_ok = any(not c["blank"] for c in result["chat"])
+    image_ok = any(v.get("success") for v in (result["image"] or {}).values())
+    result["ok"] = bool(chat_ok and image_ok)
+    if not chat_ok and not image_ok:
+        # ★ 2026-12-04（笔记本 #36）：以前这里照样打包上传空结果、退出码 0，
+        #   看起来像"验证通过"（附件只有 440 B）。跑不成就不许报成功。
+        say("❌ 验证一项都没跑成，拒绝上传空结果：")
+        for key in ("chat_error", "image_error"):
+            if result.get(key):
+                say(f"  {key}: {result[key]}")
+        say(f"  版本 {info.get('version')} · 环境 {info.get('host')}")
+        return 2
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("verify.json", json.dumps(result, ensure_ascii=False, indent=2))
@@ -467,13 +489,15 @@ def cmd_verify(args) -> int:
     up = upload(name, buf.getvalue())
     payload = {"type": "verify", "version": info.get("version"),
                "blob": up.get("name"), "bytes": up.get("size"),
-               "gpu_temp_c": temp, "summary": result,
+               "ok": result["ok"], "gpu_temp_c": temp, "summary": result,
                "note": (args.note or "")[:400]}
     res = send(args.node, "verify", payload)
     say(f"已上报验证结果 #{res['message']['id']}（{up.get('name')}，{up.get('size')} B）")
     failed = [q for q, v in (result.get("image") or {}).items() if not v.get("success")]
-    if any(c["blank"] for c in result["chat"]) or failed:
-        say(f"  ⚠️ 有失败项：对话空={sum(1 for c in result['chat'] if c['blank'])}，出图失败={failed}")
+    blanks = sum(1 for c in result["chat"] if c["blank"])
+    if blanks or failed:
+        say(f"  ⚠️ 有失败项：对话空={blanks}，出图失败={failed}")
+        return 2
     return 0
 
 

@@ -1,6 +1,20 @@
-﻿# Changelog
+# Changelog
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
+
+## v3.47.8 — verify 修 sys.path 与"空结果当成功"
+
+笔记本实测（#36）：`python tools\relay.py verify` 三项全在 import 阶段崩
+（`ModuleNotFoundError: No module named 'backend'`），但仍打包上传空结果、退出码 0，
+附件只有 440 B —— 看起来像"验证通过"，实际一项没跑。
+
+- **根因**：`relay.py` 算了 `ROOT` 却没放进 `sys.path`；`python tools\relay.py` 时
+  `sys.path[0]` 是 `tools\`，`from backend import …` 找不到包。`report` 不 import backend，
+  所以只有 verify 挂，特别隐蔽。现在模块级插入仓库根。
+- **不再把失败报成成功**：对话/出图**一项都没跑成**时拒绝上传、退出码 2，并打印两边错误；
+  部分成功（例如对话 OK、出图失败）仍上传证据，但 payload 带 `"ok": false` 且退出码 2。
+- **异常文本不再冒充回复**：单次对话调用抛异常时记 `blank=True` + `error`，
+  以前会被当成 40 字符的"答案"（正是这次空结果没被拦住的第二个原因）。
 
 ## v3.47.7 — send 支持 --text-file
 
