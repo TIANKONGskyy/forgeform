@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """`tools/relay.py` 的容错（2026-12-04 现场：长轮询超时把 loop 打死）。
 
 笔记本上的循环每轮长轮询 20 秒；服务端隧道抖动时 `urlopen` 抛 TimeoutError，
@@ -60,6 +60,20 @@ def _prepare_verify(monkeypatch, tmp_path, temp="60", image_ok=True, mesh_ok=Tru
             return {"quality": quality, "success": True, "seconds": 9.1,
                     "guidance_scale": 6.0, "scheduler": "DPMSolverMultistepScheduler",
                     "steps": 12, "model": "sd15", "path": str(png), "kb": 2}, ""
+        if argv_list and argv_list[0] == "_quality_all":
+            if not image_ok:
+                return None, "exit=2; ComfyUI 没在运行"
+            idx = argv_list.index("--qualities")
+            quals = []
+            for token in argv_list[idx + 1:]:
+                if token.startswith("--"):
+                    break
+                quals.append(token)
+            return {"qualities": [{"quality": q, "success": True, "seconds": 9.0,
+                                   "guidance_scale": 6.0,
+                                   "scheduler": "DPMSolverMultistepScheduler",
+                                   "path": str(png), "kb": 2} for q in quals],
+                    "residency": {"policy": "auto", "resident": ["image:sd15"], "loads": 1}}, ""
         if argv_list and argv_list[0] == "_mesh":
             if not mesh_ok:
                 return None, "exit=2; 建模失败"
@@ -123,6 +137,16 @@ def test_verify_refuses_when_gpu_hot(monkeypatch, tmp_path, capsys):
     assert relay.main(["verify", "--chat-times", "1"]) == 2
     assert sent == {}
     assert "先不跑" in capsys.readouterr().out
+
+
+def test_verify_reuse_pipe_runs_one_subprocess(monkeypatch, tmp_path):
+    """#54 2.2：--reuse-pipe 时所有档位一个进程，复用驻留模型（省掉每档加载）。"""
+    sent, seen = _prepare_verify(monkeypatch, tmp_path)
+    assert relay.main(["verify", "--chat-times", "1", "--reuse-pipe",
+                       "--qualities", "快速", "标准"]) == 0
+    quality_calls = [c for c in seen if c[0] in ("_quality", "_quality_all")]
+    assert len(quality_calls) == 1 and quality_calls[0][0] == "_quality_all"
+    assert len(sent["payload"]["summary"]["image"]) == 2
 
 
 def test_verify_reports_image_failure(monkeypatch, tmp_path):

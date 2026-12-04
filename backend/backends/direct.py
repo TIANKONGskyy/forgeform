@@ -223,51 +223,143 @@ def purge(tag: str = "") -> None:
         print(f"[direct] 已回收内存/显存 {tag}", flush=True)
 
 
-class _ModelKeeper:
-    """显存是分时的。这里保证任何时刻只有一个 diffusers / hy3dgen 模型在显存里。"""
+def free_vram_gb() -> float:
+    """当前可用显存（GB）。拿不到返回 0，让调用方按"保守=全部卸载"处理。"""
+    try:
+        from .quant import probe_vram, torch_free_vram
+        _total, free, _gpu = probe_vram()
+        if free <= 0:
+            free = torch_free_vram()
+        return float(free)
+    except Exception:
+        return 0.0
 
-    def __init__(self, log=print):
-        self._obj = None
-        self._key = ""
+
+class _ModelKeeper:
+    """模型驻留管理：显存够就留着，不够才按 LRU 卸。
+
+    ★ 2026-12-04（宇凯："模型的加载卸载驻留，优化好了"）：
+      原来这里只有一个槽位 —— 换成不同的模型（甚至同一个模型的另一档参数）就把
+      上一个卸掉。实际代价：6 GB 笔记本每次切换要重新加载 12–15 秒（笔记本 #54 实测），
+      出图→建模→再出图整条链路白等半分钟。
+
+      现在的规则（policy 可配 `runtime.model_residency`）：
+        * auto（默认）：装得下就并存，装不下才按"最久没用"逐个卸载；
+        * keep：尽量都留着，只在真的塞不下时卸；
+        * single：老行为，任何时刻只留一个。
+      每次都打一行日志说明"留了哪个 / 卸了哪个 / 腾出多少"，方便归因。
+    """
+
+    def __init__(self, log=print, policy: str = "auto", reserve_gb: float = 0.6):
+        self._entries: dict[str, dict] = {}
+        self._last_key = ""
         self.log = log
+        self.policy = (policy or "auto").strip().lower()
+        self.reserve_gb = max(0.0, float(reserve_gb))
+        self.loads = 0          # 累计加载次数（用来衡量优化效果）
 
     @property
     def key(self) -> str:
-        return self._key
+        return self._last_key
 
-    def get(self, key: str, builder):
-        if self._obj is not None and self._key == key:
-            return self._obj
-        self.unload()
+    @property
+    def keys(self) -> list[str]:
+        return [k for k, v in sorted(self._entries.items(), key=lambda kv: kv[1]["used"])]
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def _touch(self, key: str) -> None:
+        if key in self._entries:
+            self._entries[key]["used"] = time.time()
+            self._last_key = key
+
+    def get(self, key: str, builder, need_gb: float = 0.0):
+        if key in self._entries:
+            self._touch(key)
+            self.log(f"[direct] 复用已驻留的 {key}")
+            return self._entries[key]["obj"]
+        self._make_room(key, float(need_gb or 0.0))
         self.log(f"[direct] 加载 {key}")
-        self._obj = builder()
-        self._key = key
+        obj = builder()
+        self.loads += 1
+        self._entries[key] = {"obj": obj, "gb": float(need_gb or 0.0), "used": time.time()}
+        self._last_key = key
         # 加载刚结束时是内存峰值 —— safetensors 的原始 dict、按层缓存的中间对象
         # 大多已经没用了，这里回收一次能把峰值压下来（16G 机器上差几百 MB）。
         purge(f"（加载完 {key}）")
-        return self._obj
+        return obj
 
-    def unload(self) -> None:
-        if self._obj is None:
+    def _make_room(self, key: str, need_gb: float) -> None:
+        if not self._entries:
             return
-        key = self._key
+        if self.policy == "single":
+            self.unload(keep=[])
+            return
+        if self.policy == "keep":
+            # 大显存机器：宁可交给 offload / swap，也不主动卸掉热模型
+            self.log("[direct] keep 策略：不主动卸载已驻留模型")
+            return
+        free = free_vram_gb()
+        if free <= 0:
+            # 探测不到显存：保守，全部卸掉（宁可慢，不要 OOM）
+            self.unload()
+            return
+        target = need_gb + self.reserve_gb if need_gb else 0.0
+        if target and free >= target:
+            self.log(f"[direct] 显存够（可用 {free:.1f} GB ≥ 需要 {target:.1f} GB），保留已驻留模型")
+            return
+        for old in self.keys:
+            if target and free >= target:
+                break
+            entry = self._entries.pop(old, None)
+            if entry is None:
+                continue
+            gb = entry.get("gb") or 0.0
+            self._drop(entry)
+            free = free_vram_gb() or (free + gb)
+            self.log(f"[direct] 卸载 {old}（腾出约 {gb:.1f} GB 给 {key}）")
+        if target and free and free < target:
+            self.log(f"[direct] 卸完仍只有 {free:.1f} GB（需要 {target:.1f} GB），继续加载并依赖 offload")
+
+    def _drop(self, entry: dict) -> None:
         try:
-            del self._obj
-        finally:
-            self._obj = None
-            self._key = ""
-        try:
-            import gc
-            import torch
-            gc.collect()
-            torch.cuda.empty_cache()
-            try:
-                torch.cuda.ipc_collect()
-            except Exception:
-                pass
+            del entry["obj"]
         except Exception:
             pass
-        self.log(f"[direct] 已卸载 {key}")
+        purge("（卸载后）")
+
+    def unload(self, keep: list[str] | None = None) -> None:
+        """释放模型；keep 里的保留（默认全释放）。"""
+        keep = list(keep or [])
+        for key in list(self._entries):
+            if key in keep:
+                continue
+            entry = self._entries.pop(key)
+            self._drop(entry)
+            self.log(f"[direct] 已卸载 {key}")
+        if keep:
+            self._last_key = keep[-1]
+        elif not self._entries:
+            self._last_key = ""
+
+    def trim(self, keep_last: int = 1) -> None:
+        """只保留最近用过的 N 个（低内存机器每个阶段结束时调）。"""
+        if self.policy == "single":
+            keep_last = min(keep_last, 1)
+        order = self.keys
+        if len(order) <= keep_last:
+            return
+        drop = order[:-keep_last] if keep_last > 0 else order
+        for key in drop:
+            entry = self._entries.pop(key)
+            self._drop(entry)
+            self.log(f"[direct] 已卸载 {key}（只保留最近 {keep_last} 个）")
+
+    def stats(self) -> dict:
+        return {"policy": self.policy, "resident": self.keys,
+                "gb": {k: v.get("gb", 0.0) for k, v in self._entries.items()},
+                "loads": self.loads, "free_gb": free_vram_gb()}
 
 
 # ────────────────────────────────────────────────────────────────
@@ -287,7 +379,15 @@ class DirectBackend:
             (out / sub).mkdir(parents=True, exist_ok=True)
 
         self._server = _ArtifactServer(out)
-        self._keeper = _ModelKeeper(log=self._log)
+        _runtime = self.config.get("runtime") or {}
+        try:
+            _reserve = float(_runtime.get("vram_reserve_gb") or 0.6)
+        except (TypeError, ValueError):
+            _reserve = 0.6
+        # ★ 2026-12-04：显存够就并存，不够才按 LRU 卸（runtime.model_residency）
+        self._keeper = _ModelKeeper(log=self._log,
+                                    policy=str(_runtime.get("model_residency") or "auto"),
+                                    reserve_gb=_reserve)
         self._jobs: dict[str, list[Path]] = {}
         self._job_metadata: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -364,10 +464,13 @@ class DirectBackend:
         finally:
             try:
                 runtime = self.config.get("runtime", {})
-                if low_memory_mode() or not runtime.get("keep_models", False) or runtime.get("auto_cleanup", False):
-                    self._keeper.unload()
+                # ★ 2026-12-04：不再"每阶段全卸"。默认只保留最近用过的模型 ——
+                #   出图完接着建模、或连跑同一模型的几档参数时，省掉 12–15 秒重载。
                 if runtime.get("auto_cleanup", False):
+                    self._keeper.unload()
                     purge('（运算结束）')
+                elif low_memory_mode() or not runtime.get("keep_models", False):
+                    self._keeper_trim(1)
             finally:
                 self._current = None
                 _INFERENCE_LOCK.release()
@@ -480,6 +583,24 @@ class DirectBackend:
         pipe.scheduler = cls.from_config(config)
         return pipe.scheduler
 
+    def _keep(self, key: str, build, need_gb: float = 0.0):
+        """取模型（兼容只有 get(key, build) 的旧 keeper / 测试替身）。"""
+        import inspect
+        keeper = self._keeper
+        try:
+            takes_need = "need_gb" in inspect.signature(keeper.get).parameters
+        except (TypeError, ValueError):
+            takes_need = False
+        return keeper.get(key, build, need_gb=need_gb) if takes_need else keeper.get(key, build)
+
+    def _keeper_trim(self, keep_last: int = 1) -> None:
+        """只保留最近 N 个；替身没有 trim 时退回全卸。"""
+        trim = getattr(self._keeper, "trim", None)
+        if callable(trim):
+            trim(keep_last)
+        else:
+            self._keeper.unload()
+
     def _run_image(self, params: dict) -> list[Path]:
         import torch
 
@@ -506,7 +627,14 @@ class DirectBackend:
                                    str(cfg.get("offload") or opts.get("offload") or ""),
                                    str(cfg.get("quant") or opts.get("quant") or "auto"))
 
-        pipe = self._keeper.get(f"image:{pipe_cls_name}:{ref}:{cfg.get('quant', 'auto')}:{cfg.get('offload', '')}", build)
+        _need = 0.0
+        try:
+            from .quant import estimate_model_gb as _estimate_gb
+            _need = float(_estimate_gb(ref) or 0)
+        except Exception:
+            _need = 0.0
+        pipe = self._keep(f"image:{pipe_cls_name}:{ref}:{cfg.get('quant', 'auto')}:{cfg.get('offload', '')}",
+                          build, need_gb=_need)
         gen = None
         if seed >= 0:
             gen = torch.Generator(device="cuda").manual_seed(seed)
@@ -773,7 +901,13 @@ class DirectBackend:
                 if low_hy3d and torch.get_default_dtype() != prev_dtype:
                     torch.set_default_dtype(prev_dtype)
 
-        pipe = self._keeper.get(f"3d:{loader}:{ref}", build)
+        _need3d = 0.0
+        try:
+            from .quant import estimate_model_gb as _estimate_gb3d
+            _need3d = float(_estimate_gb3d(ref) or 0)
+        except Exception:
+            _need3d = 0.0
+        pipe = self._keep(f"3d:{loader}:{ref}", build, need_gb=_need3d)
         self._log(f"[direct] 3D 生成 {key} steps={steps} octree={octree} …")
         t0 = time.time()
         meshes = pipe(image=image, num_inference_steps=steps,

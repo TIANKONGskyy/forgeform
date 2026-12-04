@@ -410,20 +410,43 @@ def cmd_verify(args) -> int:
     #   时 pipeline 默认走 flux → 去连 HuggingFace → 每档白等 170 s。
     #   所以：模型名从 config 读，每档单开子进程 —— 内存隔离 + 崩了不影响下一档。
     model_key = args.image_model or ((((info.get("config") or {}).get("image_model")) or ""))
-    for quality in (args.qualities or ["快速", "标准"]):
-        argv = ["_quality", "--quality", quality, "--seed", str(args.seed)]
+    if getattr(args, "reuse_pipe", False):
+        # 一个进程跑完所有档位，靠驻留管理复用模型（省掉每档 12–15 s 加载）
+        argv = ["_quality_all", "--qualities", *list(args.qualities or ["快速", "标准"]),
+                "--seed", str(args.seed)]
         if model_key:
             argv += ["--model", model_key]
-        item, err = _spawn_json(argv, timeout=args.quality_timeout)
-        if item is None:
-            item = {"quality": quality, "success": False, "error": err}
-        item["quality"] = quality
-        result["image"][quality] = item
-        if item.get("success") and item.get("path"):
-            files.append(Path(item["path"]))
-        say(f"  出图 {quality}: {item.get('success')} {item.get('seconds')}s "
-            f"CFG={item.get('guidance_scale')} scheduler={item.get('scheduler')}"
-            + (f" ⚠️ {item.get('error')}" if not item.get("success") else ""))
+        batch, err = _spawn_json(argv, timeout=args.quality_timeout * max(1, len(args.qualities or [])))
+        entries = (batch or {}).get("qualities") or []
+        if batch is None:
+            entries = [{"quality": q, "success": False, "error": err}
+                       for q in (args.qualities or ["快速", "标准"])]
+        for item in entries:
+            quality = item.get("quality") or "?"
+            result["image"][quality] = item
+            if item.get("success") and item.get("path"):
+                files.append(Path(item["path"]))
+            say(f"  出图 {quality}: {item.get('success')} {item.get('seconds')}s "
+                f"CFG={item.get('guidance_scale')} scheduler={item.get('scheduler')}"
+                + (f" ⚠️ {item.get('error')}" if not item.get("success") else ""))
+        if batch and batch.get("residency"):
+            result["residency"] = batch["residency"]
+            say(f"  驻留: {batch['residency']}")
+    else:
+        for quality in (args.qualities or ["快速", "标准"]):
+            argv = ["_quality", "--quality", quality, "--seed", str(args.seed)]
+            if model_key:
+                argv += ["--model", model_key]
+            item, err = _spawn_json(argv, timeout=args.quality_timeout)
+            if item is None:
+                item = {"quality": quality, "success": False, "error": err}
+            item["quality"] = quality
+            result["image"][quality] = item
+            if item.get("success") and item.get("path"):
+                files.append(Path(item["path"]))
+            say(f"  出图 {quality}: {item.get('success')} {item.get('seconds')}s "
+                f"CFG={item.get('guidance_scale')} scheduler={item.get('scheduler')}"
+                + (f" ⚠️ {item.get('error')}" if not item.get("success") else ""))
 
     # ── 可选 3D（同样隔离）──
     if args.with_3d and files:
@@ -640,6 +663,59 @@ def cmd_upload(args) -> int:
     return 0
 
 
+def cmd_quality_all(args) -> int:
+    """内部命令：一个进程里连跑多个档位（复用已驻留的模型），打印一行 JSON。
+
+    和 `_quality` 的区别：那个每档一个进程（内存隔离、但每档重新加载模型 ~12–15 s）；
+    这个共用同一个 Pipeline 实例，靠 direct 后端的驻留管理复用模型 —— 快，但没有隔离。
+    """
+    items: list[dict] = []
+    pipe = None
+    try:
+        from backend.pipeline import Pipeline
+        pipe = Pipeline(str(ROOT / "config.json"))
+        model = (args.model
+                 or (((pipe.config.get("stages") or {}).get("image") or {}).get("default_model") or ""))
+        for quality in args.qualities:
+            started = time.time()
+            item: dict = {"quality": quality, "success": False, "model": model}
+            try:
+                res = pipe.generate_images(_VERIFY_PROMPT, count=1, quality_name=quality,
+                                           resolution="512×512", seed=args.seed,
+                                           skip_cache=True, model_key=model)
+                ok = bool(res and res[0].success and res[0].output_path
+                          and Path(res[0].output_path).is_file())
+                item["success"] = ok
+                if ok:
+                    meta = res[0].metadata or {}
+                    item.update({k: meta.get(k) for k in
+                                 ("steps", "guidance_scale", "scheduler", "resolution")})
+                    path = Path(res[0].output_path)
+                    item.update({"path": str(path), "kb": path.stat().st_size // 1024})
+                else:
+                    item["error"] = str(getattr(res[0], "error", "") if res else "没有结果")[:400]
+            except Exception as exc:
+                item["error"] = f"{type(exc).__name__}: {exc}"[:400]
+            item["seconds"] = round(time.time() - started, 2)
+            items.append(item)
+        try:
+            item_stats = pipe.comfy._keeper.stats()      # type: ignore[attr-defined]
+        except Exception:
+            item_stats = None
+    except Exception as exc:
+        print(json.dumps({"error": f"{type(exc).__name__}: {exc}", "qualities": items},
+                         ensure_ascii=False), flush=True)
+        return 2
+    finally:
+        try:
+            if pipe is not None:
+                pipe.close()
+        except Exception:
+            pass
+    print(json.dumps({"qualities": items, "residency": item_stats}, ensure_ascii=False), flush=True)
+    return 0 if items and all(i.get("success") for i in items) else 2
+
+
 def cmd_fetch(args) -> int:
     _require_token()
     out = Path(args.out or ".").resolve()
@@ -760,6 +836,8 @@ def main(argv=None) -> int:
     p.add_argument("--image-model", default="", help="默认读 config 的 stages.image.default_model")
     p.add_argument("--mesh-model", default="", help="默认读 config 的 stages.3d.default_model")
     p.add_argument("--quality-timeout", type=int, default=900, help="单档出图子进程上限")
+    p.add_argument("--reuse-pipe", action="store_true",
+                   help="所有档位在一个进程里跑，复用已驻留模型（快，但没有进程隔离）")
     p.add_argument("--mesh-timeout", type=int, default=3600, help="3D 子进程上限")
     p.add_argument("--max-temp", type=float, default=85.0, help="GPU 到这个温度就不跑")
     p.set_defaults(func=cmd_verify)
@@ -769,6 +847,12 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int, default=12345)
     p.add_argument("--model", default="")
     p.set_defaults(func=cmd_quality)
+
+    p = sub.add_parser("_quality_all", help="内部：一个进程跑多档出图，打印一行 JSON")
+    p.add_argument("--qualities", nargs="+", required=True)
+    p.add_argument("--seed", type=int, default=12345)
+    p.add_argument("--model", default="")
+    p.set_defaults(func=cmd_quality_all)
 
     p = sub.add_parser("_mesh", help="内部：从一张图跑 3D，打印一行 JSON")
     p.add_argument("--image", required=True)
