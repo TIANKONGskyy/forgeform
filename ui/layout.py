@@ -32,7 +32,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
         # ── 顶部导航条 ──────────────────────────────────
         with gr.Row(elem_classes="navbar"):
             gr.HTML(
-                '<div class="nav-logo"><span class="nav-mark">铸</span><span>创作空间<small>从想法到作品</small></span></div>'
+                '<div class="nav-logo"><span class="nav-mark">铸</span><span>创作空间<small>FORGEFORM WORKSPACE</small></span></div>'
             )
             history_dd = gr.Dropdown(
                 choices=hist_choices,
@@ -43,7 +43,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 scale=2,
                 min_width=220,
             )
-            btn_new_top = gr.Button("➕ 新建作品", variant="secondary", scale=1, min_width=96, elem_id="new_project_top")
+            btn_new_top = gr.Button("＋ 新建作品", variant="secondary", scale=1, min_width=96, elem_id="new_project_top")
 
         gr.HTML('<nav class="workspace-jumps" aria-label="创作区快捷导航">'
                 '<a href="#chatbox">对话</a><a href="#asset_pick">产物库</a>'
@@ -51,39 +51,10 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
 
         # ── 主体：左侧对话区（宽）+ 右侧侧边栏（窄）────
         with gr.Row(elem_classes="main-wrap"):
-            # 对话区（宽，占主视觉）
-            # 左列：产物库（常驻）。所有能力产物自动入库，点「打开」直接进查看器
-            with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
-                asset_side = gr.HTML(asset_ui.sidebar_html(), elem_id="asset_side")
-                asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
-                                         label="选择产物", show_label=True,
-                                         container=True, elem_id="asset_pick")
-                with gr.Row(elem_classes="asset-actions"):
-                    asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
-                    asset_open = gr.Button("打开选中", size="sm", variant="secondary",
-                                           elem_id="asset_open")
-                asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
-                                         elem_id="asset_preview")
-                with gr.Accordion("产物操作与管理", open=False, elem_classes="asset-tools"):
-                    gr.Markdown("选择产物后，可复制文件、引用或修改。", elem_classes="asset-help")
-                    asset_path = gr.Textbox(label="产物路径", interactive=False, visible=True,
-                                            elem_id="asset_path", value="")
-                    asset_copy_file = gr.Button("复制文件 · Ctrl+Shift+C", size="sm", elem_id="asset_copy_file")
-                    asset_copy = gr.Button("复制路径", size="sm", elem_id="asset_copy")
-                    gr.HTML('<div id="asset_copy_status" role="status" aria-live="polite"></div>')
-                    asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="例如：保留主体，把杯身改成蓝色",
-                                                        lines=2, elem_id="asset_revision_prompt")
-                    with gr.Row(elem_classes="asset-actions"):
-                        asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
-                        asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
-                    with gr.Accordion("删除产物", open=False):
-                        asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False)
-                        asset_del = gr.Button("删除所选产物", size="sm", variant="stop", elem_id="asset_del")
-                asset_msg = gr.Markdown("", elem_id="asset_msg")
             with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
-                gr.HTML('<div class="creation-heading"><div><span>YOUR WORKSPACE</span><h1>让想法，成为作品。</h1>'
-                        '<p>描述需求、生成图片，再将它变成 3D 模型。</p></div>'
-                        '<div class="creation-steps"><span>01 对话</span><i>→</i><span>02 出图</span><i>→</i><span>03 建模</span></div></div>')
+                gr.HTML('<div class="creation-heading"><div><span class="creation-kicker">CREATIVE WORKSPACE</span><h1>从想法到作品</h1>'
+                        '<p>描述你的想法，逐步生成图片和 3D 模型。</p></div>'
+                        '<div class="creation-steps"><span><b>01</b> 对话</span><i></i><span><b>02</b> 出图</span><i></i><span><b>03</b> 建模</span></div></div>')
                 # 首屏环境提示（缺模型/缺 ComfyUI 时把"该跑哪条命令"直接写在页面上）
                 try:
                     from backend import setup_hint as _setup_hint
@@ -96,6 +67,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 hero = gr.HTML(HERO_HTML, visible=False,
                                elem_classes="hero-block")
 
+                gr.HTML('<div class="conversation-heading"><div><span class="live-dot"></span><strong>创作对话</strong><small>说说你想做什么</small></div><span>本地工作区</span></div>')
                 chatbot = gr.Chatbot(
                     label="",
                     # 显式声明元组格式：不写的话 Gradio 每启动一次就警告一遍
@@ -158,57 +130,58 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 #   现在四个档位直接点，写进 state.quality（生图）和
                 #   state.auto_params.quality_3d（建模）两个位置 —— 它们本来
                 #   分别被 conversation 的两条路径读。
-                with gr.Row(elem_classes="quality-bar"):
-                    quality_radio = gr.Radio(
-                        choices=["快速", "标准", "高质量", "极致"],
-                        value=initial.get("quality") or "高质量",
-                        label="生成质量",
-                        show_label=True,
-                        container=False,
-                        elem_id="quality_radio",
-                    )
+                with gr.Accordion("生成设置 · 模型与质量", open=False, elem_classes="generation-settings"):
+                    with gr.Row(elem_classes="quality-bar"):
+                        quality_radio = gr.Radio(
+                            choices=["快速", "标准", "高质量", "极致"],
+                            value=initial.get("quality") or "高质量",
+                            label="生成质量",
+                            show_label=True,
+                            container=False,
+                            elem_id="quality_radio",
+                        )
 
-                # ★ 2026-11-15：模型切换。config 里有 5 个出图 + 5 个建模模型，
-                #   但之前只能改 config.json —— 界面上完全没有入口。
-                #   现在两个下拉直接从 config 拿候选，选了就写进 state，
-                #   conversation 里的 _pick_image_model / td_key 优先读 state。
-                _img_choices, _3d_choices = [], []
-                _img_def, _3d_def = "", ""
-                try:
-                    from backend.model_info import display_name
-                    _c = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
-                    for _k, _v in ((_c.get("models") or {}).get("image") or {}).items():
-                        _img_choices.append((display_name(_k, _v), _k))
-                    for _k, _v in ((_c.get("models") or {}).get("3d") or {}).items():
-                        _3d_choices.append((display_name(_k, _v), _k))
-                    _img_def = ((_c.get("stages") or {}).get("image") or {}).get("default_model", "")
-                    _3d_def = ((_c.get("stages") or {}).get("3d") or {}).get("default_model", "")
-                    # 2026-11-28：模型管理里"设为默认"写 models.active，启动优先用它
-                    _act = (_c.get("models") or {}).get("active") or {}
-                    if _act.get("image"):
-                        _img_def = _act["image"]
-                    if _act.get("3d"):
-                        _3d_def = _act["3d"]
-                except Exception:
-                    pass
+                    # ★ 2026-11-15：模型切换。config 里有 5 个出图 + 5 个建模模型，
+                    #   但之前只能改 config.json —— 界面上完全没有入口。
+                    #   现在两个下拉直接从 config 拿候选，选了就写进 state，
+                    #   conversation 里的 _pick_image_model / td_key 优先读 state。
+                    _img_choices, _3d_choices = [], []
+                    _img_def, _3d_def = "", ""
+                    try:
+                        from backend.model_info import display_name
+                        _c = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+                        for _k, _v in ((_c.get("models") or {}).get("image") or {}).items():
+                            _img_choices.append((display_name(_k, _v), _k))
+                        for _k, _v in ((_c.get("models") or {}).get("3d") or {}).items():
+                            _3d_choices.append((display_name(_k, _v), _k))
+                        _img_def = ((_c.get("stages") or {}).get("image") or {}).get("default_model", "")
+                        _3d_def = ((_c.get("stages") or {}).get("3d") or {}).get("default_model", "")
+                        # 2026-11-28：模型管理里"设为默认"写 models.active，启动优先用它
+                        _act = (_c.get("models") or {}).get("active") or {}
+                        if _act.get("image"):
+                            _img_def = _act["image"]
+                        if _act.get("3d"):
+                            _3d_def = _act["3d"]
+                    except Exception:
+                        pass
 
-                # ★ 2026-11-15：本机实测校准按钮。
-                #   出厂包不带任何耗时样本，每台机器要跑一次自己的。
-                #   装完 setup/Studio 会自动测对话；这里的按钮是给"想重新测"用的
-                #   （换了显卡、换了权重、或觉得数字不对时点一下）。
-                with gr.Row(elem_classes="calib-bar"):
-                    btn_calib = gr.Button("📏 校准本机耗时", variant="secondary",
-                                          size="sm", elem_id="btn_calib")
+                    # ★ 2026-11-15：本机实测校准按钮。
+                    #   出厂包不带任何耗时样本，每台机器要跑一次自己的。
+                    #   装完 setup/Studio 会自动测对话；这里的按钮是给"想重新测"用的
+                    #   （换了显卡、换了权重、或觉得数字不对时点一下）。
+                    with gr.Row(elem_classes="calib-bar"):
+                        btn_calib = gr.Button("📏 校准本机耗时", variant="secondary",
+                                              size="sm", elem_id="btn_calib")
 
-                with gr.Row(elem_classes="model-bar"):
-                    img_model_dd = gr.Dropdown(
-                        choices=_img_choices, value=initial.get("image_model") or _img_def or None,
-                        label="出图模型", show_label=True, container=True,
-                        elem_id="img_model_dd", scale=1)
-                    model_3d_dd = gr.Dropdown(
-                        choices=_3d_choices, value=initial.get("model_3d") or _3d_def or None,
-                        label="建模模型", show_label=True, container=True,
-                        elem_id="model_3d_dd", scale=1)
+                    with gr.Row(elem_classes="model-bar"):
+                        img_model_dd = gr.Dropdown(
+                            choices=_img_choices, value=initial.get("image_model") or _img_def or None,
+                            label="出图模型", show_label=True, container=True,
+                            elem_id="img_model_dd", scale=1)
+                        model_3d_dd = gr.Dropdown(
+                            choices=_3d_choices, value=initial.get("model_3d") or _3d_def or None,
+                            label="建模模型", show_label=True, container=True,
+                            elem_id="model_3d_dd", scale=1)
 
                 # 环形进度条（长步骤的实测估算）。空闲时是一块留白，不占视觉。
                 progress = gr.HTML(ring_html(""), elem_id="progress_ring")
@@ -226,8 +199,39 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 # 绝不能用常驻 1 秒一跳 —— Gradio 会为每个事件显示"处理中"，界面看着一直在弹 ✗
                 auto_timer = gr.Timer(value=float(conv.autopilot_cfg()["delay_sec"]), active=False)
 
+            # 对话区（宽，占主视觉）
+            # 左列：产物库（常驻）。所有能力产物自动入库，点「打开」直接进查看器
+            with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
+                gr.HTML('<div class="panel-heading"><div><span class="panel-kicker">LIBRARY</span><h2>作品库</h2></div><span class="panel-glyph">◇</span></div>')
+                asset_side = gr.HTML(asset_ui.sidebar_html(), elem_id="asset_side")
+                asset_pick = gr.Dropdown(choices=asset_ui.choices(), value=None,
+                                         label="选择产物", show_label=True,
+                                         container=True, elem_id="asset_pick")
+                with gr.Row(elem_classes="asset-actions"):
+                    asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
+                    asset_open = gr.Button("打开选中", size="sm", variant="secondary",
+                                           elem_id="asset_open")
+                asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
+                                         elem_id="asset_preview")
+                with gr.Accordion("产物操作与管理", open=False, elem_classes="asset-tools"):
+                    gr.Markdown("选择产物后，可复制文件、引用或修改。", elem_classes="asset-help")
+                    asset_path = gr.Textbox(label="产物路径", interactive=False, visible=True,
+                                            elem_id="asset_path", value="")
+                    asset_copy_file = gr.Button("复制文件 · Ctrl+Shift+C", size="sm", elem_id="asset_copy_file")
+                    asset_copy = gr.Button("复制路径", size="sm", elem_id="asset_copy")
+                    gr.HTML('<div id="asset_copy_status" role="status" aria-live="polite"></div>')
+                    asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="例如：保留主体，把杯身改成蓝色",
+                                                        lines=2, elem_id="asset_revision_prompt")
+                    with gr.Row(elem_classes="asset-actions"):
+                        asset_ref = gr.Button("引用", size="sm", variant="secondary", elem_id="asset_ref")
+                        asset_rev = gr.Button("改一版", size="sm", variant="secondary", elem_id="asset_rev")
+                    with gr.Accordion("删除产物", open=False):
+                        asset_confirm = gr.Checkbox(label="确认永久删除所选产物文件", value=False)
+                        asset_del = gr.Button("删除所选产物", size="sm", variant="stop", elem_id="asset_del")
+                asset_msg = gr.Markdown("", elem_id="asset_msg")
             # 侧边栏（窄）
             with gr.Column(scale=3, min_width=260, elem_classes="side-col", elem_id="workspace_details"):
+                gr.HTML('<div class="panel-heading"><div><span class="panel-kicker">PROJECT</span><h2>项目详情</h2></div><span class="panel-glyph">◈</span></div>')
                 sidebar = gr.HTML(build_sidebar(initial), elem_id="sidebar")
 
                 # ── 模型管理（2026-11-28）：单独下载 / 切换默认 / 删除 ──
