@@ -225,8 +225,17 @@ def send(node: str, kind: str, payload: dict) -> dict:
 
 
 def inbox(since: int, wait: int = 0) -> dict:
+    """读消息。长轮询超时/网络抖动一律返回空结果 —— 别让调用方（loop）崩掉。
+
+    ★ 2026-12-04 现场：`loop` 每轮长轮询 20 秒，超时抛 TimeoutError 没被捕获，
+      整个循环 exit 1，机器人"自己死了"。这里把超时消化成"这一轮没消息"。
+    """
     q = urllib.parse.urlencode({"room": ROOM, "since": since, "wait": wait})
-    return _request(f"/api/relay?{q}")
+    try:
+        return _request(f"/api/relay?{q}")
+    except (TimeoutError, socket.timeout, OSError, urllib.error.URLError) as exc:
+        say(f"  （本轮长轮询没读到消息：{type(exc).__name__}）")
+        return {"room": ROOM, "cursor": since, "messages": []}
 
 
 def upload(name: str, data: bytes) -> dict:
@@ -373,7 +382,12 @@ def cmd_loop(args) -> int:
         deadline = time.time() + args.wait_minutes * 60
         acted = False
         while time.time() < deadline:
-            res = inbox(load_cursor(), wait=20)
+            try:
+                res = inbox(load_cursor(), wait=20)
+            except Exception as exc:          # 兜底：任何读信异常都不该结束循环
+                say(f"（读信失败，稍后重试：{type(exc).__name__}: {exc}）")
+                time.sleep(max(10, args.interval))
+                continue
             for msg in res.get("messages") or []:
                 save_cursor(int(msg.get("id") or 0))
                 kind = msg.get("kind")

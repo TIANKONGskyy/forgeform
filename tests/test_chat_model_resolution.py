@@ -154,6 +154,30 @@ def test_404_failure_maps_to_clear_message(monkeypatch):
     assert describer._call_ollama("hi") == describer.NO_MODEL_MSG
 
 
+def test_empty_body_skips_uninstalled_fallback_and_says_why(monkeypatch, capsys):
+    """现场：主模型空正文 + 回退模型没装 → 最终返回空串，界面只有一条空消息。"""
+    _reset(monkeypatch, ["qwen3.5:2b-q4_K_M"])
+    monkeypatch.setattr(describer, "LLM_CFG", {"fallback_model": "gpt-oss:20b",
+                                               "default_num_predict": 1200,
+                                               "temperature": 0.4, "models": {}})
+    calls = []
+
+    def empty(*args, **kwargs):
+        calls.append(args)
+        return ""
+
+    monkeypatch.setattr(describer, "_generate_once", empty)
+    out = describer._call_ollama("hi")
+    assert out and "没有返回正文" in out          # 不再是空串
+    assert len(calls) == 2                        # 主调用 + 安全档，不试没装的 fallback
+    assert any("本机没装" in line for line in capsys.readouterr().out.splitlines())
+
+
+def test_failure_text_404_maps_to_no_model(monkeypatch):
+    import urllib.error
+    assert describer._failure_text(urllib.error.HTTPError("u", 404, "Not Found", {}, None)) == describer.NO_MODEL_MSG
+
+
 def test_image_failure_reply_keeps_actionable_reason():
     from backend.conversation import _image_fail_reply
     msg = _image_fail_reply(

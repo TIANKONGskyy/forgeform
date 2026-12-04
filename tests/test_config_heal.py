@@ -100,6 +100,57 @@ def test_strata_pointing_at_ollama_is_normalised(tmp_path, monkeypatch):
     assert any("指向 Ollama" in c for c in changes)
 
 
+def test_fallback_model_is_replaced_when_not_installed(tmp_path, monkeypatch):
+    """现场直接原因：fallback 指向没装的 gpt-oss:20b → 主模型一空就 404 → 空回复。"""
+    _stub_installed(monkeypatch)
+    monkeypatch.setattr(config_heal, "ollama_models", lambda timeout=2.0: ["qwen3.5:2b-q4_K_M"])
+    monkeypatch.setattr(config_heal, "endpoint_alive", lambda url: True)
+    monkeypatch.setattr(config_heal, "model_info", lambda name, timeout=2.5: {"params_b": 2.0})
+    cfg = _base()
+    cfg["models"]["llm"]["fallback_model"] = "gpt-oss:20b"
+    changes = config_heal.heal(_write(tmp_path, cfg))
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert saved["models"]["llm"]["fallback_model"] == "qwen3.5:2b-q4_K_M"
+    assert any("fallback_model" in c for c in changes)
+
+
+def test_missing_model_entry_gets_default_params(tmp_path, monkeypatch):
+    _stub_installed(monkeypatch)
+    monkeypatch.setattr(config_heal, "ollama_models", lambda timeout=2.0: ["qwen3.5:2b-q4_K_M"])
+    monkeypatch.setattr(config_heal, "endpoint_alive", lambda url: True)
+    monkeypatch.setattr(config_heal, "model_info", lambda name, timeout=2.5: {"params_b": 2.0})
+    cfg = _base()
+    config_heal.heal(_write(tmp_path, cfg))
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    entry = saved["models"]["llm"]["models"]["qwen3.5:2b-q4_K_M"]
+    assert entry["num_predict"] >= 1024 and entry["num_ctx"] >= 4096
+
+
+def test_think_forced_off_for_small_model(tmp_path, monkeypatch):
+    _stub_installed(monkeypatch)
+    monkeypatch.setattr(config_heal, "ollama_models", lambda timeout=2.0: ["qwen3.5:2b-q4_K_M"])
+    monkeypatch.setattr(config_heal, "endpoint_alive", lambda url: True)
+    monkeypatch.setattr(config_heal, "model_info", lambda name, timeout=2.5: {"params_b": 1.9})
+    cfg = _base()
+    cfg["models"]["llm"]["think"] = "low"
+    changes = config_heal.heal(_write(tmp_path, cfg))
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert saved["models"]["llm"]["think"] is False
+    assert any("think" in c for c in changes)
+
+
+def test_think_kept_for_big_model(tmp_path, monkeypatch):
+    _stub_installed(monkeypatch)
+    monkeypatch.setattr(config_heal, "ollama_models", lambda timeout=2.0: ["qwen3.5:27b-q4_K_M"])
+    monkeypatch.setattr(config_heal, "endpoint_alive", lambda url: True)
+    monkeypatch.setattr(config_heal, "model_info", lambda name, timeout=2.5: {"params_b": 27.0, "thinking": True})
+    cfg = _base()
+    cfg["models"]["llm"].update({"default_model": "qwen3.5:27b-q4_K_M", "think": "low"})
+    config_heal.heal(_write(tmp_path, cfg))
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert saved["models"]["llm"]["think"] == "low"
+
+
 def test_embedding_models_are_not_chosen(monkeypatch):
     picked = config_heal._pick_chat_model(["nomic-embed-text"], "qwen3.8:latest")
     assert picked == ""

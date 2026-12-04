@@ -111,7 +111,30 @@ Get-ChildItem $env:LOCALAPPDATA\ForgeFormDiagnostics\*.json |
 - 任何一步失败：把命令、退出码、最后 20 行输出写进 --note 再上报，等人处理。
 ```
 
-## 七、已知边界
+## 七、开机自启（笔记本侧，可选）
+
+循环和铸想都要手动拉起的话，重启后全停。用任务计划程序挂两条即可（不需要管理员）：
+
+```powershell
+$root = "$env:USERPROFILE\ForgeForm"
+$pyw  = "$root\.venv\Scripts\pythonw.exe"
+# 1) 信箱循环，登录即起
+schtasks /Create /TN "ForgeForm-Relay-Loop" /SC ONLOGON /RL LIMITED /F `
+  /TR "`"$pyw`" `"$root\tools\relay.py`" loop --node laptop --interval 120"
+
+# 2) 铸想本体（可选）：登录后 30 秒再起，避开开机高峰
+schtasks /Create /TN "ForgeForm-App" /SC ONLOGON /RL LIMITED /F /DELAY 0000:30 `
+  /TR "`"$root\启动.bat`""
+```
+
+查看/删除：
+
+```powershell
+schtasks /Query /TN "ForgeForm-Relay-Loop" /FO LIST
+schtasks /Delete /TN "ForgeForm-Relay-Loop" /F
+```
+
+## 八、已知边界
 
 - Cloudflare 隧道单请求约 100 秒上限，所以长轮询只有 20 秒、附件上限 32 MB；
 - 站点 `/v1/diagnostics` 只转发到**本机** 18761 接收器，接收器没起时返回 503（不是 401）；

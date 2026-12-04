@@ -307,20 +307,29 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
     except Exception as e:
         print(f"[DSH] 安全档重试失败: {e}")
 
-    # 3) 仍空 → 回退模型
+    # 3) 仍空 → 回退模型（只回退到**本机真装了**的，否则白白 404 一次再等超时）
     fb = LLM_CFG.get("fallback_model")
     if fb and fb != OLLAMA_MODEL:
-        try:
-            fp = _profile(fb)
-            out = _generate_once(prompt, fb, fp["think"], fp["num_predict"],
-                                 fp["temperature"], timeout, json_mode=json_mode, json_schema=json_schema)
-            if out:
-                print(f"[DSH] ⚠️ {OLLAMA_MODEL} 仍无正文，已回退 {fb}")
-                return out
-        except Exception as e:
-            print(f"[DSH] 回退模型 {fb} 失败: {e}")
+        have = {_norm_model(m) for m in installed_models()}
+        if have and _norm_model(fb) not in have:
+            print(f"[DSH] 回退模型 {fb} 本机没装，跳过（避免 404 空等）")
+        else:
+            try:
+                fp = _profile(fb)
+                out = _generate_once(prompt, fb, fp["think"], fp["num_predict"],
+                                     fp["temperature"], timeout, json_mode=json_mode,
+                                     json_schema=json_schema)
+                if out:
+                    print(f"[DSH] ⚠️ {OLLAMA_MODEL} 仍无正文，已回退 {fb}")
+                    return out
+            except Exception as e:
+                print(f"[DSH] 回退模型 {fb} 失败: {e}")
 
-    return ""
+    # ★ 2026-12-04：别再返回空串。现场（2B 模型 + think=low）三次对话都拿到 ""，
+    #   上层只能显示一条空消息；给一句人能看懂的原因，至少知道该换模型还是重说。
+    print(f"[DSH] {OLLAMA_MODEL} 无正文（可能思考过程吃掉了 num_predict 预算）")
+    return ("[对话模型没有返回正文：它可能把预算都花在思考上了。"
+            "再说一次，或在「安装与环境」里换一个更大的对话模型]")
 
 
 # ── 生图提示词：扩写 + 英译（2026-09-22）────────────────────────────

@@ -68,6 +68,41 @@ def _pick_chat_model(installed: list[str], current: str) -> str:
     return (same or usable)[0]
 
 
+def model_info(name: str, timeout: float = 2.5) -> dict:
+    """`POST /api/show` → {params_b, thinking}；拿不到给空 dict（不要瞎猜）。"""
+    if not name:
+        return {}
+    try:
+        import urllib.request
+        body = json.dumps({"model": name, "name": name}).encode("utf-8")
+        req = urllib.request.Request(f"{OLLAMA_URL}/api/show", data=body,
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8", "ignore"))
+    except Exception:
+        return {}
+    out: dict = {}
+    size = str(((data.get("details") or {}).get("parameter_size")) or "").strip()
+    if size.endswith("B"):
+        try:
+            out["params_b"] = float(size[:-1])
+        except ValueError:
+            pass
+    caps = data.get("capabilities")
+    if isinstance(caps, list):
+        out["thinking"] = any("think" in str(c).lower() for c in caps)
+    return out
+
+
+def _small_or_no_thinking(name: str) -> bool:
+    """小于 7B 或明确不支持 thinking → 别开着 think（2B 上会只吐思考、正文为空）。"""
+    info = model_info(name)
+    if info.get("thinking") is False:
+        return True
+    params = info.get("params_b")
+    return isinstance(params, float) and params < 7
+
+
 def _url_port(url: str) -> int:
     try:
         return int(urlsplit(url or "").port or 0)
@@ -114,6 +149,31 @@ def heal(config_path: Path) -> list[str]:
                 str(llm.get("fallback_model")).strip() == cur_llm:
             llm["fallback_model"] = pick
         changed.append(f"llm.default_model: {cur_llm or '未设置'} → {pick}")
+
+    # ── 2026-12-04 现场：回退模型没装 = 主模型一失手就 404，最终返回空回复 ──
+    have = {m.strip().lower() for m in installed}
+    default_llm = str(llm.get("default_model") or "").strip()
+    fb_now = str(llm.get("fallback_model") or "").strip()
+    if have and default_llm and (not fb_now or fb_now.lower() not in have):
+        llm["fallback_model"] = default_llm
+        changed.append(f"llm.fallback_model: {fb_now or '未设置'} → {default_llm}")
+
+    # ── 每个模型自己的参数条目：缺了就补（否则 num_predict/温度/上下文全是代码兜底）──
+    models_map = llm.setdefault("models", {})
+    for name in {default_llm, str(llm.get("fallback_model") or "").strip()}:
+        if not name or name in models_map:
+            continue
+        models_map[name] = {"num_predict": 1200, "temperature": 0.4, "num_ctx": 4096}
+        changed.append(f"llm.models[{name}]: 补默认参数")
+
+    # ── think：2B 级模型开着 think 会只吐思考、正文为空（实测 21–25 s 且空回复）──
+    if default_llm and llm.get("think"):
+        if _small_or_no_thinking(default_llm):
+            llm["think"] = False
+            entry = models_map.get(default_llm)
+            if isinstance(entry, dict) and entry.get("think"):
+                entry["think"] = False
+            changed.append(f"llm.think: {llm.get('think') if llm.get('think') else 'false'} → false（小模型/不支持 thinking）")
 
     # ── Agent provider 指向本机没起的服务 → 换成 ollama（只在 Ollama 有模型时）──
     agent = cfg.setdefault("agent", {})
