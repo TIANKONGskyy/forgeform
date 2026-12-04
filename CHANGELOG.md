@@ -2,6 +2,23 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.47.9 — verify 分进程 + 连续换档不再"内存不足"
+
+笔记本 #41 报了 verify 的另外三个坑，加上一个影响点 UI 的内存问题，一起修：
+
+- **verify 不再默认走 flux**：`generate_images` 以前没传 `model_key`，默认值是 `flux` →
+  去连 HuggingFace → 每档白等 170 s。现在模型名取
+  `config.json → stages.image.default_model`（可用 `--image-model` 覆盖）。
+- **每档一个子进程**：同一进程连跑四档时，上一档卸载后 RSS 不还、后几档被内存门槛挡掉。
+  现在 verify 为每个档位（和 3D）各起一个子进程（`relay.py _quality` / `_mesh`），
+  崩溃/超时只影响那一档。
+- **上报不再丢结果**：先写 `outputs/verify/<时间>/verify.json` + 图片，再上传；
+  上传失败重试 3 次，仍失败则退回非 0 并打印本地路径（笔记本实测过一次上报超时丢光数据）。
+- **连续换档的内存门槛**（`backend/backends/direct.py`）：`purge()` 增加 Windows 工作集裁剪
+  （`SetProcessWorkingSetSize(-1,-1)`）——以前 gc + empty_cache 之后 RSS 仍高 1.5–2 GB；
+  加载前内存不够时先清理再等最多 8 秒重测，不再一句话报死。
+- zip 内图片按序号命名，避免同名覆盖。
+
 ## v3.47.8 — verify 修 sys.path 与"空结果当成功"
 
 笔记本实测（#36）：`python tools\relay.py verify` 三项全在 import 阶段崩

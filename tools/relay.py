@@ -404,66 +404,55 @@ def cmd_verify(args) -> int:
     except Exception as exc:
         result["chat_error"] = f"{type(exc).__name__}: {exc}"
 
-    # ── 出图（按档位）──
-    pipe = None
-    try:
-        from backend.pipeline import Pipeline
-        pipe = Pipeline(str(ROOT / "config.json"))
-        for quality in (args.qualities or ["快速", "标准"]):
-            started = time.time()
-            item: dict = {"quality": quality}
-            try:
-                res = pipe.generate_images("a wooden duck figurine on a clean white background",
-                                          count=1, quality_name=quality, resolution="512×512",
-                                          seed=args.seed, skip_cache=True)
-                ok = bool(res and res[0].success and res[0].output_path
-                          and Path(res[0].output_path).is_file())
-                item.update({"seconds": round(time.time() - started, 2), "success": ok})
-                if ok:
-                    meta = res[0].metadata or {}
-                    item.update({k: meta.get(k) for k in
-                                 ("model", "steps", "guidance_scale", "scheduler", "resolution")})
-                    path = Path(res[0].output_path)
-                    item["kb"] = path.stat().st_size // 1024
-                    item["file"] = f"{quality}_{path.name}"
-                    files.append(path)
-                else:
-                    item["error"] = (getattr(res[0], "error", "") if res else "没有结果")
-            except Exception as exc:
-                item.update({"success": False, "error": f"{type(exc).__name__}: {exc}"})
-            result["image"][quality] = item
-            say(f"  出图 {quality}: {item.get('success')} {item.get('seconds')}s "
-                f"CFG={item.get('guidance_scale')} scheduler={item.get('scheduler')}")
+    # ── 出图（按档位，每档一个子进程）──
+    # ★ 2026-12-04（笔记本 #41）：同一进程里连跑四档时，第一档卸载后 RSS 不会立刻
+    #   还回去（差 1.5–2 GB），后面几档全被"空闲内存不足"挡掉；另外没传 model_key
+    #   时 pipeline 默认走 flux → 去连 HuggingFace → 每档白等 170 s。
+    #   所以：模型名从 config 读，每档单开子进程 —— 内存隔离 + 崩了不影响下一档。
+    model_key = args.image_model or ((((info.get("config") or {}).get("image_model")) or ""))
+    for quality in (args.qualities or ["快速", "标准"]):
+        argv = ["_quality", "--quality", quality, "--seed", str(args.seed)]
+        if model_key:
+            argv += ["--model", model_key]
+        item, err = _spawn_json(argv, timeout=args.quality_timeout)
+        if item is None:
+            item = {"quality": quality, "success": False, "error": err}
+        item["quality"] = quality
+        result["image"][quality] = item
+        if item.get("success") and item.get("path"):
+            files.append(Path(item["path"]))
+        say(f"  出图 {quality}: {item.get('success')} {item.get('seconds')}s "
+            f"CFG={item.get('guidance_scale')} scheduler={item.get('scheduler')}"
+            + (f" ⚠️ {item.get('error')}" if not item.get("success") else ""))
 
-        # ── 可选 3D ──
-        if args.with_3d and files:
-            started = time.time()
-            model_3d = ((pipe.config.get("stages") or {}).get("3d") or {}).get("default_model") or ""
+    # ── 可选 3D（同样隔离）──
+    if args.with_3d and files:
+        seed_image = str(files[-1])
+        argv = ["_mesh", "--image", seed_image, "--quality", "快速"]
+        if args.mesh_model:
+            argv += ["--model", args.mesh_model]
+        entry, err = _spawn_json(argv, timeout=args.mesh_timeout)
+        result["model_3d"] = entry if entry is not None else {"success": False, "error": err}
+        if entry and entry.get("path"):
+            files.append(Path(entry["path"]))
+        say(f"  建模: {result['model_3d'].get('success')} "
+            f"{result['model_3d'].get('seconds')}s")
+
+    # ── 先落盘再上传：上报超时不能把结果弄丢（笔记本 #41 bug 4）──
+    local_dir = ROOT / "outputs" / "verify" / time.strftime("%Y%m%d-%H%M%S")
+    try:
+        local_dir.mkdir(parents=True, exist_ok=True)
+        (local_dir / "verify.json").write_text(json.dumps(result, ensure_ascii=False, indent=2),
+                                               encoding="utf-8")
+        for path in files:
             try:
-                got = pipe.generate_3d(image_path=str(files[-1]), model_key=model_3d,
-                                       quality_name="快速")
-                ok = bool(getattr(got, "success", False) and getattr(got, "output_path", ""))
-                entry = {"model": model_3d, "seconds": round(time.time() - started, 2),
-                         "success": ok}
-                if ok:
-                    path = Path(got.output_path)
-                    entry.update({"file": path.name, "kb": path.stat().st_size // 1024})
-                    files.append(path)
-                else:
-                    entry["error"] = str(getattr(got, "error", "没有结果"))[:300]
-                result["model_3d"] = entry
-                say(f"  建模 {model_3d}: {ok} {entry['seconds']}s")
-            except Exception as exc:
-                result["model_3d"] = {"model": model_3d, "success": False,
-                                      "error": f"{type(exc).__name__}: {exc}"}
-    except Exception as exc:
-        result["image_error"] = f"{type(exc).__name__}: {exc}"
-    finally:
-        try:
-            if pipe is not None:
-                pipe.close()
-        except Exception:
-            pass
+                if path.is_file():
+                    shutil.copy2(path, local_dir / path.name)
+            except OSError:
+                pass
+        say(f"  本地留档：{local_dir}")
+    except OSError as exc:
+        say(f"  ⚠️ 本地留档失败（不影响上传）：{exc}")
 
     # ── 打包上传 ──
     chat_ok = any(not c["blank"] for c in result["chat"])
@@ -476,17 +465,31 @@ def cmd_verify(args) -> int:
         for key in ("chat_error", "image_error"):
             if result.get(key):
                 say(f"  {key}: {result[key]}")
+        for quality, item in (result["image"] or {}).items():
+            if item.get("error"):
+                say(f"  出图 {quality}: {item['error']}")
         say(f"  版本 {info.get('version')} · 环境 {info.get('host')}")
         return 2
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("verify.json", json.dumps(result, ensure_ascii=False, indent=2))
-        for path in files:
+        for idx, path in enumerate(files):
             if path.is_file() and path.stat().st_size < 8 * 1024 * 1024:
-                z.write(path, f"images/{path.name}")
+                z.write(path, f"images/{idx:02d}_{path.name}")
     name = f"verify-{info.get('version') or 'unknown'}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
-    up = upload(name, buf.getvalue())
+    up, upload_err = None, ""
+    for attempt in (1, 2, 3):
+        try:
+            up = upload(name, buf.getvalue())
+            break
+        except Exception as exc:
+            upload_err = f"{type(exc).__name__}: {exc}"
+            say(f"  ⚠️ 上传失败（第 {attempt} 次）：{upload_err}")
+            time.sleep(3 * attempt)
+    if up is None:
+        say(f"❌ 上传失败，结果只在本机：{local_dir / 'verify.json'}")
+        return 2
     payload = {"type": "verify", "version": info.get("version"),
                "blob": up.get("name"), "bytes": up.get("size"),
                "ok": result["ok"], "gpu_temp_c": temp, "summary": result,
@@ -499,6 +502,107 @@ def cmd_verify(args) -> int:
         say(f"  ⚠️ 有失败项：对话空={blanks}，出图失败={failed}")
         return 2
     return 0
+
+
+def _spawn_json(argv_list: list[str], timeout: int) -> tuple[dict | None, str]:
+    """跑一个子命令，从 stdout 里取最后一行的 JSON。失败返回 (None, 原因)。
+
+    ★ 为什么 verify 要开子进程：同一个进程里连跑多个档位时，上一档卸载后 RSS
+      不会立刻还回去（笔记本实测差 1.5–2 GB），后几档会被内存门槛挡掉；
+      而且一档崩了（比如误连 HuggingFace 超时）会拖累剩下所有档。
+    """
+    exe = Path(__file__).resolve()
+    try:
+        proc = subprocess.run([sys.executable, "-u", str(exe), *argv_list],
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, cwd=str(ROOT))
+    except subprocess.TimeoutExpired:
+        return None, f"超时（>{timeout}s）"
+    for line in reversed((proc.stdout or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line), ""
+            except ValueError:
+                continue
+    tail = [(ln.strip()) for ln in ((proc.stderr or "") or (proc.stdout or "")).splitlines() if ln.strip()]
+    return None, f"exit={proc.returncode}; " + " | ".join(tail[-4:])[:400]
+
+
+_VERIFY_PROMPT = "a wooden duck figurine on a clean white background"
+
+
+def cmd_quality(args) -> int:
+    """内部命令：跑**一个**档位的出图，最后一行打 JSON（供 verify 的子进程调用）。"""
+    out: dict = {"quality": args.quality, "success": False}
+    started = time.time()
+    pipe = None
+    try:
+        from backend.pipeline import Pipeline
+        pipe = Pipeline(str(ROOT / "config.json"))
+        model = (args.model
+                 or (((pipe.config.get("stages") or {}).get("image") or {}).get("default_model") or ""))
+        out["model"] = model
+        if not model:
+            out["error"] = "config 里没有 stages.image.default_model，也没给 --model"
+        else:
+            res = pipe.generate_images(_VERIFY_PROMPT, count=1, quality_name=args.quality,
+                                       resolution="512×512", seed=args.seed,
+                                       skip_cache=True, model_key=model)
+            ok = bool(res and res[0].success and res[0].output_path
+                      and Path(res[0].output_path).is_file())
+            out["success"] = ok
+            if ok:
+                meta = res[0].metadata or {}
+                out.update({k: meta.get(k) for k in
+                            ("steps", "guidance_scale", "scheduler", "resolution")})
+                path = Path(res[0].output_path)
+                out.update({"path": str(path), "kb": path.stat().st_size // 1024})
+            else:
+                out["error"] = str(getattr(res[0], "error", "") if res else "没有结果")[:400]
+    except Exception as exc:
+        out["error"] = f"{type(exc).__name__}: {exc}"[:400]
+    finally:
+        try:
+            if pipe is not None:
+                pipe.close()
+        except Exception:
+            pass
+    out["seconds"] = round(time.time() - started, 2)
+    print(json.dumps(out, ensure_ascii=False), flush=True)
+    return 0 if out.get("success") else 2
+
+
+def cmd_mesh(args) -> int:
+    """内部命令：从一张图跑 3D，最后一行打 JSON。"""
+    out: dict = {"success": False}
+    started = time.time()
+    pipe = None
+    try:
+        from backend.pipeline import Pipeline
+        pipe = Pipeline(str(ROOT / "config.json"))
+        model = (args.model
+                 or (((pipe.config.get("stages") or {}).get("3d") or {}).get("default_model") or ""))
+        out["model"] = model
+        got = pipe.generate_3d(image_path=args.image, model_key=model, quality_name=args.quality)
+        ok = bool(getattr(got, "success", False) and getattr(got, "output_path", ""))
+        out["success"] = ok
+        if ok:
+            path = Path(got.output_path)
+            out.update({"path": str(path), "kb": path.stat().st_size // 1024})
+        else:
+            out["error"] = str(getattr(got, "error", "没有结果"))[:400]
+    except Exception as exc:
+        out["error"] = f"{type(exc).__name__}: {exc}"[:400]
+    finally:
+        try:
+            if pipe is not None:
+                pipe.close()
+        except Exception:
+            pass
+    out["seconds"] = round(time.time() - started, 2)
+    print(json.dumps(out, ensure_ascii=False), flush=True)
+    return 0 if out.get("success") else 2
 
 
 def cmd_fetch(args) -> int:
@@ -618,8 +722,24 @@ def main(argv=None) -> int:
     p.add_argument("--qualities", nargs="*", default=["快速", "标准"])
     p.add_argument("--seed", type=int, default=12345)
     p.add_argument("--with-3d", action="store_true")
+    p.add_argument("--image-model", default="", help="默认读 config 的 stages.image.default_model")
+    p.add_argument("--mesh-model", default="", help="默认读 config 的 stages.3d.default_model")
+    p.add_argument("--quality-timeout", type=int, default=900, help="单档出图子进程上限")
+    p.add_argument("--mesh-timeout", type=int, default=3600, help="3D 子进程上限")
     p.add_argument("--max-temp", type=float, default=85.0, help="GPU 到这个温度就不跑")
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("_quality", help="内部：跑一个档位出图，打印一行 JSON")
+    p.add_argument("--quality", required=True)
+    p.add_argument("--seed", type=int, default=12345)
+    p.add_argument("--model", default="")
+    p.set_defaults(func=cmd_quality)
+
+    p = sub.add_parser("_mesh", help="内部：从一张图跑 3D，打印一行 JSON")
+    p.add_argument("--image", required=True)
+    p.add_argument("--quality", default="快速")
+    p.add_argument("--model", default="")
+    p.set_defaults(func=cmd_mesh)
 
     p = sub.add_parser("fetch", help="下载附件")
     p.add_argument("--name", required=True)

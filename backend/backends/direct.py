@@ -170,8 +170,29 @@ def use_low_memory(config: dict) -> bool:
         return False
 
 
+def _trim_working_set() -> None:
+    """Windows：把本进程工作集压回去，让"卸了模型但 RSS 不降"能真的降下来。
+
+    ★ 2026-12-04（笔记本 #41）：同一进程连跑四档，第一档卸载后 RSS 仍高 1.5–2 GB，
+      后三档全被"空闲内存不足"挡掉。gc + empty_cache 只还 Python 对象和显存，
+      **进程堆占用的物理页不会自动还给系统**；SetProcessWorkingSetSize(-1,-1)
+      会触发一次工作集裁剪，把已释放的页交还，RSS 立刻下来。
+    """
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetCurrentProcess()
+        kernel32.SetProcessWorkingSetSize(ctypes.c_void_p(handle),
+                                          ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+    except Exception:
+        pass
+
+
 def purge(tag: str = "") -> None:
-    """把能放的全放掉：Python 垃圾 + CUDA 缓存。低内存机器上每阶段调用一次。"""
+    """把能放的全放掉：Python 垃圾 + CUDA 缓存 + Windows 工作集。低内存机器上每阶段调用一次。"""
     import gc
     gc.collect()
     try:
@@ -181,6 +202,7 @@ def purge(tag: str = "") -> None:
             torch.cuda.ipc_collect()
     except Exception:
         pass
+    _trim_working_set()
     if tag:
         print(f"[direct] 已回收内存/显存 {tag}", flush=True)
 
@@ -564,6 +586,15 @@ class DirectBackend:
         dec = choose_quant(quant_pref, est, free, allow_bnb=allow_bnb)
         import psutil
         ram_free = psutil.virtual_memory().available / (1024 ** 3)
+        if est and est * 1.2 > ram_free:
+            # ★ 2026-12-04（笔记本 #41）：上一档刚卸载时，系统"可用内存"要过几秒才刷新，
+            #   直接报错会把连续换档误判成内存不足。先清一次 + 等最多 8 秒再看。
+            purge("（加载前清理）")
+            for _ in range(8):
+                time.sleep(1)
+                ram_free = psutil.virtual_memory().available / (1024 ** 3)
+                if est * 1.2 <= ram_free:
+                    break
         if est and est * 1.2 > ram_free:
             raise RuntimeError(f"加载需要约 {est * 1.2:.1f} GB 空闲内存，目前 {ram_free:.1f} GB。请关闭其他应用或选择更小的预量化模型。")
         if offload:                       # 插件显式写了就听插件的

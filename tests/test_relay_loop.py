@@ -43,37 +43,36 @@ def test_version_tuple_orders_correctly():
 
 
 # ── verify 命令（标准验证套件）────────────────────────────────────────
-def _prepare_verify(monkeypatch, tmp_path, temp="60", image_ok=True):
-    from types import SimpleNamespace
-    import backend.pipeline as pipeline_mod
+def _prepare_verify(monkeypatch, tmp_path, temp="60", image_ok=True, mesh_ok=True):
     from backend import describer
 
     png = tmp_path / "img.png"; png.write_bytes(b"x" * 2048)
     glb = tmp_path / "m.glb"; glb.write_bytes(b"y" * 4096)
+    seen = []
 
-    class FakePipe:
-        config = {"stages": {"3d": {"default_model": "hunyuan_mini"}}}
+    def fake_spawn(argv_list, timeout):
+        """替代真实子进程：记录参数，按子命令返回固定结果。"""
+        seen.append(list(argv_list))
+        if argv_list and argv_list[0] == "_quality":
+            quality = argv_list[argv_list.index("--quality") + 1]
+            if not image_ok:
+                return None, "exit=2; ComfyUI 没在运行"
+            return {"quality": quality, "success": True, "seconds": 9.1,
+                    "guidance_scale": 6.0, "scheduler": "DPMSolverMultistepScheduler",
+                    "steps": 12, "model": "sd15", "path": str(png), "kb": 2}, ""
+        if argv_list and argv_list[0] == "_mesh":
+            if not mesh_ok:
+                return None, "exit=2; 建模失败"
+            return {"success": True, "seconds": 36.8, "model": "hunyuan_mini",
+                    "path": str(glb), "kb": 4}, ""
+        return None, "unknown"
 
-        def __init__(self, *a, **k):
-            pass
-
-        def generate_images(self, *a, **k):
-            meta = {"guidance_scale": 6.0, "scheduler": "DPMScheduler", "steps": 12,
-                    "model": "sd15", "resolution": "512x512"}
-            return [SimpleNamespace(success=image_ok,
-                                    output_path=str(png) if image_ok else "",
-                                    metadata=meta, error="" if image_ok else "boom")]
-
-        def generate_3d(self, **k):
-            return SimpleNamespace(success=True, output_path=str(glb))
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(pipeline_mod, "Pipeline", FakePipe)
+    monkeypatch.setattr(relay, "_spawn_json", fake_spawn)
     monkeypatch.setattr(describer, "_call_ollama", lambda *a, **k: "我能帮你出一张图和建模")
-    monkeypatch.setattr(relay, "collect", lambda: {"version": "3.47.6", "config": {"backend_mode": "direct"},
-                                                   "ollama_models": ["qwen3.5:2b"]})
+    monkeypatch.setattr(relay, "collect", lambda: {
+        "version": "3.47.6",
+        "config": {"backend_mode": "direct", "image_model": "sd15"},
+        "ollama_models": ["qwen3.5:2b"]})
     monkeypatch.setattr(relay, "_sh", lambda *a, **k: temp)
     monkeypatch.setattr(relay, "upload", lambda name, data: {"name": name, "size": len(data)})
     sent = {}
@@ -82,11 +81,14 @@ def _prepare_verify(monkeypatch, tmp_path, temp="60", image_ok=True):
         return {"message": {"id": 9}}
     monkeypatch.setattr(relay, "send", fake_send)
     monkeypatch.setattr(relay, "_require_token", lambda: None)
-    return sent
+    # 本地留档写到 tmp，别污染仓库
+    monkeypatch.setattr(relay, "ROOT", tmp_path)
+    (tmp_path / "outputs").mkdir(exist_ok=True)
+    return sent, seen
 
 
 def test_verify_collects_chat_image_and_uploads(monkeypatch, tmp_path, capsys):
-    sent = _prepare_verify(monkeypatch, tmp_path)
+    sent, seen = _prepare_verify(monkeypatch, tmp_path)
     assert relay.main(["verify", "--chat-times", "1", "--qualities", "快速"]) == 0
     assert sent["kind"] == "verify"
     summary = sent["payload"]["summary"]
@@ -95,25 +97,61 @@ def test_verify_collects_chat_image_and_uploads(monkeypatch, tmp_path, capsys):
     assert summary["image"]["快速"]["success"] is True
     assert summary["image"]["快速"]["guidance_scale"] == 6.0
     assert sent["payload"]["blob"].startswith("verify-3.47.6-")
+    # 每档一个子进程，且把 config 里的模型名传下去（否则默认走 flux）
+    assert seen and seen[0][0] == "_quality"
+    assert "--model" in seen[0] and seen[0][seen[0].index("--model") + 1] == "sd15"
+
+
+def test_verify_runs_one_subprocess_per_quality(monkeypatch, tmp_path):
+    sent, seen = _prepare_verify(monkeypatch, tmp_path)
+    assert relay.main(["verify", "--chat-times", "1",
+                       "--qualities", "快速", "标准", "高质量", "极致"]) == 0
+    qualities = [c[c.index("--quality") + 1] for c in seen if c[0] == "_quality"]
+    assert qualities == ["快速", "标准", "高质量", "极致"]
+    assert len(sent["payload"]["summary"]["image"]) == 4
 
 
 def test_verify_with_3d(monkeypatch, tmp_path):
-    sent = _prepare_verify(monkeypatch, tmp_path)
+    sent, seen = _prepare_verify(monkeypatch, tmp_path)
     assert relay.main(["verify", "--chat-times", "1", "--qualities", "标准", "--with-3d"]) == 0
     assert sent["payload"]["summary"]["model_3d"]["success"] is True
+    assert any(c[0] == "_mesh" for c in seen)
 
 
 def test_verify_refuses_when_gpu_hot(monkeypatch, tmp_path, capsys):
-    sent = _prepare_verify(monkeypatch, tmp_path, temp="91")
+    sent, _ = _prepare_verify(monkeypatch, tmp_path, temp="91")
     assert relay.main(["verify", "--chat-times", "1"]) == 2
     assert sent == {}
     assert "先不跑" in capsys.readouterr().out
 
 
 def test_verify_reports_image_failure(monkeypatch, tmp_path):
-    sent = _prepare_verify(monkeypatch, tmp_path, image_ok=False)
+    sent, _ = _prepare_verify(monkeypatch, tmp_path, image_ok=False)
     assert relay.main(["verify", "--chat-times", "1", "--qualities", "快速"]) == 2
     assert sent["payload"]["ok"] is False
+
+
+def test_verify_writes_local_copy_before_upload(monkeypatch, tmp_path):
+    sent, _ = _prepare_verify(monkeypatch, tmp_path)
+    assert relay.main(["verify", "--chat-times", "1", "--qualities", "快速"]) == 0
+    copies = list((tmp_path / "outputs" / "verify").glob("*/verify.json"))
+    assert copies, "结果必须先落盘（上传超时不能丢）"
+
+
+def test_verify_survives_upload_timeout(monkeypatch, tmp_path):
+    """上传超时：重试后仍失败 → 非 0 退出，但本地留档在。"""
+    sent, _ = _prepare_verify(monkeypatch, tmp_path)
+    attempts = {"n": 0}
+
+    def failing_upload(name, data):
+        attempts["n"] += 1
+        raise TimeoutError("read timed out")
+
+    monkeypatch.setattr(relay, "upload", failing_upload)
+    monkeypatch.setattr(relay.time, "sleep", lambda *_: None)
+    assert relay.main(["verify", "--chat-times", "1", "--qualities", "快速"]) == 2
+    assert attempts["n"] == 3
+    assert list((tmp_path / "outputs" / "verify").glob("*/verify.json"))
 
 
 def test_repo_root_is_importable_from_tools(monkeypatch):
@@ -133,13 +171,12 @@ def test_repo_root_is_importable_from_tools(monkeypatch):
 
 def test_verify_refuses_to_upload_when_nothing_ran(monkeypatch, tmp_path, capsys):
     """后端 import 崩掉时：不许上传空结果、不许 exit 0。"""
-    import backend.pipeline as pipeline_mod
     from backend import describer
 
     def boom(*a, **k):
         raise ImportError("No module named 'backend'")
 
-    monkeypatch.setattr(pipeline_mod, "Pipeline", boom)
+    monkeypatch.setattr(relay, "_spawn_json", lambda argv, timeout: (None, "exit=1; ImportError: backend"))
     monkeypatch.setattr(describer, "_call_ollama", boom)
     monkeypatch.setattr(relay, "collect", lambda: {"version": "3.47.8", "config": {},
                                                    "ollama_models": []})
@@ -148,6 +185,8 @@ def test_verify_refuses_to_upload_when_nothing_ran(monkeypatch, tmp_path, capsys
     monkeypatch.setattr(relay, "upload", lambda name, data: uploaded.append(name))
     monkeypatch.setattr(relay, "send", lambda *a, **k: {"message": {"id": 1}})
     monkeypatch.setattr(relay, "_require_token", lambda: None)
+    monkeypatch.setattr(relay, "ROOT", tmp_path)
+    (tmp_path / "outputs").mkdir(exist_ok=True)
     assert relay.main(["verify", "--chat-times", "1", "--qualities", "快速"]) == 2
     assert uploaded == []
     assert "拒绝上传空结果" in capsys.readouterr().out
