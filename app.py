@@ -275,8 +275,13 @@ THEME_JS = r"""() => {
   }
 }"""
 
+# ── Agent \u901a\u9053\u7684\u754c\u9762\u53cd\u9988\uff082026-12-05 M2\uff09──────────────────────────
+# Agent\uff08\u6216\u6559\u7a0b\uff09\u505a\u4e8b\u65f6\uff1a\u76ee\u6807\u6309\u94ae\u547c\u5438\u63cf\u8fb9 + \u9876\u90e8\u6d6e\u5c42\u8bf4\u660e\uff1b
+
+
 # Keep the guidance client independent from the theme and clipboard handlers.
-THEME_JS = THEME_JS[:-1] + "\n" + (ROOT / "ui" / "agent_guidance.js").read_text(encoding="utf-8") + "\n}"
+THEME_JS = (THEME_JS[:-1] + "\n" + (ROOT / "ui" / "agent_guidance.js").read_text(encoding="utf-8")
+            + "\n" + (ROOT / "ui" / "agent_ui_feedback.js").read_text(encoding="utf-8") + "\n}")
 
 
 # Gradio 主题（字体/圆角/品牌色统一交给主题，CSS 只做细调）
@@ -673,12 +678,19 @@ def on_btn_refine(state: dict):
         _default_3d_model=_default_3d_model,
     ))
 
+def agent_dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
+                   progress=None, ctx=None):
+    """UI 与 Agent 的**唯一执行入口**（人侧传 actor="human"）。"""
+    from backend import agent_ui
+    return agent_ui.dispatch(action_id, args, actor=actor, progress=progress, ctx=ctx)
+
+
 def on_btn_generate(state: dict, progress=gr.Progress()):
     """薄封装 → ui/handlers_buttons.on_btn_generate（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _btn_generate(state, SimpleNamespace(
         conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
-        _default_3d_model=_default_3d_model, progress=progress,
+        _default_3d_model=_default_3d_model, progress=progress, agent_dispatch=agent_dispatch,
     ))
 
 def on_btn_model(state: dict, progress=gr.Progress()):
@@ -686,7 +698,7 @@ def on_btn_model(state: dict, progress=gr.Progress()):
     from types import SimpleNamespace
     yield from _btn_model(state, SimpleNamespace(
         conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
-        _default_3d_model=_default_3d_model, progress=progress,
+        _default_3d_model=_default_3d_model, progress=progress, agent_dispatch=agent_dispatch,
     ))
 
 def on_btn_export_stl(state: dict):
@@ -694,7 +706,7 @@ def on_btn_export_stl(state: dict):
     from types import SimpleNamespace
     yield from _btn_export_stl(state, SimpleNamespace(
         conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
-        _default_3d_model=_default_3d_model,
+        _default_3d_model=_default_3d_model, agent_dispatch=agent_dispatch,
     ))
 
 def on_btn_edit(state: dict):
@@ -1803,6 +1815,13 @@ if __name__ == "__main__":
                                              "required": s.required,
                                              "choices": list(s.choices)} for s in a.args]}
                                   for a in acts.values()]})
+
+    @_sa.get("/agent/events")
+    def _agent_events(seq: int = 0, wait: float = 20):
+        """长轮询（CF 隧道 100s 上限内）：返回 seq 之后的新事件。"""
+        from backend.agent_ui import events as _ev
+        evts = _ev.wait_for(int(seq), timeout=min(max(float(wait), 0.0), 25.0))
+        return _JSON({"events": evts, "seq": evts[-1]["seq"] if evts else int(seq)})
 
     @_sa.post("/agent/focus")
     def _agent_focus(payload: dict | None = None):

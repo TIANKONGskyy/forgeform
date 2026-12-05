@@ -65,31 +65,23 @@ def set_model(conv, state, kind="image", key=""):
 # ── 动作区（按钮可见性由 _buttons_for_phase 决定）────────────────
 @action("actions.generate_image", region="actions", label="生成图片",
         needs_state=True, elem_id="btn_gen")
-def generate_image(conv, state):
-    res = conv._do_generate_images(state) or {}
-    out = {"ok": bool(res.get("ok", not res.get("error"))), "error": res.get("error", "")}
-    if state.get("selected"):
-        out["selected"] = state["selected"]
-    out["candidates"] = len(state.get("candidates") or [])
-    return {"output": out}
+def generate_image(conv, state, progress=None):
+    res = conv._do_generate_images(state, progress_cb=progress) or {}
+    return {"output": res}
 
 
 @action("actions.build_3d", region="actions", label="生成 3D",
         needs_state=True, elem_id="btn_model")
-def build_3d(conv, state):
-    res = conv._do_generate_3d(state) or {}
-    return {"output": {"ok": bool(res.get("ok", not res.get("error"))),
-                       "error": res.get("error", ""),
-                       "glb": state.get("glb_path") or ""}}
+def build_3d(conv, state, progress=None):
+    res = conv._do_generate_3d(state, progress_cb=progress) or {}
+    return {"output": res}
 
 
 @action("actions.export_stl", region="actions", label="导出 STL",
         needs_state=True, elem_id="btn_stl")
-def export_stl(conv, state):
+def export_stl(conv, state, progress=None):
     res = conv._do_export_stl(state) or {}
-    return {"output": {"ok": bool(res.get("ok", not res.get("error"))),
-                       "error": res.get("error", ""),
-                       "stl": state.get("stl_path") or ""}}
+    return {"output": res}
 
 
 # ── 只读查询（不改变状态，供 Agent "看"）────────────────────────

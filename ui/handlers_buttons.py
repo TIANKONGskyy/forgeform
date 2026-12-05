@@ -44,9 +44,11 @@ def on_btn_generate(state: dict, D):
         def report(step, total=None):
             if total:
                 D.progress((min(step, total), total), desc=f"图片采样 {min(step, total)}/{total} 步（随后处理产物）")
-        result = D.conv._do_generate_images(state, progress_cb=report)
+        result = D.agent_dispatch("actions.generate_image", progress=report,
+                                  actor="human", ctx=(D.conv, state))["output"]
     else:
-        result = D.conv._do_generate_images(state)
+        result = D.agent_dispatch("actions.generate_image", actor="human",
+                                  ctx=(D.conv, state))["output"]
     el = time.time() - t0
     yield result["project"], *D._update_ui(result["project"], ring=ring_html("image_512", el, done=True, model_key=image_model))
 
@@ -74,9 +76,11 @@ def on_btn_model(state: dict, D):
         def report(step, total=None):
             if total:
                 D.progress((min(step, total), total), desc=f"建模采样 {min(step, total)}/{total} 步（随后处理产物）")
-        result = D.conv._do_generate_3d(state, progress_cb=report)
+        result = D.agent_dispatch("actions.build_3d", progress=report,
+                                  actor="human", ctx=(D.conv, state))["output"]
     else:
-        result = D.conv._do_generate_3d(state)
+        result = D.agent_dispatch("actions.build_3d", actor="human",
+                                  ctx=(D.conv, state))["output"]
     el = time.time() - t0
     # 建模后 state 仍留在**本组**（轮转推迟到下一条消息，见 rotate_if_finished），
     # 用 result["glb"] 把刚建好的模型交给查看器
@@ -105,7 +109,8 @@ def on_btn_export_stl(state: dict, D):
         "📦 正在把 GLB 转成 STL（水密化 + 按尺寸缩放）…" +
         (f"本机历史中位 {T.human(med)}" if med else "本机暂无耗时记录"),
         ring=ring_html("stl")))
-    result = D.conv._do_export_stl(state)
+    result = D.agent_dispatch("actions.export_stl", actor="human",
+                              ctx=(D.conv, state))["output"]
     prj = result["project"]
     el = time.time() - t0
     stl = result.get("stl_path") or prj.get("stl_path") or ""

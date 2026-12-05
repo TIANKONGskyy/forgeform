@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from . import events as _events
 from .registry import (Action, ArgSpec, MenuClosed, REGIONS, ROOT, UnknownAction,
                        InvalidArgs, LOG_PATH)
 
@@ -66,6 +67,7 @@ def open_menu(region_id: str) -> dict:
     if region_id not in REGIONS:
         raise UnknownAction(f"未知区域：{region_id}")
     _OPEN_MENUS.add(region_id)
+    _events.publish("menu", region=region_id, opened=True)
     return {"region": region_id, "opened": True}
 
 
@@ -145,12 +147,13 @@ def _log(entry: dict) -> None:
         pass
 
 
-def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent") -> dict:
+def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
+             progress=None, ctx=None) -> dict:
     """执行一个注册表动作。返回结构化结果（含 effects）。"""
     a = _ACTIONS.get(action_id)
     if a is None:
         raise UnknownAction(f"未知动作：{action_id}（只能调用 /agent/state 里列出的动作）")
-    conv, state = _ctx()
+    conv, state = ctx if ctx is not None else _ctx()
     args = _check_args(a, dict(args or {}))
 
     with _LOCK:
@@ -165,16 +168,29 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent") 
         started = time.time()
         entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "actor": actor,
                  "region": a.region, "action": action_id, "args": args}
+        _events.publish("action", phase="before", actor=actor, region=a.region,
+                        action=action_id, elem=a.elem_id, label=a.label)
         try:
-            result = a.handler(conv, state, **args) or {}
+            import inspect
+            kwargs = dict(args)
+            if progress is not None and "progress" in inspect.signature(a.handler).parameters:
+                kwargs["progress"] = progress
+            result = a.handler(conv, state, **kwargs) or {}
         except Exception as exc:
             entry.update({"result": "error", "error": f"{type(exc).__name__}: {exc}",
                           "duration_s": round(time.time() - started, 2)})
             _log(entry)
+            _events.publish("action", phase="after", actor=actor, region=a.region,
+                            action=action_id, elem=a.elem_id, label=a.label, ok=False,
+                            error=str(exc)[:200])
             raise
-        entry.update({"result": "ok", "duration_s": round(time.time() - started, 2),
+        duration = round(time.time() - started, 2)
+        entry.update({"result": "ok", "duration_s": duration,
                       "output": result.get("output") if isinstance(result, dict) else None})
         _log(entry)
+        _events.publish("action", phase="after", actor=actor, region=a.region,
+                        action=action_id, elem=a.elem_id, label=a.label,
+                        duration_s=duration, ok=True)
         return result
 
 
@@ -220,4 +236,5 @@ FOCUS: dict = {"region": "", "action": "", "since": ""}
 def set_focus(region: str = "", action: str = "", item: str = "") -> dict:
     FOCUS.update({"region": region, "action": action, "item": item,
                   "since": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    _events.publish("focus", region=region, action=action, item=item)
     return dict(FOCUS)

@@ -26,13 +26,13 @@ class FakeConv:
     def __init__(self):
         self.calls = []
 
-    def _do_generate_images(self, state):
+    def _do_generate_images(self, state, progress_cb=None):
         self.calls.append("image")
         state["candidates"] = ["cand.jpg"]
         state["selected"] = "cand.jpg"
         return {"ok": True}
 
-    def _do_generate_3d(self, state):
+    def _do_generate_3d(self, state, progress_cb=None):
         self.calls.append("3d")
         state["glb_path"] = "model.glb"
         return {"ok": True}
@@ -121,3 +121,44 @@ def test_actor_is_recorded(wired):
     agent_ui.dispatch("settings.set_quality", {"quality": "快速"}, actor="human")
     entry = json.loads((tmp / "agent-ops.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert entry["actor"] == "human" and entry["args"]["quality"] == "快速"
+
+
+# ── M2：人机同路 + 事件总线 ───────────────────────────────
+
+def test_ctx_override_uses_caller_state(wired):
+    """UI 侧传自己的 (conv, state)，不能动到全局那份。"""
+    conv, state, _ = wired
+    other = {"folder": "other", "phase": "confirm", "conversation": []}
+    agent_ui.dispatch("actions.generate_image", {}, ctx=(conv, other))
+    assert other["selected"] == "cand.jpg"
+    assert not state.get("selected")
+
+
+def test_human_buttons_go_through_dispatch():
+    """人点按钮与 Agent 调用必须是同一条路（防回退）。"""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "ui" / "handlers_buttons.py").read_text(encoding="utf-8")
+    assert src.count("agent_dispatch") >= 3
+    assert "_do_generate_images(state" not in src
+    assert "_do_generate_3d(state" not in src
+    assert "_do_export_stl(state)" not in src
+
+
+def test_events_are_published_and_waitable():
+    from backend.agent_ui import events as ev
+    ev.clear()
+    got = ev.wait_for(0, timeout=0.05)
+    assert got == []
+    ev.publish("focus", region="actions")
+    got = ev.wait_for(0, timeout=0.05)
+    assert got and got[0]["kind"] == "focus"
+
+
+def test_focus_and_menu_publish_events(wired):
+    from backend.agent_ui import events as ev
+    ev.clear()
+    agent_ui.set_focus("actions", "actions.build_3d")
+    agent_ui.open_menu("library")
+    agent_ui.close_menu("library")
+    kinds = [e["kind"] for e in ev.wait_for(0, timeout=0.05)]
+    assert "focus" in kinds and "menu" in kinds
