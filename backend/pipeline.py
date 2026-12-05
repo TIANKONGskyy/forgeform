@@ -46,6 +46,40 @@ def _shared_release_allowed() -> bool:
     return allow_shared_release()
 
 
+def hd_redraw_policy(config: dict | None = None) -> str:
+    """要不要做高清重绘：返回 'on' / 'off(低配)' / 'off(配置)'。
+
+    ★ 2026-12-05 宇凯明确要求：底显存/底内存设备默认不开。
+      实测（6 GB 显存 / 15.8 GB 内存）：1024²、37 步、denoise 0.5 会把虚拟内存打满，
+      一步 47 秒、整体近 2 小时，用户看到的就是“卡死”。
+    配置可强制：stages.image.hd_redraw = 'on' / 'off' / 'auto'（默认 auto）。
+    """
+    cfg = (config or {})
+    want = str(((cfg.get('stages') or {}).get('image') or {}).get('hd_redraw') or 'auto').lower()
+    if want in ('on', 'true', '1', 'yes'):
+        return 'on'
+    if want in ('off', 'false', '0', 'no'):
+        return 'off(配置)'
+    runtime = cfg.get('runtime') or {}
+    if runtime.get('low_memory'):
+        return 'off(低配)'
+    try:
+        import psutil
+        ram_gb = psutil.virtual_memory().total / (1024 ** 3)
+    except Exception:
+        ram_gb = 0.0
+    vram_gb = 0.0
+    try:
+        from .backends.quant import probe_vram
+        total, _free, _gpu = probe_vram()
+        vram_gb = float(total or 0)
+    except Exception:
+        vram_gb = 0.0
+    if (ram_gb and ram_gb < 24.0) or (vram_gb and vram_gb < 8.0):
+        return 'off(低配)'
+    return 'on'
+
+
 def _release_chat_gpu() -> None:
     """生成前把对话大脑让出去。
 
@@ -340,7 +374,8 @@ class Pipeline:
             if reference_image:
                 return [StageResult(False, error="当前云端模型未接入参考图修改")]
             from .describer import _ensure_clean_background, _strip_negations
-            prompt = _ensure_clean_background(_strip_negations(prompt))
+            from .prompt_enhance import requests_multiple_subjects
+            prompt = _ensure_clean_background(_strip_negations(prompt, force_single=not requests_multiple_subjects(prompt)))
             return self._generate_images_cloud(prompt, model_key, _mc, count, StageResult)
 
         direct_edit = bool(reference_image and self.backend_mode == "direct")
@@ -397,9 +432,10 @@ class Pipeline:
         # ══════════════════════════════════════════════════════════
         try:
             from .describer import _ensure_clean_background, _strip_negations
+            from .prompt_enhance import requests_multiple_subjects
             _before = prompt
             if not reference_image:
-                prompt = _strip_negations(prompt)
+                prompt = _strip_negations(prompt, force_single=not requests_multiple_subjects(prompt))
             if prompt != _before:
                 print(f"[prompt] 🧹 否定词/单物体兜底: {_before[:80]} → {prompt[:80]}")
             # 补干净背景（必须在 _strip_negations 之后：它会把 "no shadow" 删掉）。
@@ -423,7 +459,14 @@ class Pipeline:
         if resolution in res_map:
             width, height = res_map[resolution]
         else:
-            width, height = 1024, 1024
+            import re
+            match = re.fullmatch(r"\s*(\d{2,4})\s*[x×X]\s*(\d{2,4})\s*", str(resolution or ""))
+            if match:
+                width, height = map(int, match.groups())
+                if not (64 <= width <= 4096 and 64 <= height <= 4096 and width % 8 == 0 and height % 8 == 0):
+                    raise ValueError("图片宽高须在 64–4096 之间且为 8 的倍数")
+            else:
+                width, height = 1024, 1024
 
         chosen = (width, height)
         width, height = _limit_image_dimensions(width, height, self.config)
@@ -544,6 +587,7 @@ class Pipeline:
             params = {
                 "model_config": model_cfg,
                 "model_key": model_key,
+                "progress_cb": progress_cb,
                 "prompt": prompt,
                 "negative_prompt": negative,
                 "width": width,
@@ -552,12 +596,13 @@ class Pipeline:
                 "seed": img_seed,
                 "guidance": guidance,
             }
-            if tier_guidance is not None:
-                # 模型声明了档位表：这个值就是这一档真正该用的 CFG
+            if guidance_override is not None:
+                # An explicit user/API choice takes precedence over the quality tier.
+                params["guidance"] = guidance
+                params["guidance_scale"] = guidance
+            elif tier_guidance is not None:
                 params["guidance"] = tier_guidance
                 params["guidance_scale"] = tier_guidance
-            elif guidance_override is not None:
-                params['guidance_scale'] = guidance
             if ref_name:
                 if sdxl_edit:
                     params["init_image"] = ref_name
@@ -647,6 +692,15 @@ class Pipeline:
         """
         from .stages.base import StageResult  # noqa
         import shutil
+
+        # ★ 2026-12-05 宇凯明确要求：低显存/低内存设备**默认不做高清重绘**。
+        #   实测（RTX 3060 Laptop 6GB / 15.8GB）：1024×1024、37 步、denoise 0.5 会把
+        #   虚拟内存打到 30.1/30.4 GB，一步 47 秒，整体近 2 小时，用户看到的是"假死"。
+        decision = hd_redraw_policy(self.config)
+        if decision != "on":
+            self._log(f"⏭️ 跳过高清重绘（{decision}）：直接用已选候选图建模")
+            return ""
+
         _release_chat_gpu()          # 重绘也要显存：先停 Strata，否则 img2img 会 OOM 出白图
         # FLUX 中文漂移修复
         prompt = self._ensure_english(prompt)
@@ -1295,7 +1349,7 @@ class Pipeline:
     def generate_3d(self, model_key: str = "hunyuan3d", quality_name: str = "标准",
                     image_path: str = None, _fallback_tried: bool = False,
                     max_facenum: int = 0, octree_override: int = 0,
-                    seed: int = -1) -> object:
+                    seed: int = -1, prompt: str = "", progress_cb=None) -> object:
         """从选中图片生成 3D 模型
 
         _fallback_tried 由质量闸内部使用：碎片产物自动改用 Hunyuan3D 2.1 重来时防无限递归。
@@ -1381,7 +1435,9 @@ class Pipeline:
         params = {
             "model_config": model_cfg,
             "model_key": model_key,   # 后端靠它选模型；缺了会落到 stages.default_model
+            "progress_cb": progress_cb,
             "input_image": uploaded_name,
+            "prompt": str(prompt or ""),
             "image_path": str(input_image),   # 直连后端读这个（ComfyUI 后端读 input_image）
             "output_path": output_path,
             "seed": int(seed) if seed is not None else -1,

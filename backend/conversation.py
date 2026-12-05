@@ -85,98 +85,15 @@ def _free_vram_gb() -> float:
 
 
 def _rewarm_tuned_async() -> None:
-    """生成结束后台把对话模型加载回来，免得下一轮对话干等重载。
-
-    2026-10-19：两种 provider 都管 —— tuned（Qwen3-14B，13GB）与
-    ollama（qwen3.8 27B，17-21GB）。**必须看余量**：生成完 ComfyUI 的模型往往
-    还占着，这时硬加载会装不下，Windows 的 WDDM 会把它分页到系统内存
-    （显存看着满了、对话反而更慢）。余量不够就跳过，宁可下一轮懒加载一次。
-    """
-    # Keep the UI online without speculative model loads on small machines.
-    from .backends.direct import low_memory_mode
-    if low_memory_mode():
-        return
-    from .gpu_state import is_generating
-    if is_generating():
-        return
-    provider = agent._provider()
-    need_gb = 13.0 if provider == "tuned" else 20.0   # 27B 17GB + 余量
-    label = "微调 14B" if provider == "tuned" else "qwen3.8 27B"
-
-    # 先让 ComfyUI 把模型卸掉再判余量（2026-09-23 宇凯："对话加载太慢，最好一开就常驻"）
-    # 以前直接判余量：生成完 ComfyUI 通常还占着 7GB+ → free 只有 ~9-11GB < 13GB → 每次都被跳过 ✗
-    # → 对话模型永远回不来，下一轮又冷加载 ~2 分钟。代价是下次生图要重载它（~20-35s），
-    # 但对话是高频、生图是低频，这个取舍明显划算。
-    try:
-        agent._free_comfy_models()
-    except Exception as e:
-        print(f"[DSH] 回热前释放 ComfyUI 模型失败（忽略）: {e!r}", flush=True)
-
-    free_gb = _free_vram_gb()
-    if free_gb < need_gb:
-        print(f"[DSH] 显存余量 {free_gb:.1f}GB < {need_gb:.0f}GB，跳过{label}回热"
-              f"（下轮对话会懒加载一次）", flush=True)
-        return
-
-    def _run():
-        try:
-            if not agent.is_ready():
-                agent.warm_up()
-                print(f"[DSH] {label} 已后台预热（下一轮对话免重载）", flush=True)
-        except Exception as e:
-            print(f"[DSH] {label} 后台预热失败（不影响使用）: {e!r}")
-
-    threading.Thread(target=_run, daemon=True).start()
+    """Load conversation models on demand rather than keeping them resident."""
+    return
 
 
-_WARM_INFLIGHT = threading.Event()
-
+_WARM_INFLIGHT = threading.Event()  # Retained for compatibility with diagnostics.
 
 def _warm_image_model_async(model_key: str) -> None:
-    """3D 结束后台预热生图模型。
-
-    generate_3d 会先 _free_vram(unload_models=True) 把生图模型也卸掉，
-    导致下一个建模的首次生图要等 ~20-35s 重载。这里在 3D 完成后后台跑一个
-    1 步 256×256 的最小生成把模型重新载入，纯加载、不改显存策略。
-
-    去重（2026-09-23 修）：GPU 忙时每一次预热都会在 ComfyUI 队列里排一个新作业，
-    实测堆积过 5 个 warmup 在偷 GPU。同一时刻只允许一个在飞，且队列里已有 warmup 就跳过。
-    """
-    # Keep the UI online without speculative model loads on small machines.
-    from .backends.direct import low_memory_mode
-    if low_memory_mode():
-        return
-    if _WARM_INFLIGHT.is_set():
-        return
-    _WARM_INFLIGHT.set()
-
-    def _run():
-        try:
-            from .pipeline import Pipeline
-            p = Pipeline()
-            # 队列里已经有预热作业？直接跳过（否则重复排队，实测堆过 5 个在偷 GPU）
-            try:
-                import requests as _rq
-                # 用 getattr 兜一下：后端实现（比如 HybridBackend）不一定有 _pick_url，
-                # 缺了会抛 AttributeError 被下面的 except 吞掉 —— 那等于"队列忙也不跳过"，
-                # 预热照样提交（verify 的 warmup_deduped 抓的就是这个）。
-                _base = getattr(p.comfy, "_pick_url", None)
-                _url = _base("image") if callable(_base) else "http://127.0.0.1:8188"
-                q = _rq.get(f"{_url}/queue", timeout=8).json()
-                if q.get('queue_running') or q.get('queue_pending'):
-                    print("[DSH] 队列忙，跳过生图预热", flush=True)
-                    return
-            except Exception:
-                pass                     # 查不到队列就照常预热，不因查询失败而不预热
-            p.generate_images("warmup", count=1, model_key=model_key,
-                              resolution="512×512 (快速)", steps_override=1,
-                              skip_cache=True)
-        except Exception as e:
-            print(f"[DSH] 生图模型后台预热失败（忽略）: {e!r}")
-        finally:
-            _WARM_INFLIGHT.clear()
-
-    threading.Thread(target=_run, daemon=True).start()
+    """Avoid loading image models speculatively after generation."""
+    return
 
 
 class Phase(Enum):
@@ -219,9 +136,11 @@ MODEL_HINTS = {
 def _negative_prompt(state: dict, prompt: str = "") -> str:
     """反向提示词：优先 state 里用户给的，否则用扩写模块按主体生成。"""
     try:
+        prompt = str((state or {}).get("gen_prompt_zh") or prompt)
         user_neg = (state or {}).get("negative_prompt")
         if user_neg:
-            return str(user_neg)
+            from .prompt_enhance import negative_for
+            return negative_for(prompt) + ", " + str(user_neg)
     except Exception:
         pass
     try:
@@ -1258,7 +1177,7 @@ class ConversationManager:
 
     # ─── 步骤执行 ────────────────────────────────────────────
 
-    def _do_generate_images(self, state: dict) -> dict:
+    def _do_generate_images(self, state: dict, progress_cb=None) -> dict:
         """生成 1 张图 —— 两阶段优化的**第一阶段**：512 快速预览，秒出。
 
         2026-09-22 移植旧版优化（.backup_pre_v3「两阶段生成」2026-08-12）：
@@ -1330,17 +1249,19 @@ class ConversationManager:
             base_prompt = state.get("base_prompt") or state.get("requirement") or state.get("user_prompt", "")
             refs = [r for r in (state.get("refinements") or []) if r]
             zh_prompt = "，".join([base_prompt] + refs) if (base_prompt or refs) else "保留参考图里的角色"
-            state["gen_prompt"] = zh_prompt
+            reference_prompt = zh_prompt + "，主体居中完整展示，四周留有适当空间"
+            state["gen_prompt"] = reference_prompt
             state["gen_prompt_zh"] = zh_prompt
             cand_paths = []
             _fail_detail = ""
             _free_tuned_for_gpu_work("生图")
             try:
                 stage_results = pipe.generate_images(
-                    zh_prompt, count=1,
+                    reference_prompt, count=1, negative=_negative_prompt(state, zh_prompt),
                     resolution=_HD_RES, quality_name=(state.get("quality") or _default_image_quality()),
                     model_key="qwen21_ref", skip_cache=True,
                     reference_image=_ref or None,
+                    **({"progress_cb": progress_cb} if progress_cb else {}),
                 )
                 for result in stage_results:
                     if result.success and result.output_path and Path(result.output_path).exists():
@@ -1433,7 +1354,22 @@ class ConversationManager:
         prompt = en_prompt if en_prompt else f"a high quality 3D figurine of {base_prompt}, clean light background, ultra detailed, sharp focus"
         # Normalize once before recording or dispatching, so the visible prompt
         # matches the white-background instruction submitted to the image model.
-        prompt = describer._ensure_clean_background(describer._strip_negations(prompt))
+        from .prompt_enhance import anatomy_clause, recognizable_structure, requests_multiple_subjects
+        prompt = describer._remove_unrequested_abstraction(prompt, zh_prompt)
+        prompt = describer._strip_negations(prompt, force_single=not requests_multiple_subjects(zh_prompt))
+        anatomy = anatomy_clause(zh_prompt)
+        # Respect explicit unusual counts or body-part instructions.
+        custom_anatomy = re.search(r"(?:[一二三四五六七八九两\d]+(?:个|只|条|颗)?(?:头|手|腿|臂|脚|足|翅膀)|(?:one|two|three|four|five|six|\d+)\s+(?:heads?|arms?|legs?|feet|wings?))", zh_prompt, re.I)
+        excludes_limbs = re.search(r"(?:不要|没有|不带|去掉|无)\s*(?:腿|手|手臂|翅膀|四肢)", zh_prompt)
+        structure = recognizable_structure(zh_prompt)
+        hints = [structure]
+        if anatomy and not custom_anatomy and not excludes_limbs and anatomy.lower() not in prompt.lower():
+            hints.append(anatomy)
+        if any(hints):
+            head, sep, tail = prompt.partition(",")
+            prompt = ", ".join(part for part in (head.strip(), *hints, tail.strip() if sep else "") if part)
+        prompt = describer._ensure_subject_framing(prompt)
+        prompt = describer._ensure_clean_background(prompt)
         # 兜底：原 zh_prompt 不再喂给模型（中文短句 → 陶土饼那种偏移）。
         state["gen_prompt"] = prompt          # 高清重绘复用同一 prompt（保持构图一致）
         state["gen_prompt_zh"] = zh_prompt    # 展示/回溯用
@@ -1498,6 +1434,7 @@ class ConversationManager:
                 quality_name="快速",           # 预览档：始终快速，高精度留给主图
                 model_key=_pick_image_model(state),
                 skip_cache=True,              # 否则 ComfyUI 命中缓存 → "改了参数却没变"
+                **({"progress_cb": progress_cb} if progress_cb else {}),
             )
             cand_paths = []
             _fail_detail = ""
@@ -1700,12 +1637,12 @@ class ConversationManager:
                     pass
                 print(f"[DSH] 高清重绘完成: {Path(new_path).name}")
                 return new_path
-            print("[DSH] 高清重绘失败，继续用预览图")
+            print("[DSH] 未做高清重绘（低配设备默认跳过或失败），继续用预览图")
         except Exception as e:
             print(f"[DSH] 高清重绘异常: {e!r}，继续用预览图")
         return cur
 
-    def _do_generate_3d(self, state: dict) -> dict:
+    def _do_generate_3d(self, state: dict, progress_cb=None) -> dict:
         """生成3D模型"""
         selected_img = state.get("selected", "")
         if not selected_img or not Path(selected_img).exists():
@@ -1778,6 +1715,8 @@ class ConversationManager:
             #   默认仍要落在 512 这档，否则会比他原来看到的更糊 ✗
             _quality = (state.get("auto_params") or {}).get("quality_3d") or "高质量"
             result = pipe.generate_3d(model_key=td_key, quality_name=_quality, image_path=selected_img,
+                                  prompt=_build_prompt(state),
+                                  **({"progress_cb": progress_cb} if progress_cb else {}),
                                   seed=_repro.apply(-1) if _repro.enabled() else -1)
             if getattr(self, '_interactive', True):
                 _rewarm_tuned_async()
