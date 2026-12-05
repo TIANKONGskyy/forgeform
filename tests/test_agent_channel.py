@@ -162,3 +162,44 @@ def test_focus_and_menu_publish_events(wired):
     agent_ui.close_menu("library")
     kinds = [e["kind"] for e in ev.wait_for(0, timeout=0.05)]
     assert "focus" in kinds and "menu" in kinds
+
+
+# ── M3：skills / tools / 教程生成 ──────────────────────────
+
+def test_generated_agent_files_match_registry():
+    """注册表一改，agent/tools.json 与 SKILL.md 必须跟着改（CI 对账）。"""
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(root))
+    import tools.gen_agent_skills as gen
+    assert gen.check() == [], f"out of date: {gen.check()}"
+
+
+def test_tool_schema_covers_every_action(wired):
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(root))
+    import tools.gen_agent_skills as gen
+    payload = gen.tools_payload()
+    actions_in_tools = {t["action"] for t in payload["tools"]}
+    assert actions_in_tools == set(agent_ui.list_actions())
+
+
+def test_menu_actions_are_registered(wired):
+    ids = set(agent_ui.list_actions())
+    assert "menu.open" in ids and "menu.close" in ids
+
+
+def test_settings_menu_is_open_by_default(wired):
+    """界面上「画质与模型」默认展开，Agent 不应被 409 挡住。"""
+    agent_ui.register_context(lambda: (None, {}))
+    assert "settings" in agent_ui.state_snapshot()["opened_menus"]
+
+
+def test_tutorial_file_exists_for_each_action():
+    from pathlib import Path
+    base = Path(__file__).resolve().parent.parent / "agent" / "tutorials"
+    for action_id in agent_ui.list_actions():
+        assert (base / (action_id.replace(".", "-") + ".md")).is_file(), action_id

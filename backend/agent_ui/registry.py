@@ -65,13 +65,15 @@ class Region:
     # 该区域在哪些 phase 下可见（空 = 始终可见）
     phases: tuple[str, ...] = ()
     elem_ids: tuple[str, ...] = ()
+    default_open: bool = False   # 界面上默认就是展开的（如「画质与模型」）
 
 
 REGIONS: dict[str, Region] = {r.id: r for r in (
     Region("chat", "创作对话", elem_ids=("chatbox", "chat_input", "send_btn")),
     Region("actions", "动作区", elem_ids=("btn_gen", "btn_model", "btn_stl", "btn_edit",
                                           "btn_refine", "btn_new")),
-    Region("settings", "画质与模型", elem_ids=("quality_radio", "img_model_dd", "model_3d_dd")),
+    Region("settings", "画质与模型",
+                           elem_ids=("quality_radio", "img_model_dd", "model_3d_dd"), default_open=True),
     Region("viewer", "模型预览", phases=("3d", "stl"), elem_ids=("glb_viewer", "stl_file")),
     Region("library", "作品库", elem_ids=("asset_drawer", "asset_gallery", "asset_pick")),
     Region("install", "安装与环境", elem_ids=("setup_hint", "hw_panel")),

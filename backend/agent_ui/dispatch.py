@@ -36,9 +36,16 @@ _context: Callable[[], tuple[Any, dict]] | None = None
 
 
 def register_context(provider: Callable[[], tuple[Any, dict]]) -> None:
-    """app.py 启动时注入：返回 (conversation_manager, current_state)。"""
+    """app.py 启动时注入：返回 (conversation_manager, current_state)。
+
+    同时把「界面默认展开」的区域标记为已打开（settings 就是这种），
+    否则 Agent 一上手调画质就会被 409 挡住。
+    """
     global _context
     _context = provider
+    for rid, region in REGIONS.items():
+        if region.default_open:
+            _OPEN_MENUS.add(rid)
 
 
 def _ctx() -> tuple[Any, dict]:

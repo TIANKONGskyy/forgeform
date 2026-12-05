@@ -1816,6 +1816,57 @@ if __name__ == "__main__":
                                              "choices": list(s.choices)} for s in a.args]}
                                   for a in acts.values()]})
 
+    @_sa.post("/agent/tutorial")
+    def _agent_tutorial(payload: dict | None = None):
+        """按注册表回放一个动作的完整步骤：先展开前置菜单，再执行。
+
+        每步都发事件（界面会高亮），并写 logs/agent-tutorial.jsonl。
+        """
+        payload = payload or {}
+        action_id = str(payload.get("action") or payload.get("capability") or "")
+        args = payload.get("args") or {}
+        steps = []
+        t0 = time.time()
+        try:
+            acts = _agui.list_actions()
+            if action_id not in acts:
+                return _JSON({"ok": False, "error": f"未知动作：{action_id}"}, status_code=404)
+            a = acts[action_id]
+            for need in a.requires_open:
+                _agui.set_focus(need, "", "")
+                r = _agui.open_menu(need)
+                steps.append({"step": len(steps) + 1, "kind": "open_menu", "region": need, "ok": True})
+            _agui.set_focus(a.region, action_id, "")
+            r = _agui.dispatch(action_id, args, actor="tutorial")
+            steps.append({"step": len(steps) + 1, "kind": "action", "action": action_id,
+                          "ok": True, "output": r.get("output")})
+            ok = True
+        except Exception as exc:
+            steps.append({"step": len(steps) + 1, "kind": "error",
+                          "error": f"{type(exc).__name__}: {exc}"})
+            ok = False
+        trace = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "action": action_id,
+                 "ok": ok, "steps": steps, "duration_s": round(time.time() - t0, 2)}
+        try:
+            from pathlib import Path as _P
+            _p = _P("logs") / "agent-tutorial.jsonl"
+            _p.parent.mkdir(parents=True, exist_ok=True)
+            with _p.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(trace, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+        return _JSON(trace, status_code=200 if ok else 500)
+
+    @_sa.get("/agent/tutorials")
+    def _agent_tutorials():
+        from pathlib import Path as _P
+        base = _P("agent") / "tutorials"
+        items = []
+        if base.is_dir():
+            for f in sorted(base.glob("*.md")):
+                items.append({"action": f.stem.replace("-", "."), "path": str(f)})
+        return _JSON({"tutorials": items})
+
     @_sa.get("/agent/events")
     def _agent_events(seq: int = 0, wait: float = 20):
         """长轮询（CF 隧道 100s 上限内）：返回 seq 之后的新事件。"""

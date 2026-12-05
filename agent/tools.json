@@ -1,0 +1,239 @@
+{
+  "schema_version": 1,
+  "generated_from": "backend/agent_ui/registry.py",
+  "endpoint": {
+    "state": "/agent/state",
+    "act": "/agent/act",
+    "menu": "/agent/menu",
+    "events": "/agent/events",
+    "tutorial": "/agent/tutorial"
+  },
+  "tools": [
+    {
+      "name": "chat__set_requirement",
+      "action": "chat.set_requirement",
+      "label": "提交需求",
+      "region": "chat",
+      "description": "提交需求（区域：chat）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "text"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "ui": {
+        "elem_id": "chat_input",
+        "highlight": true
+      }
+    },
+    {
+      "name": "settings__set_quality",
+      "action": "settings.set_quality",
+      "label": "设置画质",
+      "region": "settings",
+      "description": "设置画质（区域：settings）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "quality": {
+            "type": "string",
+            "description": "quality",
+            "enum": [
+              "快速",
+              "标准",
+              "高质量",
+              "极致"
+            ]
+          }
+        },
+        "required": [
+          "quality"
+        ]
+      },
+      "ui": {
+        "elem_id": "quality_radio",
+        "highlight": true
+      }
+    },
+    {
+      "name": "settings__set_model",
+      "action": "settings.set_model",
+      "label": "设置出图/建模模型",
+      "region": "settings",
+      "description": "设置出图/建模模型（区域：settings）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "kind",
+            "enum": [
+              "image",
+              "3d"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "key"
+          }
+        },
+        "required": [
+          "kind",
+          "key"
+        ]
+      },
+      "ui": {
+        "elem_id": "img_model_dd",
+        "highlight": true
+      }
+    },
+    {
+      "name": "actions__generate_image",
+      "action": "actions.generate_image",
+      "label": "生成图片",
+      "region": "actions",
+      "description": "生成图片（区域：actions）",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "ui": {
+        "elem_id": "btn_gen",
+        "highlight": true
+      }
+    },
+    {
+      "name": "actions__build_3d",
+      "action": "actions.build_3d",
+      "label": "生成 3D",
+      "region": "actions",
+      "description": "生成 3D（区域：actions）",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "ui": {
+        "elem_id": "btn_model",
+        "highlight": true
+      }
+    },
+    {
+      "name": "actions__export_stl",
+      "action": "actions.export_stl",
+      "label": "导出 STL",
+      "region": "actions",
+      "description": "导出 STL（区域：actions）",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "ui": {
+        "elem_id": "btn_stl",
+        "highlight": true
+      }
+    },
+    {
+      "name": "viewer__outputs",
+      "action": "viewer.outputs",
+      "label": "查看当前产物",
+      "region": "viewer",
+      "description": "查看当前产物（区域：viewer）",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "ui": {
+        "elem_id": "viewer.outputs",
+        "highlight": true
+      }
+    },
+    {
+      "name": "library__list",
+      "action": "library.list",
+      "label": "列出作品库",
+      "region": "library",
+      "description": "列出作品库（区域：library，需先展开 library）",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "ui": {
+        "elem_id": "asset_pick",
+        "highlight": true
+      }
+    },
+    {
+      "name": "menu__open",
+      "action": "menu.open",
+      "label": "展开菜单",
+      "region": "chat",
+      "description": "展开菜单（区域：chat）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "region",
+            "enum": [
+              "chat",
+              "actions",
+              "settings",
+              "viewer",
+              "library",
+              "install"
+            ]
+          }
+        },
+        "required": [
+          "region"
+        ]
+      },
+      "ui": {
+        "elem_id": "menu",
+        "highlight": true
+      }
+    },
+    {
+      "name": "menu__close",
+      "action": "menu.close",
+      "label": "收起菜单",
+      "region": "chat",
+      "description": "收起菜单（区域：chat）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "region",
+            "enum": [
+              "chat",
+              "actions",
+              "settings",
+              "viewer",
+              "library",
+              "install"
+            ]
+          }
+        },
+        "required": [
+          "region"
+        ]
+      },
+      "ui": {
+        "elem_id": "menu",
+        "highlight": true
+      }
+    }
+  ]
+}

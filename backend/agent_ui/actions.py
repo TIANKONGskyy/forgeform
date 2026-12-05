@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .dispatch import action
-from .registry import ArgSpec
+from .dispatch import action, close_menu, open_menu
+from .registry import REGIONS, ArgSpec
 from backend import project_manager as pm
 
 
@@ -104,3 +104,16 @@ def library_list(conv, state):
     images, models = asset_ui.visual_assets()
     return {"output": {"images": [p for p, _ in images][:20],
                        "models": [p for p, _ in models][:20]}}
+
+
+# ── 二级菜单（必须先展开才能调里面的动作）──────────────
+@action("menu.open", region="chat", label="展开菜单",
+        args=(ArgSpec("region", "enum", True, tuple(REGIONS.keys())),), elem_id="menu")
+def menu_open(conv, state, region=""):
+    return {"output": open_menu(region)}
+
+
+@action("menu.close", region="chat", label="收起菜单",
+        args=(ArgSpec("region", "enum", True, tuple(REGIONS.keys())),), elem_id="menu")
+def menu_close(conv, state, region=""):
+    return {"output": close_menu(region)}
