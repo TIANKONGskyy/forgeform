@@ -740,12 +740,17 @@ def on_switch_project(folder_name: str):
     return pm.load_project(folder_name)
 
 
+def _history_choices(projects):
+    """Show a useful title while retaining the folder as the stable value."""
+    return [(f'{(p.get("user_prompt") or "新对话")[:32]} · {p["folder"][:19]}', p["folder"])
+            for p in projects]
+
+
 def refresh_history(state=None):
     projects = pm.list_projects()
-    choices = [p["folder"] for p in projects]
-    labels = [f'{p["folder"][:19]} — {p["user_prompt"][:24] if p["user_prompt"] else "新对话"} [{p["phase"]}]' for p in projects]
+    choices = _history_choices(projects)
     current=(state or {}).get('folder')
-    return gr.update(choices=choices, value=current if current in choices else None)
+    return gr.update(choices=choices, value=current if any(value == current for _, value in choices) else None)
 
 
 
@@ -863,7 +868,7 @@ def build():
     initial = conv.current_project
     initial_msg = conv.get_initial_message()
     projects = conv.list_projects()
-    hist_choices = [p["folder"] for p in projects]
+    hist_choices = _history_choices(projects)
     # 根据初始阶段设置按钮初始可见性
     _init_btns = _buttons_for_phase(initial.get("phase", "empty"), initial)
     # 初始就有 GLB（打开历史项目）→ 直接展示
@@ -969,18 +974,6 @@ def build():
             return (gr.update(value=current["image_model"]) if current.get("image_model") else gr.update(),
                     gr.update(value=current["model_3d"]) if current.get("model_3d") else gr.update())
 
-        # 示例芯片：只填输入框，不直接发送（用户可以先改再发）
-        for _name, _fill in ((
-                "ex_chip_1", "一把不锈钢书签，镂空花纹，厚 0.8 mm，长 120 mm，边缘倒角"),
-                ("ex_chip_2", "一个小夜灯外壳，摩擦质感，放在书桌上，直径 90 mm"),
-                ("ex_chip_3", "一个可折叠扎机支架，桌面用，塑料质感，放 6.1 寸手机")):
-            _chip = C.get(_name)
-            if _chip is None:
-                continue
-            try:
-                _chip.click(lambda _t=_fill: _t, inputs=None, outputs=[msg], api_name=False)
-            except Exception:
-                pass
         send.click(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
                     fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
                     _asset_refresh, outputs=[asset_side, asset_pick]).then(
@@ -1563,6 +1556,8 @@ if __name__ == "__main__":
         server_name=os.environ.get("FOUNDRY_HOST", "127.0.0.1"),
         server_port=_port,
         share=False,
+        # 2026-12-05：浏览器标签页也用铸想的图标
+        favicon_path=str(ROOT / "docs" / "assets" / "icon.png"),
         allowed_paths=[
             str(ROOT / "outputs"),
             str(ROOT / "temp"),

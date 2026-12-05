@@ -146,7 +146,7 @@ def _old_check_update_removed():
 
 
 # ── 桌面快捷方式 ────────────────────────────────────────────
-SHORTCUT_NAME = "ZYKT铸想.lnk"
+SHORTCUT_NAME = "铸想 ForgeForm.lnk"
 
 
 def desktop_dir() -> Path | None:
@@ -190,7 +190,7 @@ $sc = $ws.CreateShortcut("{target}")
 $sc.TargetPath = "{bat}"
 $sc.WorkingDirectory = "{ROOT}"
 $sc.IconLocation = "{ROOT}\\docs\\assets\\icon.ico,0"
-$sc.Description = "ZYKT铸想 — 一句话到可打印模型"
+$sc.Description = "铸想 ForgeForm — 从想法到可打印的 3D 实物"
 $sc.Save()
 '''
     try:
