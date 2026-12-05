@@ -778,16 +778,41 @@ class Studio:
                     # 2026-11-13: GitHub direct often stalls at 0 bytes in China (laptop users
                     # reported "stuck forever"). gh-proxy returns 200 in testing; fall back
                     # to direct only if the proxy fails.
-                    _hy = 'https://gh-proxy.com/https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip'
+                    # 2026-12-05（退出码 1 现场）：hy3dgen 不再让 pip 拖一堆
+                    #   可选依赖（rembg/onnxruntime/gradio/fastapi）——它们在新版 Python 上
+                    #   经常没有预编译轮子，一开始编译就是 exit code 1。
+                    #   先 --no-deps 装包本身，再装一份**建模真正用得到**的依赖。
+                    _hy_urls = [
+                        'https://gh-proxy.com/https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip',
+                        'https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip',
+                    ]
+                    self._task_detail('environment', '正在安装 Hunyuan3D 建模组件')
+                    _hy_errors = []
+                    for _url in _hy_urls:
+                        try:
+                            self.command([self.python, '-m', 'pip', 'install', '--no-deps', _url, *PIP_ARGS])
+                            _hy_errors = []
+                            break
+                        except Exception as _exc:
+                            if self.cancelled.is_set() or self.install_abort.is_set():
+                                raise RuntimeError('任务已取消，可重试续传')
+                            _hy_errors.append(f'{_url.split("/")[2]}: {_exc}')
+                            self.log(f'hy3dgen 下载包失败，换下一个源：{_url.split("/")[2]}')
+                    if _hy_errors:
+                        raise RuntimeError('；'.join(_hy_errors))
+                    _hy_deps = ['omegaconf', 'einops', 'pygltflib', 'opencv-python', 'pymeshlab',
+                                'xatlas', 'ninja', 'pybind11', 'tqdm']
                     try:
-                        self._task_detail('environment', '正在安装 Hunyuan3D 建模组件')
-                        self.command([self.python, '-m', 'pip', 'install', _hy, *PIP_ARGS])
-                    except Exception:
-                        if self.cancelled.is_set() or self.install_abort.is_set():
-                            raise RuntimeError('任务已取消，可重试续传')
-                        self.log('gh-proxy failed for hy3dgen, falling back to GitHub direct...')
+                        self.command([self.python, '-m', 'pip', 'install', *_hy_deps,
+                                      '--only-binary=:all:', *PIP_ARGS])
+                    except RuntimeError:
+                        # 没有对应 Python 版本的预编译包 → 只装建模必需的，
+                        # 不让整个安装因一个可选依赖而失败。
+                        self.log('部分可选依赖没有对应 Python 版本的预编译包，'
+                                 '只装建模必需部分（pymeshlab/xatlas 可后补）。')
                         self.command([self.python, '-m', 'pip', 'install',
-                                      'https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip'])
+                                      'omegaconf', 'einops', 'pygltflib', 'opencv-python',
+                                      'ninja', 'pybind11', 'tqdm', *PIP_ARGS])
                     # The upstream package can change transitive dependencies. Restore
                     # the DINOv2 implementation verified with Hunyuan3D 2mini.
                     self._task_detail('environment', '正在确认模型依赖版本')

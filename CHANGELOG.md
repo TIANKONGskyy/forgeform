@@ -2,6 +2,17 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.0.1 — Hunyuan3D 安装不再报退出码 1
+
+- 旧写法 `pip install <Hunyuan3D-2.zip>` 会把包里所有 `install_requires` 一起拖下来，
+  包括 `rembg` / `onnxruntime` / `gradio` / `fastapi` 这些**建模用不到**的东西；它们在新版 Python 上
+  经常没有预编译轮子，一进入源码编译就是 `exit code 1`。
+- 现在分两步：先 `--no-deps` 装 hy3dgen 本体（gh-proxy → GitHub 直连两个源依次试），
+  再装一份**建模真正需要**的依赖（omegaconf/einops/pygltflib/opencv/pymeshlab/xatlas/ninja/pybind11），
+  优先 `--only-binary=:all:`；某个依赖没有对应 Python 版本的预编译包时，
+  自动只装建模必需部分并说明（pymeshlab/xatlas 可后补），不再让整个安装失败。
+- 两个源都失败时报错会带上具体原因（哪个域名、什么错）。
+
 ## v4.0.0 — 双端循环成型：能装、能跑、能看见
 
 3.47 这一线是"把产品从能演示推进到能日常用"，4.0 作为它的收口版本：
