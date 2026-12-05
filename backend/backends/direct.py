@@ -909,6 +909,24 @@ class DirectBackend:
             # the GPU: loading both full checkpoint and model on CUDA doubles
             # peak VRAM and fails on a 6 GiB limit. CPU RAM use still depends on
             # the runtime and must be measured on target hardware.
+            # 2026-12-05（现场 0xC0000005）：先算提交内存账。
+            #   job object 限制下，torch/safetensors 的原生分配不检查返回值，
+            #   超限时直接访问违例而不是 MemoryError（日志里一点痕迹都没有）。
+            try:
+                from .. import memory_guard as _mg
+                _ref_path = str(ref)
+                if os.path.isdir(_ref_path):
+                    _ck = os.path.join(_ref_path, str(opts.get('subfolder') or ''), 'model.fp16.safetensors')
+                else:
+                    _ck = _ref_path
+                _info = _mg.ensure_commit(_mg.need_for_checkpoint(_mg.checkpoint_gb(_ck)),
+                                          what=f'3D 模型 {key}')
+                if _info:
+                    self._log(f"[direct] 提交内存：上限 {_info.limit_gb:.1f} GB / 可用 {_info.available_gb:.1f} GB")
+            except RuntimeError:
+                raise
+            except Exception:
+                pass
             prev_default = torch.get_default_device() if hasattr(torch, "get_default_device") else torch.empty(0).device
             prev_dtype = torch.get_default_dtype()
             low_hy3d = low_ram and loader.startswith("hy3dgen.")

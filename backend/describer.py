@@ -357,116 +357,18 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
 # 不额外加载模型、不占额外显存（keep_alive=-1 已驻留），且自带档位/自愈/回退。
 _IMG_EN_CACHE: dict = {}
 
-_IMG_PROMPT_SPEC = """You are a senior prompt engineer for text-to-image diffusion models (FLUX / Qwen-Image-2.1 / SDXL / Z-Image).
-
-Turn the user's requirement into one detailed ENGLISH image prompt. Preserve the requested subject count, colors, shape, materials, pose, accessories and relationships. Never invent or remove requested details.
-
-HARD RULES
-- Output the prompt text ONLY. No explanation, no markdown, no quotes, no headings, no Chinese.
-- English, comma-separated descriptive phrases (not full sentences).
-- 40 to 90 words.
-- Match style to the SUBJECT CATEGORY. Do NOT use a single product-photography template for everything:
-
-  IF the request names a fictional / cartoon / IP CHARACTER (小黄人, 熊大, 哆啦A梦, 皮卡丘,
-     马里奥, Hello Kitty, Tom and Jerry, Spider-Man, 动漫/游戏角色, 吉祥物, cartoon animals...):
-    - KEEP THE ORIGINAL CARTOON DESIGN. NEVER turn it into a real living being: keep the
-      canonical proportions, head-to-body ratio, eye style and facial features of the original.
-    - Use the well-known ENGLISH IP NAME — always. NEVER a pinyin transliteration, and
-      NEVER a generic noun. These are known mappings, use them:
-        小黄人 / 迷你兵 / Minions   -> "Minion"
-        熊大 -> "Briar Bear"   哆啦A梦 -> "Doraemon"   皮卡丘 -> "Pikachu"
-        马里奥 -> "Mario"       蜘蛛侠 -> "Spider-Man"  hello kitty -> "Hello Kitty"
-      Writing a generic word instead ("humanoid", "creature", "yellow figure", "cartoon man")
-      is a FAILURE — it is exactly what makes the image model invent a realistic human.
-    - "写实 / realistic" in the user's request means ONLY: it should look like a well-made
-      PHYSICAL FIGURINE (clean surfaces, believable plastic / resin / matte material, nice
-      studio lighting). It NEVER means real skin, pores, wrinkles, real human anatomy or a
-      photoreal face. The user is asking for a "写实的手办", not a 真人.
-    - FORBIDDEN words for such subjects: "natural skin texture", "detailed facial features",
-      "photorealistic", "realistic human", "human anatomy", "photo portrait".
-    - Retain recognizable silhouette, facial features and structural details. Describe
-      the requested material separately, without adding negative instructions.
-    - Style: the same animation/film style as the IP, plus a physical collectible-figurine look.
-    - Render as a figurine: "standing figurine, character portrait" is fine, a mild pose is OK —
-      but do NOT add a scene.
-    - Background: plain and uncluttered — pure white or very light seamless. NO scenery,
-      NO room, NO floor, NO props, NO "environmental details", NO "subtle background".
-      (This image feeds 3D reconstruction, so it must stay clean.)
-    - Do NOT add "wearing a simple outfit / standing on a flat surface / product shot" etc.
-    - Do NOT translate the character's name into pinyin.
-
-  ELSE IF the request is industrial/mechanical (机械, 高达, robot arm base, gears, bracket, 摆件 for hardware):
-    - Material: be specific (PLA 3D-printed / matte ABS plastic / brushed aluminium / walnut wood).
-    - Preserve visible structural detail; use minimalist or abstract styling only if explicitly requested.
-    - Camera: 3/4 view, 45-degree, product shot.
-    - Background: pure white (#FFFFFF), no floor, no shadow, no gradient, no surface.
-      (阴影会被 3D 重建成一块底板 —— 实测 2026-10-19：带 soft contact shadow 的手机支架
-       重建出 120×120mm 的碎片板，物体只剩中间一小块。)
-
-  ELSE (home goods / daily items: 茶杯垫, mug, etc.):
-    - Material MUST match the object's real-world default (cup coaster = cork / wood / fabric / silicone,
-      NOT ABS plastic). Pick the most common real material.
-    - Style: clean product render.
-    - Camera: 3/4 view, slight perspective.
-    - Background: light, simple, minimal.
-
-  ★★★ IF the named character is NOT a well-known IP you can actually describe
-      (e.g. a character from a game/anime you do not have reliable visual memory of,
-       or a private/obscure character) — THIS IS THE MOST IMPORTANT CASE:
-
-    - Do NOT fall back to a generic cartoon-character template. That makes the image
-      model draw whatever stereotypical "cartoon character" it knows best
-      (实测：写过 "stylized cartoon character, faithful to the original cartoon design"
-       结果扩散模型画了一只 Minion —— 用户要的是原神钟离 ✗).
-    - Do NOT pretend to know the exact canon. Skip all "faithful to the original" /
-      "keep the canonical proportions" phrasing — you cannot be faithful to something
-      you cannot picture.
-    - INSTEAD: describe the character PURELY from what the USER said — body shape,
-      colours, clothing, and any distinctive features they mentioned. Use only their
-      words plus neutral wording. It is fine (and correct) for the prompt to be
-      relatively short if the user gave little.
-    - Translate literally but concretely: e.g. "岩王帝君造型, 棕色长发, 黑色长袍金色纹路"
-      → "male character, long brown hair, black robe with golden patterns".
-    - If the user gave almost no appearance detail, say so in the figure description
-      with plain words (e.g. "a male humanoid character, plain dark robe") rather than
-      borrowing another franchise's look.
-    - NEVER substitute a different named character you do know.
-
-- Always end with 1 quality booster: "ultra detailed, sharp focus".
-- Do NOT invent extra items, bases, props, text or logos. Keep recognizable anatomy
-  and the subject's distinctive features. Avoid generic sleek, smooth or minimalist
-  descriptors unless the user explicitly requests them.
-- The user's stated size, color and style are binding: never contradict them.
-
-★★★ TWO HARD RULES that produced real failures on 2026-10-17 — follow them always:
-
-  ① NEGATION DOES NOT WORK on diffusion models. Never write "no X" / "without X" /
-     "remove X" as a negative instruction — the model reads the word X and DRAWS it.
-     实测：「菠萝…去掉四肢」被扩写成 "no limbs"，出图照样长出了手脚 ✗
-
-     INSTEAD, describe what the object IS, positively and completely.
-     ★★ IMPORTANT — do not over-correct: keep EVERY iconic feature of the object.
-        Removing the unwanted part must NOT turn it into a blank shape.
-        实测踩到（2026-10-17）：「菠萝…去掉四肢」被改写成
-          "smooth oval pineapple body, seamless closed silhouette, single solid volume"
-          → 结果出图是**一块纯黄剪影**，菠萝的鳞片纹理/叶冠全没了 ✗
-        正确写法是「去掉四肢，但**保留**菠萝该有的特征」：
-          ✓ "a yellow cartoon pineapple with its diamond-pattern skin and leafy crown,
-             closed rounded body, no separate arms or legs"
-        规则：只去掉用户点名不要的部件，**其余原样保留**，
-              并且务必把该物体最可识别的纹理/结构写出来（鳞片、叶冠、护目镜、
-              罗纹、织纹…），否则模型会退化成纯色几何体。
-
-  ② Preserve the subject count explicitly requested by the user.
-     If no number is specified, prefer one complete subject for 3D reconstruction.
-     For multiple subjects, include each subject in the frame without cropping,
-     and retain the requested relationship and relative placement.
-
-For Chinese character names that have a canonical English name (e.g. 熊大 -> Briar Bear),
-use the English name so the diffusion model recognises the IP.
-If you are NOT confident the IP is well-known, follow the ★★★ rule above instead —
-describing appearance from the user's words, without claiming canon accuracy."""
-
+_IMG_PROMPT_SPEC = """Turn the user's request into a concise English visual reference prompt.
+Output only comma-separated descriptive phrases, without explanations or headings.
+Describe the requested subject and its recognizable shape, count, pose, proportions,
+visible features and relationships. Preserve explicitly requested colour, visible
+surface and style, but do not invent material, decorations, objects, a base or a scene.
+Do not add real-world dimensions, print material, manufacturing settings, invented
+technical details, repetitive quality adjectives or generic filler.
+For a known character use the canonical English name; for an unknown character do not
+substitute another character or pretend to know details: use the user's description.
+Preserve all explicitly requested subjects and omissions; do not add extra limbs.
+Use a centered, fully visible composition on a plain white background suitable as a
+3D reference. Keep the prompt as short as possible while retaining the user's details."""
 
 
 # ── 远程 OpenAI 兼容通道（2026-11-27：不装本地模型也能对话）───────────────
@@ -667,15 +569,16 @@ def _ensure_readable_structure(prompt: str, request: str = "") -> str:
     """
     if not prompt:
         return prompt
-    base = ("clearly readable silhouette, solid one-piece geometry, single object centered in frame")
-    zh = request or ""
-    if re.search(r"猫|狗|鸟|兔|熊|马|鱼|人|角色|手办|公仔|小人|动物|怪兽|飞龙|恐龙", zh):
-        base += (", visible head, ears, eyes, legs and tail as separate readable shapes, "
-                 "full body in frame")
+    base = "clearly readable silhouette"
     lower = prompt.lower()
-    if "single object centered" in lower:
+    extra = ""
+    if re.search("猫|狗|鸟|鸭|蛋|鹅|兔|熊|马|鱼|人|角色|手办|公仔|动物|怪兽|恐龙", request or ""):
+        # 2026-12-05（#61 C 组实测）：直接点名"耳朵/眼睛/腿/尾巴"，比"简洁"有效得多。
+        # 逗号会被下游清洗器切段并截断，这里用空格连成一句。
+        extra = " and visible ears eyes legs and tail"
+    if base in lower:
         return prompt
-    return (prompt.rstrip(" ,.") + ", " + base)[:900]
+    return (prompt.rstrip(" ,.") + ", " + base + extra)[:900]
 
 
 def _ensure_subject_framing(prompt: str) -> str:
@@ -700,6 +603,10 @@ def _clean_image_prompt(raw: str, force_single: bool = True) -> str:
     """清掉 markdown/引号/中英夹杂与多余空白；中文占比过高视为失败返回空串"""
     if not raw:
         return ""
+    # 2026-12-05：模型只吐一两个词（如 "blue stand"）说明它没真正扩写，
+    #   当成失败处理，交给上层回退安全模板。
+    if len(str(raw).split()) < 3:
+        return ""
     t = raw.strip()
     # 去掉 think 段与代码块/围栏
     t = _strip_think_tags(t)
@@ -716,7 +623,7 @@ def _clean_image_prompt(raw: str, force_single: bool = True) -> str:
     zh = len(re.findall(r"[\u4e00-\u9fff]", t))
     if zh and zh / max(len(t), 1) > 0.08:      # 还夹着中文 → 视为没翻译好
         return ""
-    if len(t) < 30:                            # 太短 = 没扩写
+    if len(t) < 5:                             # 允许用户只需的简短、具体描述
         return ""
     return _ensure_clean_background(_strip_negations(t, force_single=force_single))
 
@@ -1051,7 +958,8 @@ def enhance_image_prompt(zh_prompt: str, timeout: int = 90) -> str:
         因为模型自己"补全"的方向容易偏（茶杯垫→陶土饼、熊大→美式萌熊）。
       · 这里加一个轻量 IP 别名识别 + 安全英文模板，让 fallback 至少稳定。
     """
-    zh = (zh_prompt or "").strip()
+    from .prompt_enhance import visual_reference_prompt
+    zh = visual_reference_prompt(zh_prompt)
     if not zh:
         # ★★ 2026-10-15 加：空输入必须吼一声，不能静默返回 "" ★★
         #

@@ -38,7 +38,7 @@ def test_animal_gets_readable_structure_words():
     low = out.lower()
     assert "readable silhouette" in low
     assert "ears" in low and "legs" in low
-    assert "single object" in low
+    assert "readable silhouette" in low
 
 
 def test_mechanical_subject_gets_no_anatomy_words():
@@ -58,4 +58,4 @@ def test_explicit_minimalism_request_is_respected():
 def test_structure_guard_is_idempotent():
     once = _clean("a steel duck, plain white background", "一只不锈钢鸭子")
     twice = describer._ensure_readable_structure(once, "一只不锈钢鸭子")
-    assert twice.lower().count("single object centered") == 1
+    assert twice.lower().count("clearly readable silhouette") == 1

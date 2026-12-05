@@ -15,6 +15,17 @@
 - 修复 PyTorch 已完成的缓存被误判为大小不符；改善大文件下载和等待时的进度输出。
 - 加入 SSD-1B 实验方案、按设备记录耗时及创作界面和推理资源管理改进；实验模型需在目标设备实测。
 
+## v4.0.2 — 3D 加载前先算提交内存，不再报 0xC0000005
+
+- 现场（验证环境）：job object 把进程提交内存限到 12 GB，hy3dgen 加载 3.56 GB 权重时
+  原生分配失败 → 访问违例（日志里没有任何 traceback）。
+- 新增 `backend/memory_guard.py`：用 `GlobalMemoryStatusEx` 读系统上限、
+  `QueryInformationJobObject` 读 **job 限制**（这一项之前完全看不到），取两者更紧的那个。
+- 3D 加载前先按权重体积估算需求（约 1.8× + 1.2 GB，2mini 的 3.56 GB → 7.6 GB），
+  不够就报一句人能看懂的错（含上限/可用/建议），而不是等原生层崩掉；量不到就放行。
+- 提示词：结构约束改成不带逗号的单句（下游清洗器会按逗号切段截断），
+  动物/人物追加 `visible ears eyes legs and tail`；模型只吐 1–2 个词的垃圾输出直接判失败。
+
 ## v4.0.1 — Hunyuan3D 安装不再报退出码 1
 
 - 旧写法 `pip install <Hunyuan3D-2.zip>` 会把包里所有 `install_requires` 一起拖下来，
