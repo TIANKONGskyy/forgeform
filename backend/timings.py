@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import json
 import time
+import hashlib
+import platform
+from functools import lru_cache
 from pathlib import Path
 
 # 阶段 → (中位秒, 上限秒, 样本数)
@@ -42,6 +45,8 @@ _LABEL = {
     "hd_1024": "高清重绘 1024",
     "3d_fast": "3D 建模（快速档）",
     "3d_std": "3D 建模",
+    "3d_hd": "3D 建模（高质量）",
+    "3d_max": "3D 建模（极致）",
     "3d_multiview": "3D 建模（多视图）",
     "stl": "GLB → STL",
     "stl_big": "GLB → STL（大件）",
@@ -50,26 +55,21 @@ _LABEL = {
 }
 
 
-def estimate(stage: str) -> tuple[float, float]:
-    """(中位秒, 上限秒)。优先本机实测样本，攒不够才用 MEASURED 出厂值。"""
-    local = _local_read().get(stage, [])[-_LOCAL_WINDOW:]
-    if len(local) >= _LOCAL_MIN:
-        return _median(local), max(_pct(local, 0.9), _median(local) * 1.3)
-    med, hi, _n = MEASURED.get(stage, (20.0, 120.0, 0))
-    return med, hi
+def estimate(stage: str, model_key: str = "") -> tuple[float, float]:
+    """Use only measurements recorded on this device and for this model."""
+    local = _local_read(model_key).get(stage, [])[-_LOCAL_WINDOW:]
+    if not local:
+        return 0.0, 0.0
+    med = _median(local)
+    return med, max(_pct(local, 0.9), med)
 
 
-def samples(stage: str) -> int:
-    """样本数：本机攒够就用本机条数，否则报出厂的 n（并在文案里说明）。"""
-    local = len(_local_read().get(stage, []))
-    if local >= _LOCAL_MIN:
-        return local
-    return MEASURED.get(stage, (0, 0, 0))[2]
+def samples(stage: str, model_key: str = "") -> int:
+    return len(_local_read(model_key).get(stage, []))
 
 
-def is_local(stage: str) -> bool:
-    """这个阶段的估算是本机实测的，还是出厂的？UI 用来说明数据来源。"""
-    return len(_local_read().get(stage, [])) >= _LOCAL_MIN
+def is_local(stage: str, model_key: str = "") -> bool:
+    return samples(stage, model_key) > 0
 
 
 def label(stage: str) -> str:
@@ -89,7 +89,14 @@ def stage_for_3d(model_key: str, quality_name: str) -> str:
     """3D 阶段 key：多视图/快速/标准分开算（实测差不少）。"""
     if "multiview" in (model_key or ""):
         return "3d_multiview"
-    return "3d_fast" if (quality_name or "").startswith("快速") else "3d_std"
+    quality = quality_name or ""
+    if quality.startswith("快速"):
+        return "3d_fast"
+    if quality.startswith("高质量"):
+        return "3d_hd"
+    if quality.startswith("极致"):
+        return "3d_max"
+    return "3d_std"
 
 
 def stage_for_stl(glb_bytes: int) -> str:
@@ -102,7 +109,9 @@ def progress_line(stage: str, elapsed: float = 0.0, done: bool = False) -> str:
     med, hi = estimate(stage)
     if done:
         return f"{label(stage)} 完成，实际 {human(elapsed)}"
-    return f"{label(stage)} 进行中…实测通常 {human(med)}（最长见过 {human(hi)}），已用 {human(elapsed)}"
+    if not med:
+        return f"{label(stage)} 进行中…本机暂无实测耗时，已用 {human(elapsed)}"
+    return f"{label(stage)} 进行中…本机历史中位 {human(med)}，已用 {human(elapsed)}"
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -118,11 +127,25 @@ def progress_line(stage: str, elapsed: float = 0.0, done: bool = False) -> str:
 # 换设备只要把 outputs/timings_local.jsonl 删掉就重新开始学。
 _LOCAL_FILE = Path(__file__).resolve().parent.parent / "outputs" / "timings_local.jsonl"
 _LOCAL_KEEP = 40      # 每阶段保留最近 40 次
-_LOCAL_MIN = 3        # 少于 3 条不用（单次抖动太大）
+_LOCAL_MIN = 1        # 少于 3 条不用（单次抖动太大）
 _LOCAL_WINDOW = 20    # 只用最近 20 条算中位
 
 
-def _local_read() -> dict[str, list[float]]:
+@lru_cache(maxsize=1)
+def device_id() -> str:
+    """Pseudonymous machine identity; never persist the underlying identifier."""
+    ident = platform.node() + "|" + platform.machine()
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                            winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            ident = str(winreg.QueryValueEx(key, "MachineGuid")[0]) + "|" + platform.machine()
+    except (OSError, ImportError):
+        pass
+    return hashlib.sha256(ident.encode("utf-8")).hexdigest()[:24]
+
+
+def _local_read(model_key: str = "") -> dict[str, list[float]]:
     """{stage: [秒, ...]}，按写入顺序。"""
     out: dict[str, list[float]] = {}
     try:
@@ -136,7 +159,8 @@ def _local_read() -> dict[str, list[float]]:
                 sec = float(rec.get("sec") or 0)
             except Exception:
                 continue
-            if stage and sec > 0.05:
+            if (stage and sec > 0.05 and rec.get("device") == device_id()
+                    and (not model_key or rec.get("model") == model_key)):
                 out.setdefault(stage, []).append(sec)
     except Exception:
         pass
@@ -152,7 +176,8 @@ def _trim() -> None:
             if not line:
                 continue
             try:
-                stage = str(json.loads(line).get("stage") or "")
+                item = json.loads(line)
+                stage = (str(item.get("device") or ""), str(item.get("stage") or ""), str(item.get("model") or ""))
             except Exception:
                 continue
             buckets.setdefault(stage, []).append(line)
@@ -169,7 +194,7 @@ def _trim() -> None:
 # 的样本，于是界面上写"实测通常 0.1 秒"，用户当然觉得这数在骗人。
 _MIN_PLAUSIBLE = {
     "image_512": 8.0, "image": 8.0, "image_hd": 15.0, "image_1024": 15.0,
-    "3d_fast": 60.0, "3d_std": 60.0, "3d_hd": 120.0, "3d_max": 120.0,
+    "3d_fast": 2.0, "3d_std": 2.0, "3d_hd": 2.0, "3d_max": 2.0,
     "3d_multiview": 60.0, "stl": 0.5, "stl_big": 2.0,
 }
 
@@ -185,7 +210,8 @@ def record(stage: str, sec: float, note: str = "") -> None:
             return
         _LOCAL_FILE.parent.mkdir(parents=True, exist_ok=True)
         rec = {"stage": stage, "sec": round(float(sec), 2),
-               "at": time.strftime("%Y-%m-%d %H:%M"), "note": note}
+               "at": time.strftime("%Y-%m-%d %H:%M"), "note": note,
+               "device": device_id(), "model": note}
         with open(_LOCAL_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         _trim()

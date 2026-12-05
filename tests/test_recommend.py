@@ -240,3 +240,19 @@ class ProfileTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_ssd_trial_is_available_but_not_automatically_selected():
+    from backend.backends.recommend import build_profiles, pick_default
+    machine = hw(6, ram=16, disk=100)
+    profiles = build_profiles(machine, assets(), model_root='D:/test-models')
+    trial = next(p for p in profiles if p.key == 'ssd1b_trial')
+    assert trial.fits
+    assert trial.image_model == 'ssd1b'
+    assert pick_default(profiles).key != 'ssd1b_trial'
+    llm = trial.config_patch['models']['llm']
+    assert llm['models'][llm['default_model']]['num_ctx'] == 8192
+    download = next(d for d in trial.downloads if d.plugin_id == 'ssd1b')
+    from tools.fetch_model import _match
+    assert _match('unet/diffusion_pytorch_model.fp16.safetensors', download.include, download.exclude)
+    assert not _match('unet/diffusion_pytorch_model.safetensors', download.include, download.exclude)

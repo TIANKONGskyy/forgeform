@@ -308,3 +308,19 @@ def test_real_http_no_model_never_sends_generate(monkeypatch, fake_ollama):
     assert describer._call_ollama("hi") == describer.NO_MODEL_MSG
     assert [p for p in fake_ollama.seen if p["path"] == "/api/generate"] == []
 
+
+
+def test_ollama_default_idle_lease_is_finite(monkeypatch):
+    from backend import describer
+    monkeypatch.setattr(describer, 'LLM_CFG', {'models': {}})
+    assert describer._ollama_keep_alive('model') == '1m'
+    monkeypatch.setattr(describer, 'LLM_CFG', {'keep_alive': '10m', 'models': {}})
+    assert describer._ollama_keep_alive('model') == '10m'
+
+
+def test_http_failure_includes_bounded_server_reason():
+    import io
+    from urllib.error import HTTPError
+    from backend.describer import _failure_text
+    err = HTTPError('http://127.0.0.1', 500, 'error', {}, io.BytesIO(b'{"error":"model runner stopped"}'))
+    assert 'model runner stopped' in _failure_text(err)

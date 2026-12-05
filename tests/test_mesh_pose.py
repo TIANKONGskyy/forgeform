@@ -155,3 +155,16 @@ def test_normalize_reports_reason_in_log(tmp_path):
     assert info["log"], "log 不能为空"
     assert info["leveled_state"] in ("already", "no_base", "none")
 
+
+
+def test_failed_backup_preserves_original(tmp_path, monkeypatch):
+    src = tmp_path / 'model.glb'
+    _box((1, 1, 1), (0, 0, 0)).export(src)
+    original = src.read_bytes()
+    def fail(*args, **kwargs):
+        raise OSError('disk blocked')
+    monkeypatch.setattr(mesh_pose.shutil, 'copy2', fail)
+    import pytest
+    with pytest.raises(RuntimeError, match='无法备份'):
+        mesh_pose.normalize_file(str(src))
+    assert src.read_bytes() == original

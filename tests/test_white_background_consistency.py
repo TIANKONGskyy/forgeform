@@ -49,9 +49,46 @@ def test_uncertain_segmentation_preserves_original(tmp_path, monkeypatch):
     Image.new("RGB", (40, 40), (10, 20, 30)).save(image)
     original = image.read_bytes()
     monkeypatch.setenv("U2NET_HOME", str(tmp_path))
+    monkeypatch.setattr(white_background, '_prepare_model_in_background', lambda: None)
     ok, note = white_background.composite_white(str(image))
     assert not ok and "保留原图" in note
     assert image.read_bytes() == original
+
+
+def test_foreground_clipped_at_edge_keeps_original(tmp_path):
+    from PIL import Image, ImageDraw
+    from backend.white_background import composite_white
+    path = tmp_path / 'clipped.png'
+    img = Image.new('RGBA', (100, 100), (0, 0, 0, 0))
+    ImageDraw.Draw(img).rectangle((0, 35, 75, 65), fill=(200, 40, 30, 255))
+    img.save(path)
+    before = path.read_bytes()
+    ok, note = composite_white(str(path))
+    assert not ok and '边缘' in note
+    assert path.read_bytes() == before
+
+
+def test_cpu_segmentation_prefers_installed_small_model(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from backend import preprocess
+    (tmp_path / 'u2netp.onnx').touch()
+    monkeypatch.setenv('U2NET_HOME', str(tmp_path))
+    monkeypatch.setattr(preprocess, '_SESSION', None)
+    seen = []
+    monkeypatch.setitem(sys.modules, 'rembg', SimpleNamespace(new_session=lambda name, **kw: seen.append((name, kw)) or object()))
+    preprocess._session()
+    assert seen == [('u2netp', {'providers': ['CPUExecutionProvider']})]
+
+
+def test_small_model_install_rejects_bad_existing_file(tmp_path):
+    import pytest
+    from tools.fetch_foreground import install
+    existing = tmp_path / 'u2netp.onnx'
+    existing.write_bytes(b'not a model')
+    with pytest.raises(RuntimeError, match='校验失败'):
+        install(tmp_path)
+    assert existing.read_bytes() == b'not a model'
 
 
 def test_manual_diagnostic_submission_is_not_in_user_interface():

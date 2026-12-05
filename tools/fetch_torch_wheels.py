@@ -26,11 +26,9 @@ def fetch_one(mirror: str, cache: Path, name: str) -> Path:
     stop = threading.Event()
     def _beat():
         while not stop.wait(10):
-            try:
-                done = dest.stat().st_size // 1048576 if dest.exists() else 0
-            except OSError:
-                done = 0
-            print(f'已下载 {name}: {done} MB', flush=True)
+            # Downloads are written into part files until assembly finishes;
+            # the final destination is therefore not a progress counter.
+            print(f'下载任务仍在运行：{name}；下载进度请看上方百分比', flush=True)
     threading.Thread(target=_beat, daemon=True).start()
     try:
         if not download_file(url, dest, 0, threads=4, retries=2):

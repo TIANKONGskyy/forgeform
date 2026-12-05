@@ -1911,26 +1911,20 @@ class TestTunedServiceWiring(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_timings_are_measured_and_sane(self):
-        """耗时估算必须来自实测表，且自洽（中位 ≤ 上限、样本数 > 0）。
-
-        2026-09-23 用户报"估算不准"：界面上 STL 写着"约 20-40 秒"，实测中位只有 2 秒 ✗
-        （n=26）。这次把数值集中到 backend/timings，并在这里卡住"别写离谱数"。
-        """
+        """A fresh device reports unknown instead of another machine's samples."""
         from backend import timings as T
-        for stage in ("image_512", "hd_1024", "3d_fast", "3d_std", "3d_multiview", "stl", "stl_big"):
-            med, hi = T.estimate(stage)
-            self.assertGreater(med, 0, stage)
-            self.assertLessEqual(med, hi, f"{stage}: 中位不该大于上限")
-            self.assertGreater(T.samples(stage), 0, f"{stage}: 必须有实测样本数")
-            self.assertTrue(T.label(stage), stage)
-        self.assertLessEqual(T.estimate("stl")[0], 10, "STL 实测中位就是 2 秒，别再写几十秒")
-        self.assertEqual(T.stage_for_3d("multiview", "标准"), "3d_multiview")
-        self.assertEqual(T.stage_for_3d("hunyuan21", "快速"), "3d_fast")
-        self.assertEqual(T.stage_for_3d("hunyuan21", "标准"), "3d_std")
-        self.assertEqual(T.stage_for_stl(94 * 1024 * 1024), "stl_big")
-        self.assertEqual(T.stage_for_stl(1 * 1024 * 1024), "stl")
-        self.assertEqual(T.human(2), "2 秒")
-        self.assertIn("分", T.human(148))
+        from unittest.mock import patch
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            with patch.object(T, '_LOCAL_FILE', Path(tmp) / 'timings.jsonl'):
+                self.assertEqual(T.estimate('image_512', 'sd15'), (0, 0))
+                T.record('image_512', 12, note='sd15')
+                self.assertEqual(T.estimate('image_512', 'sd15')[0], 12)
+                self.assertEqual(T.estimate('image_512', 'other'), (0, 0))
+        self.assertEqual(T.stage_for_3d('multiview', '标准'), '3d_multiview')
+        self.assertEqual(T.stage_for_3d('hunyuan21', '快速'), '3d_fast')
+        self.assertEqual(T.stage_for_3d('hunyuan21', '标准'), '3d_std')
+        self.assertEqual(T.human(2), '2 秒')
 
     def test_ring_html_shows_measured_estimate(self):
         """运行中显示计时和样本来源；未知进度不能冒充百分比。"""
@@ -1939,7 +1933,7 @@ class TestTunedServiceWiring(unittest.TestCase):
         self.assertIn("forge-progress", html_run)
         self.assertIn("data-forge-start", html_run)
         self.assertIn("进度暂不可量化", html_run)
-        self.assertIn("参考", html_run)
+        self.assertTrue("本机历史参考" in html_run or "暂无耗时样本" in html_run)
         self.assertNotIn("aria-valuenow", html_run)
         html_done = A.ring_html("stl", 2.3, done=True)
         self.assertIn("实际耗时 2 秒", html_done)

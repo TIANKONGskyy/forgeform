@@ -138,17 +138,18 @@ def _buttons_for_phase(phase: str, state: dict = None) -> dict:
                         "model": v(False), "new": v(True)})
     return with_stl(off)
 
-def ring_html(stage: str = "", elapsed: float = 0.0, done: bool = False, *, started_at: float | None = None) -> str:
+def ring_html(stage: str = "", elapsed: float = 0.0, done: bool = False, *, started_at: float | None = None, model_key: str = "") -> str:
     """展示真实耗时；未知进度使用流动光带，不把估算伪装成百分比。"""
     import html
     import time
     import backend.timings as T
     if not stage:
         return "<div style='height:2px'></div>"
-    med, _ = T.estimate(stage)
+    model_required = stage.startswith(("image", "3d_", "qwen21"))
+    med, _ = T.estimate(stage, model_key) if model_key or not model_required else (0, 0)
     label = html.escape(T.label(stage))
-    samples = T.samples(stage)
-    source = "本机历史参考" if T.is_local(stage) else "历史样本参考"
+    samples = T.samples(stage, model_key) if model_key or not model_required else 0
+    source = "本机历史参考"
     estimate = (f"{source} {T.human(med)}（{samples} 次）" if samples
                 else "暂无耗时样本")
     if done:

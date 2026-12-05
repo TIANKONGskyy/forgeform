@@ -31,15 +31,24 @@ def on_btn_generate(state: dict, D):
         return
     import backend.timings as T
     state["phase"] = "generating"
-    D.conv._append_conversation(state, "assistant", "",
-                              f"🎨 正在生成图片（512 预览）…实测通常 {T.human(T.estimate('image_512')[0])}")
+    from backend.conversation import _pick_image_model
+    image_model = _pick_image_model(state)
+    med, _ = T.estimate('image_512', image_model)
+    estimate = f"本机历史中位 {T.human(med)}" if med else "本机此模型暂无耗时记录"
+    D.conv._append_conversation(state, "assistant", "", f"🎨 正在生成图片（512 预览）…{estimate}")
     t0 = time.time()
-    yield state, *D._update_ui(state, ring=ring_html("image_512"))
+    yield state, *D._update_ui(state, ring=ring_html("image_512", model_key=image_model))
 
     # 真正生成（阻塞十几秒）
-    result = D.conv._do_generate_images(state)
+    if getattr(D, "progress", None):
+        def report(step, total=None):
+            if total:
+                D.progress((min(step, total), total), desc=f"图片采样 {min(step, total)}/{total} 步（随后处理产物）")
+        result = D.conv._do_generate_images(state, progress_cb=report)
+    else:
+        result = D.conv._do_generate_images(state)
     el = time.time() - t0
-    yield result["project"], *D._update_ui(result["project"], ring=ring_html("image_512", el, done=True))
+    yield result["project"], *D._update_ui(result["project"], ring=ring_html("image_512", el, done=True, model_key=image_model))
 
 def on_btn_model(state: dict, D):
     """生成建模（流式 generator：先显示进度，再显示结果）"""
@@ -55,17 +64,24 @@ def on_btn_model(state: dict, D):
     _td_key = state.get("model_3d") or D._default_3d_model()
     _q = (state.get("auto_params") or {}).get("quality_3d") or "高质量"
     _stage = T.stage_for_3d(_td_key or "hunyuan21", _q)
-    D.conv._append_conversation(state, "assistant", "",
-                              f"🧊 正在 3D 建模（{_td_key}，{_q}）…历史实测通常 {T.human(T.estimate(_stage)[0])}")
+    med, _ = T.estimate(_stage, _td_key)
+    estimate = f"本机历史中位 {T.human(med)}" if med else "本机此模型暂无耗时记录"
+    D.conv._append_conversation(state, "assistant", "", f"🧊 正在 3D 建模（{_td_key}，{_q}）…{estimate}")
     t0 = time.time()
-    yield state, *D._update_ui(state, ring=ring_html(_stage))
+    yield state, *D._update_ui(state, ring=ring_html(_stage, model_key=_td_key))
 
-    result = D.conv._do_generate_3d(state)
+    if getattr(D, "progress", None):
+        def report(step, total=None):
+            if total:
+                D.progress((min(step, total), total), desc=f"建模采样 {min(step, total)}/{total} 步（随后处理产物）")
+        result = D.conv._do_generate_3d(state, progress_cb=report)
+    else:
+        result = D.conv._do_generate_3d(state)
     el = time.time() - t0
     # 建模后 state 仍留在**本组**（轮转推迟到下一条消息，见 rotate_if_finished），
     # 用 result["glb"] 把刚建好的模型交给查看器
     yield result["project"], *D._update_ui(result["project"], result.get("glb"),
-                                        ring=ring_html(_stage, el, done=True))
+                                        ring=ring_html(_stage, el, done=True, model_key=_td_key))
 
 def on_btn_export_stl(state: dict, D):
     """导出 STL（generator）：把当前 GLB 转成可打印的 STL。
@@ -86,8 +102,8 @@ def on_btn_export_stl(state: dict, D):
     med, hi = T.estimate("stl")
     yield (state, *D._update_ui_with_note(
         state,
-        f"📦 正在把 GLB 转成 STL（水密化 + 按尺寸缩放）…实测通常 {T.human(med)}，"
-        f"超大件最长见过 {T.human(hi)}",
+        "📦 正在把 GLB 转成 STL（水密化 + 按尺寸缩放）…" +
+        (f"本机历史中位 {T.human(med)}" if med else "本机暂无耗时记录"),
         ring=ring_html("stl")))
     result = D.conv._do_export_stl(state)
     prj = result["project"]

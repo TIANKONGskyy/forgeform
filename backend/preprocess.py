@@ -40,7 +40,11 @@ def _session():
     global _SESSION
     if _SESSION is None:
         from rembg import new_session
-        _SESSION = new_session("u2net")
+        import os
+        model_root = Path(os.environ.get("U2NET_HOME") or Path.home() / ".u2net")
+        model = "u2netp" if (model_root / "u2netp.onnx").is_file() else "u2net"
+        # Leave the GPU available for image and 3D inference on small cards.
+        _SESSION = new_session(model, providers=["CPUExecutionProvider"])
     return _SESSION
 
 

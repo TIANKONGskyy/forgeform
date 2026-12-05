@@ -278,3 +278,12 @@ def test_real_http_mirror_fallback_keeps_pinned_revision_and_downloads_parallel(
         assert all('/resolve/'+commit+'/' in path for bad,path in calls if not bad and '/resolve/' in path)
     finally:
         for server,thread in servers: server.shutdown(); server.server_close(); thread.join()
+
+
+def test_completed_download_with_unknown_size_is_reused(monkeypatch, tmp_path):
+    from tools import fetch_model
+    dest = tmp_path / 'cached.whl'
+    dest.write_bytes(b'complete')
+    monkeypatch.setattr(fetch_model, '_identity', lambda url: (8, '"etag"'))
+    assert fetch_model.download_file('https://example.test/cached.whl', dest, 0)
+    assert dest.read_bytes() == b'complete'

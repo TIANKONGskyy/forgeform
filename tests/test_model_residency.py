@@ -92,3 +92,37 @@ def test_unknown_free_vram_unloads_before_load(monkeypatch):
     k.get("a", lambda: "A", need_gb=4)
     k.get("b", lambda: "B", need_gb=4)
     assert k.keys == ["b"]
+
+
+def test_waiting_job_does_not_replace_running_job(monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    backend = direct.DirectBackend.__new__(direct.DirectBackend)
+    backend._lock = threading.Lock()
+    backend._jobs, backend._job_metadata = {}, {}
+    backend._keeper = SimpleNamespace(unload=lambda: None)
+    backend._current = None
+    backend._interrupted = False
+    entered, release = threading.Event(), threading.Event()
+    seen = []
+    monkeypatch.setattr(direct, 'purge', lambda *_: None)
+    def run(params):
+        seen.append(backend._current['params']['name'])
+        if params['name'] == 'first':
+            entered.set()
+            assert release.wait(5)
+        return []
+    backend._run_image = run
+    first = threading.Thread(target=backend.submit_workflow, args=({'stage': 'image', 'params': {'name': 'first'}},))
+    second = threading.Thread(target=backend.submit_workflow, args=({'stage': 'image', 'params': {'name': 'second'}},))
+    first.start()
+    assert entered.wait(5)
+    second.start()
+    try:
+        assert backend._current['params']['name'] == 'first'
+    finally:
+        release.set()
+        first.join(5)
+        second.join(5)
+    assert seen == ['first', 'second']

@@ -3,8 +3,37 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
+import threading
 from pathlib import Path
+
+_prepare_lock = threading.Lock()
+_preparing = False
+
+
+def _prepare_model_in_background() -> None:
+    """Existing installs can obtain the small optional model without blocking UI."""
+    global _preparing
+    with _prepare_lock:
+        if _preparing:
+            return
+        _preparing = True
+
+    def run():
+        global _preparing
+        try:
+            helper = Path(__file__).resolve().parent.parent / 'tools' / 'fetch_foreground.py'
+            subprocess.run([sys.executable, str(helper)], timeout=90, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        finally:
+            with _prepare_lock:
+                _preparing = False
+
+    threading.Thread(target=run, daemon=True, name='foreground-model-setup').start()
 
 
 def composite_white(path: str) -> tuple[bool, str]:
@@ -18,8 +47,9 @@ def composite_white(path: str) -> tuple[bool, str]:
         alpha = np.asarray(img.getchannel("A"))
         if int(alpha.min()) >= 250:
             model_root = Path(os.environ.get("U2NET_HOME") or Path.home() / ".u2net")
-            if not (model_root / "u2net.onnx").is_file():
-                return False, "本机未安装背景分离模型，保留原图"
+            if not any((model_root / name).is_file() for name in ("u2netp.onnx", "u2net.onnx")):
+                _prepare_model_in_background()
+                return False, "本机缺少背景分离模型，已保留原图；正在后台尝试准备，成功后对后续图片生效"
             from .preprocess import _remove_bg
             img = _remove_bg(img)
             alpha = np.asarray(img.getchannel("A"))
@@ -31,6 +61,9 @@ def composite_white(path: str) -> tuple[bool, str]:
                    opaque[-patch:, :patch], opaque[-patch:, -patch:])
         if not 0.02 <= fraction <= 0.95 or any(float(c.mean()) > 0.2 for c in corners):
             return False, "主体分离不可靠，保留原图"
+        edges = (opaque[0, :], opaque[-1, :], opaque[:, 0], opaque[:, -1])
+        if any(float(edge.mean()) > 0.01 for edge in edges):
+            return False, "主体或附着物碰到画面边缘，可能不完整；保留原图，建议重新生成"
         canvas = Image.new("RGBA", img.size, (255, 255, 255, 255))
         canvas.alpha_composite(img)
         fd, name = tempfile.mkstemp(prefix=".forge-white-", suffix=".png", dir=src.parent)

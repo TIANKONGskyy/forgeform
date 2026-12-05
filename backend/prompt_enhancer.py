@@ -218,6 +218,11 @@ def is_ollama_running() -> bool:
         return False
 
 
+def _keep_alive(model: str):
+    from .describer import _ollama_keep_alive
+    return _ollama_keep_alive(model)
+
+
 def _warmup(model: str) -> None:
     """预热：让模型加载到内存。muse-glimmer 冷启动首次推理常返回空/缺段，
     先发一次极短请求把模型加载好，正式扩写时就是热启动（稳定）。
@@ -230,7 +235,7 @@ def _warmup(model: str) -> None:
                 "messages": [{"role": "user", "content": "hi"}],
                 "stream": False,
                 "think": False,
-                "keep_alive": "5m",
+                "keep_alive": _keep_alive(model),
                 "options": {"num_predict": 1},
             },
             timeout=180,
@@ -294,6 +299,7 @@ def _ollama_enhance(instruction: str, timeout: int = 240) -> str:
                 # qwen3.8 是 thinking 模型：不关的话整段输出会进 `thinking` 字段，
                 # `response` 是空字符串（实测 146 秒换来一个空回复）。
                 "think": False,
+                "keep_alive": _keep_alive(model),
                 "options": {"num_predict": 700, "temperature": 0.7},
             },
             timeout=timeout,
@@ -502,7 +508,7 @@ def enhance(prompt: str, negative_prompt: str = "",
                     ],
                     "stream": False,
                     "think": False,  # 2026-08-15：muse-glimmer 思考分离只在 /api/chat 生效（/api/generate 会把思考混进正文）
-                    "keep_alive": "5m",  # 2026-08-15：驻留 5 分钟供重试热启动（冷启动首查不完整）；完成后 _release 统一卸载
+                    "keep_alive": _keep_alive(model),  # 2026-08-15：驻留 5 分钟供重试热启动（冷启动首查不完整）；完成后 _release 统一卸载
                     "options": {
                         "temperature": 0.65,
                         "num_predict": 6000,  # 2026-08-15：muse-glimmer 思考占 2500+ token，2000 会被思考耗尽导致 content 空，提到 6000

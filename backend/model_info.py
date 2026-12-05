@@ -205,21 +205,13 @@ def _read_samples() -> list[dict]:
                     rec = json.loads(line)
                 except Exception:
                     continue
-                if float(rec.get("predicted_tok_s") or 0) >= _MIN_TOK_S:
+                from .timings import device_id
+                if (rec.get("device") == device_id()
+                        and float(rec.get("predicted_tok_s") or 0) >= _MIN_TOK_S):
                     out.append(rec)
         except Exception:
             pass
-    # 旧版只存一条 json —— 迁移一次，迁完删掉避免重复
-    if _BENCH_LEGACY.exists():
-        try:
-            rec = json.loads(_BENCH_LEGACY.read_text(encoding="utf-8")) or {}
-            if float(rec.get("predicted_tok_s") or 0) >= _MIN_TOK_S:
-                rec.setdefault("source", "legacy")
-                out.append(rec)
-                append_sample(rec, trim=False)
-            _BENCH_LEGACY.unlink()
-        except Exception:
-            pass
+    # Untagged legacy samples may originate on another machine; retain but do not use.
     return out
 
 
@@ -227,6 +219,8 @@ def append_sample(rec: dict, trim: bool = True) -> None:
     """追加一条样本，超窗口就裁掉最老的。任何异常都不往外抛（不影响主流程）。"""
     try:
         rec = dict(rec)
+        from .timings import device_id
+        rec["device"] = device_id()
         rec.setdefault("measured_at", time.strftime("%Y-%m-%d %H:%M"))
         _BENCH_JSONL.parent.mkdir(parents=True, exist_ok=True)
         with open(_BENCH_JSONL, "a", encoding="utf-8") as f:
@@ -249,13 +243,15 @@ def _median(vals: list[float]) -> float:
     return s[mid] if n % 2 else (s[mid - 1] + s[mid]) / 2.0
 
 
-def llm_bench() -> dict:
+def llm_bench(model: str = "") -> dict:
     """聚合最近几次样本：中位生成速度 / 中位预填 / 样本数 / 最近一次。
 
     用中位不用均值 —— 冷启动、显存争抢、投机解码接受率波动都会拉出长尾，
     均值会被单次坏样本带偏。
     """
     samples = _read_samples()
+    if model:
+        samples = [s for s in samples if s.get("model") == model]
     if not samples:
         return {}
     pred = [float(s.get("predicted_tok_s") or 0) for s in samples if s.get("predicted_tok_s")]
@@ -345,7 +341,7 @@ def describe_llm(model: str = "qwen3.8-flash-next-iq3_s") -> dict:
     d = dict(LLM_VENDOR)
     d["name"] = model
     d["key"] = "llm"
-    b = llm_bench()
+    b = llm_bench(model)
     if b.get("predicted_tok_s"):
         lo, hi = b.get("predicted_min", 0), b.get("predicted_max", 0)
         # 本机实测；样本 <3 条时标一下"样本少"，别让人以为已经稳定
@@ -385,15 +381,15 @@ def describe(model_key: str, cfg_model: dict, global_mode: str = "",
             import sys
             sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
             import backend.timings as T
-            if T.samples(_ts) > 0:
-                med, hi = T.estimate(_ts)
+            if T.samples(_ts, model_key) > 0:
+                med, hi = T.estimate(_ts, model_key)
                 # ★ 2026-11-15：标清数据来源。本机样本（滚动窗口）和出厂参考
                 #   不是一回事 —— 换显卡能差 4 倍，用户有权知道看的是哪个。
                 # ★ 2026-11-15：措辞如实。非本机样本不能叫"出厂参考"假装有依据 ——
                 #   那是别台机器/别的权重量化跑出来的，换台机器能差 4 倍。
-                src = "本机实测" if T.is_local(_ts) else "未校准·示例"
+                src = "本机实测" if T.is_local(_ts, model_key) else "未校准"
                 timing = (f"中位 {T.human(med)}（最长 {T.human(hi)}，"
-                          f"n={T.samples(_ts)}，{src}）")
+                          f"n={T.samples(_ts, model_key)}，{src}）")
             else:
                 timing = "未校准（跑一次生成会自动记录）"
         except Exception:

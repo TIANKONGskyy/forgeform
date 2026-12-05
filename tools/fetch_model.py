@@ -341,6 +341,8 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10,
                 mode = "ab" if have else "wb"
                 with open(part, mode) as f:
                     done = have
+                    progress_started = time.monotonic()
+                    progress_last = 0.0
                     while True:
                         # read1 = 有多少拿多少；read(n) 会等收满 n 字节，
                         # 慢速链路上等不满就超时，一个字节都拿不到。
@@ -351,10 +353,13 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10,
                         f.write(chunk)
                         f.flush()          # 看门狗 close 时缓冲区别丢
                         done += len(chunk)
-                        if size and done % (64 << 20) < (1 << 20):
+                        now = time.monotonic()
+                        if size and (now - progress_last >= 2 or done == size):
+                            speed = (done - have) / max(now - progress_started, .001) / 1048576
                             print(f"    {done / size * 100:5.1f}%  "
                                   f"{done / 1024 / 1024:8.1f}/{size / 1024 / 1024:.1f} MB  "
-                                  f"({dest.name})", flush=True)
+                                  f"{speed:.2f} MB/s  ({dest.name})", flush=True)
+                            progress_last = now
         except Exception as exc:
             if resp_holder["closed"]:
                 print(f"    重连（第 {attempt + 1}/{retries} 次），从 "
@@ -409,6 +414,13 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
                   retries: int = 3) -> bool:
     """多线程分片下载一个文件。断点续传靠 .part/<index> 目录里的小块。"""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    # Resolve unknown size before checking an existing completed download. A
+    # previous run may have finished this file while a parallel file was paused.
+    remote_size, etag = _identity(url)
+    if not size:
+        size = remote_size or _content_length(url)
+    if remote_size and size and remote_size != size:
+        raise RuntimeError(f"服务器大小 {remote_size} 与清单大小 {size} 不一致")
     if dest.exists():
         if dest.is_file() and size and dest.stat().st_size == size:
             print(f"    skip  {dest.name} (大小相符，未验证文件身份)")
@@ -416,14 +428,8 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
         print(f"    ✗ 已有文件 {dest.name} 大小不符，保留原文件，请先处理")
         return False
 
-    remote_size, etag = _identity(url)
-    if not size:
-        size = remote_size or _content_length(url)
     if size <= 0:
         raise RuntimeError(f"拿不到文件大小: {url}")
-    if remote_size and remote_size != size:
-        raise RuntimeError(f"服务器大小 {remote_size} 与清单大小 {size} 不一致")
-
     threads = max(1, min(threads, 16))
     if not etag:
         # Multiple independent requests cannot be tied to one revision.
@@ -474,17 +480,19 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
 
     # 进度：每 5% 打一行（每 2 秒打一次会把日志刷爆，用户看不下去）
     last_bucket = -1
+    last_report = t0
     while any(t.is_alive() for t in ts):
         time.sleep(0.6)
         done = sum((p.stat().st_size for p in part_dir.iterdir()), 0)
         now = time.time()
         pct = done / size * 100 if size else 0
         bucket = int(pct // 5)
-        if bucket != last_bucket:
+        if bucket != last_bucket or now - last_report >= 20:
             sp = max(0, done - initial_done) / max(now - t0, 0.1) / 1024 / 1024
             print(f"    {pct:5.1f}%  {done/1024/1024:8.1f}/{size/1024/1024:.1f} MB  "
                   f"{sp:5.2f} MB/s  ({dest.name})", flush=True)
             last_bucket = bucket
+            last_report = now
 
     stop.set()
     for t in ts:

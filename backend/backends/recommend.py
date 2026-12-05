@@ -528,6 +528,34 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
             },
         ))
 
+    # Optional candidate: locally benchmarked in a capped process, but a real
+    # 16 GB laptop still needs validation before it can be the default.
+    if hw.has_gpu:
+        ssd = Download("image", "ssd1b", "segmind/SSD-1B", "D:/models/ssd1b",
+                       [r"^model_index\.json$", r"^scheduler/", r"^tokenizer(_2)?/",
+                        r"^text_encoder(_2)?/(config\.json|model\.fp16\.safetensors)$",
+                        r"^unet/(config\.json|diffusion_pytorch_model\.fp16\.safetensors)$",
+                        r"^vae/(config\.json|diffusion_pytorch_model\.fp16\.safetensors)$"],
+                       [], 4.16, "SSD-1B FP16；实验方案，需实机验证")
+        mini = Download("mesh", "hunyuan_mini", "tencent/Hunyuan3D-2mini",
+                        "D:/models/hy3dgen/hunyuan3d-2mini",
+                        [r"^hunyuan3d-dit-v2-mini/", r"^hunyuan3d-vae-v2-mini/", r"^config\.json$"],
+                        [r"\.ckpt$"], 3.96)
+        deps = Download("framework", "pydeps", "torch + diffusers + hy3dgen", size_gb=4.0,
+                        note="在铸想独立环境安装推理依赖")
+        candidates = with_llm([deps, ssd, mini], need_ollama=not assets.get("ollama"), vram_cap=8)
+        out.append(Profile(
+            key="ssd1b_trial", name="新图片模型尝鲜（SSD-1B + 2mini）",
+            desc="采用 SDXL 蒸馏模型；先按阶段加载，质量和资源开销仍需在本机验证。",
+            backend_mode="direct", image_model="ssd1b", mesh_model="hunyuan_mini",
+            downloads=candidates, fits=hw.vram_gb >= 5.5 and hw.ram_gb >= 15,
+            reason="实验方案：6 GB 显存、16 GB 内存需留意系统空闲内存；建议先试生成，不自动替换现有方案。",
+            config_patch={"backend": {"mode": "direct"},
+                          "runtime": {"low_memory": True, "max_image_dimension": 512, "max_3d_octree": 192},
+                          "stages": {"image": {"default_model": "ssd1b"}, "3d": {"default_model": "hunyuan_mini"}},
+                          "models": {"image": {"ssd1b": {"path": "D:/models/ssd1b", "pipeline": "StableDiffusionXLPipeline", "steps": 25, "offload": "model", "quant": "none", "noise_threshold": 0.08}},
+                                     "3d": {"hunyuan_mini": {"path": "D:/models/hy3dgen/hunyuan3d-2mini", "loader": "hy3dgen.shapegen.Hunyuan3DDiTFlowMatchingPipeline", "subfolder": "hunyuan3d-dit-v2-mini", "steps": 30}}}}))
+
     # 只有 CPU 的机器
     if not hw.has_gpu:
         out.append(Profile(
@@ -564,7 +592,7 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
         if llm:
             p.config_patch["agent"] = {"enabled": True, "provider": "ollama"}
             p.config_patch.setdefault("models", {})["llm"] = {"default_model": llm.repo,
-                "fallback_model": llm.repo, "think": False, "models": {llm.repo: {"num_ctx": 2048 if hw.ram_gb < 20 else 4096}}}
+                "fallback_model": llm.repo, "think": False, "models": {llm.repo: {"num_ctx": 8192}}}
         elif assets.get("chat_endpoints"):
             ep = assets["chat_endpoints"][0]
             p.config_patch["agent"] = {"enabled": True, "provider": "strata", "strata_url": ep["url"].rstrip("/") + ("/v1" if ep["key"] == "ollama" else ""), "strata_model": ep["models"][0]}
@@ -615,7 +643,7 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
 
 def pick_default(profiles: list[Profile]) -> Profile | None:
     """默认选哪个：优先 fits 的、名字里带"零下载"的，其次 fits 的最后一个（质量最高）。"""
-    ok = [p for p in profiles if p.fits]
+    ok = [p for p in profiles if p.fits and p.key != "ssd1b_trial"]
     if not ok:
         return profiles[0] if profiles else None
     for p in ok:

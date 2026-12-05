@@ -670,20 +670,20 @@ def on_btn_refine(state: dict):
         _default_3d_model=_default_3d_model,
     ))
 
-def on_btn_generate(state: dict):
+def on_btn_generate(state: dict, progress=gr.Progress()):
     """薄封装 → ui/handlers_buttons.on_btn_generate（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _btn_generate(state, SimpleNamespace(
         conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
-        _default_3d_model=_default_3d_model,
+        _default_3d_model=_default_3d_model, progress=progress,
     ))
 
-def on_btn_model(state: dict):
+def on_btn_model(state: dict, progress=gr.Progress()):
     """薄封装 → ui/handlers_buttons.on_btn_model（2026-11-29 拆出）。"""
     from types import SimpleNamespace
     yield from _btn_model(state, SimpleNamespace(
         conv=ConversationManager(project=state or {}), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note,
-        _default_3d_model=_default_3d_model,
+        _default_3d_model=_default_3d_model, progress=progress,
     ))
 
 def on_btn_export_stl(state: dict):

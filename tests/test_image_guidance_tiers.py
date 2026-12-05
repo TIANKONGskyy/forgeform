@@ -145,3 +145,27 @@ def test_unknown_scheduler_raises(tmp_path):
             backend._apply_scheduler(pipe, 'NoSuchScheduler')
     finally:
         backend.close()
+
+
+def test_plain_resolution_uses_requested_dimensions(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, '_release_chat_gpu', lambda: None)
+    monkeypatch.setattr(pipeline.requests, 'get', lambda *a, **k: SimpleNamespace(status_code=200, content=b'image'))
+    p = _pipe_instance(tmp_path)
+    rec = _Recorder()
+    p.comfy = rec
+    p.config['models']['image']['sd15'] = {'steps': 25, 'guidance_tiers': SD15_TIERS}
+    p.generate_images('red mug', model_key='sd15', resolution='512×512', skip_cache=True)
+    assert (rec.calls[-1]['width'], rec.calls[-1]['height']) == (512, 512)
+
+
+def test_explicit_cfg_overrides_quality_tier(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, '_release_chat_gpu', lambda: None)
+    monkeypatch.setattr(pipeline.requests, 'get', lambda *a, **k: SimpleNamespace(status_code=200, content=b'image'))
+    p = _pipe_instance(tmp_path)
+    rec = _Recorder()
+    p.comfy = rec
+    p.config['models']['image']['sd15'] = {'steps': 25, 'guidance_tiers': SD15_TIERS}
+    p.generate_images('red mug', model_key='sd15', resolution='512×512', quality_name='标准',
+                      guidance_override=6.0, skip_cache=True)
+    assert rec.calls[-1]['guidance_scale'] == 6.0
+    assert rec.calls[-1]['guidance'] == 6.0

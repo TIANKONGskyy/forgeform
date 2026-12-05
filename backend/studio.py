@@ -719,6 +719,13 @@ class Studio:
                           '--timeout', '30', '--retries', '2'])
         self._task_detail('environment', '正在验证应用基础依赖')
         self.command([self.python, '-c', 'import gradio,fastapi,trimesh; print("基础环境验证通过")'])
+        self._task_detail('environment', '正在准备轻量主体分离模型')
+        try:
+            self.command([self.python, '-u', str(self.root / 'tools' / 'fetch_foreground.py')])
+        except RuntimeError:
+            if self.cancelled.is_set() or self.install_abort.is_set():
+                raise
+            self.log('轻量主体分离模型暂不可用，图片会保留原图；稍后可重试安装。')
         (venv / '.deps-ok').touch()
 
     def _install_prerequisites(self, serial_items):

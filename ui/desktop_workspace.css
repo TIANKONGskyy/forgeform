@@ -241,3 +241,20 @@ body[data-ff-theme="dark"] .gradio-container #asset_drawer{--body-text-color:#e9
 /* Keep the composer visible on typical laptop screens. */
 body[data-ff-view="workspace"] .gradio-container #chatbox{height:clamp(240px,34vh,420px)!important;min-height:240px!important}
 body[data-ff-view="workspace"] .gradio-container .creation-heading{padding:16px 22px!important;margin-bottom:12px!important}
+
+/* Simplify controls while preserving legibility at every menu depth. */
+.gradio-container :is(.workspace-menu,.reference-panel,.generation-settings,.advanced-tools,#workspace_details,#asset_drawer) :is(button,select,input,textarea){transition:background-color .16s ease,border-color .16s ease,color .16s ease!important;box-shadow:none!important}
+.gradio-container :is(.workspace-menu,.reference-panel,.generation-settings,.advanced-tools,#workspace_details,#asset_drawer) button:focus-visible{outline:2px solid var(--ff-accent)!important;outline-offset:2px!important}
+.gradio-container :is(.workspace-menu,.reference-panel,.generation-settings,.advanced-tools,#workspace_details) :is(.form,.block,.wrap){box-shadow:none!important}
+.gradio-container :is(.workspace-menu,.reference-panel,.generation-settings,.advanced-tools,#workspace_details) :is(.label-wrap,label,.info){opacity:1!important}
+.gradio-container #asset_drawer :is(button,.tab-nav button){border-radius:10px!important;min-height:38px!important}
+.gradio-container #asset_gallery img{object-fit:contain!important}
+@media(prefers-reduced-motion:reduce){.gradio-container :is(.workspace-menu,.reference-panel,.generation-settings,.advanced-tools,#workspace_details,#asset_drawer) :is(button,select,input,textarea){transition:none!important}}
+
+/* Creative-space model selectors remain native Gradio controls; emphasize the circular opener and contrast. */
+.gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) :is(.wrap,.wrap-inner){background:var(--ff-panel)!important;color:var(--ff-text)!important;border:1px solid var(--ff-line)!important;border-radius:18px!important;box-shadow:none!important;min-height:46px!important}
+.gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) :is(input,button,svg){color:var(--ff-text)!important;opacity:1!important}
+.gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) :is(button[aria-label],.icon-wrap){border-radius:50%!important;min-width:32px;min-height:32px;background:var(--ff-panel-2)!important}
+.gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) :is(ul.options,[role=listbox]){background:var(--ff-panel)!important;color:var(--ff-text)!important;border:1px solid var(--ff-line)!important;border-radius:16px!important;box-shadow:0 12px 34px #0003!important;padding:6px!important}
+.gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) [role=option]{color:var(--ff-text)!important;background:transparent!important;line-height:1.5!important;min-height:40px!important;border-radius:10px!important}
+.gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) [role=option]:hover{background:var(--ff-panel-2)!important}

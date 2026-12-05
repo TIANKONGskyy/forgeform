@@ -61,6 +61,17 @@ NOISE_THRESHOLD_BY_PIPE = {"StableDiffusionPipeline": 0.08}
 _INFERENCE_LOCK = threading.Lock()
 
 
+def _accepts_negative_prompt(pipe) -> bool:
+    """Some guidance-distilled pipelines have no negative-prompt input."""
+    import inspect
+    try:
+        parameters = inspect.signature(pipe.__call__).parameters
+        return ("negative_prompt" in parameters or
+                any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()))
+    except (TypeError, ValueError):
+        return False
+
+
 def _noise_score(img) -> float:
     """拉普拉斯方差：结构越清晰越低，纯噪声极高。用来挡"量化坏了但没报错"。"""
     try:
@@ -443,11 +454,10 @@ class DirectBackend:
         """同步执行推理，产物落盘，返回一个 job id。"""
         stage_name = workflow_data.get("stage") or stage or "image"
         params = workflow_data.get("params") or {}
-        self._interrupted = False
-        self._current = {"stage": stage_name, "params": params}
-
         job_id = uuid.uuid4().hex
         _INFERENCE_LOCK.acquire()
+        self._interrupted = False
+        self._current = {"stage": stage_name, "params": params}
         try:
             metadata = {}
             if stage_name == "image":
@@ -463,14 +473,9 @@ class DirectBackend:
                 raise ValueError(f"未知阶段: {stage_name}")
         finally:
             try:
-                runtime = self.config.get("runtime", {})
-                # ★ 2026-12-04：不再"每阶段全卸"。默认只保留最近用过的模型 ——
-                #   出图完接着建模、或连跑同一模型的几档参数时，省掉 12–15 秒重载。
-                if runtime.get("auto_cleanup", False):
-                    self._keeper.unload()
-                    purge('（运算结束）')
-                elif low_memory_mode() or not runtime.get("keep_models", False):
-                    self._keeper_trim(1)
+                # The user requested no model residency between generation jobs.
+                self._keeper.unload()
+                purge('（运算结束）')
             finally:
                 self._current = None
                 _INFERENCE_LOCK.release()
@@ -662,8 +667,10 @@ class DirectBackend:
             kwargs["guidance_scale"] = float(guidance)
         elif params.get("guidance") is not None:
             kwargs["guidance_scale"] = float(params["guidance"])
-        if negative and "guidance_scale" in kwargs and float(kwargs["guidance_scale"]) > 1.0:
+        if negative and "guidance_scale" in kwargs and float(kwargs["guidance_scale"]) > 1.0 and _accepts_negative_prompt(pipe):
             kwargs["negative_prompt"] = negative
+        elif negative:
+            self._log("[direct] 当前模型或 CFG 不支持负面提示词；继续使用正面约束")
 
         # 2026-12-04：允许按模型指定 scheduler（sd15 用 DPM-Solver++，12 步以下比 PNDM 稳）
         sched_name = str(cfg.get("scheduler") or opts.get("scheduler") or "").strip()
@@ -676,6 +683,18 @@ class DirectBackend:
                                      'backend': 'direct'}
         self._log(f"[direct] 出图 {key} ({pipe_cls_name}) {w}x{h} {steps}步 CFG={actual_guidance} scheduler={scheduler or '未知'} …")
         t0 = time.time()
+        progress_cb = params.get("progress_cb")
+        if callable(progress_cb):
+            import inspect
+            try:
+                supports_callback = "callback_on_step_end" in inspect.signature(pipe.__call__).parameters
+            except (TypeError, ValueError):
+                supports_callback = False
+            if supports_callback:
+                def on_step(_pipe, step, _timestep, callback_kwargs):
+                    progress_cb(step + 1, steps)
+                    return callback_kwargs
+                kwargs["callback_on_step_end"] = on_step
         out = pipe(**kwargs)
         img = out.images[0]
 
@@ -753,6 +772,14 @@ class DirectBackend:
 
         def build(quant: str, off: str):
             kw = dict(torch_dtype=dtype)
+            # Some local Diffusers snapshots contain only fp16 variant weights.
+            # Without the variant, from_pretrained looks for absent default files.
+            local = Path(str(ref))
+            unet = local / "unet"
+            if (unet.is_dir() and (unet / "diffusion_pytorch_model.fp16.safetensors").is_file()
+                    and not (unet / "diffusion_pytorch_model.safetensors").is_file()
+                    and not (unet / "diffusion_pytorch_model.bin").is_file()):
+                kw["variant"] = "fp16"
             if quant == "gguf":
                 if not hasattr(diffusers, "GGUFQuantizationConfig"):
                     raise RuntimeError("这个 diffusers 版本没有 GGUFQuantizationConfig")
@@ -827,6 +854,13 @@ class DirectBackend:
                 getattr(pipe, opt)()
             except Exception:
                 pass
+        if cls_name == "SanaSprintPipeline":
+            # Its 1024px VAE decode can exceed a 6 GB budget even for a
+            # 512px request; tiling was verified with a capped CUDA process.
+            try:
+                pipe.vae.enable_tiling(tile_sample_min_width=512, tile_sample_min_height=512)
+            except (AttributeError, TypeError) as exc:
+                self._log(f"[direct] SANA 分块解码不可用：{exc}")
         return pipe
 
     # ── 3D ────────────────────────────────────────────────────
@@ -910,9 +944,27 @@ class DirectBackend:
         pipe = self._keep(f"3d:{loader}:{ref}", build, need_gb=_need3d)
         self._log(f"[direct] 3D 生成 {key} steps={steps} octree={octree} …")
         t0 = time.time()
-        meshes = pipe(image=image, num_inference_steps=steps,
-                      guidance_scale=guidance, octree_resolution=octree,
-                      num_chunks=2000 if low_ram else 8000, output_type="trimesh")
+        kwargs_3d = dict(image=image, num_inference_steps=steps,
+                         guidance_scale=guidance, octree_resolution=octree,
+                         num_chunks=2000 if low_ram else 8000, output_type="trimesh")
+        text_prompt = str(params.get("prompt") or "").strip()
+        if text_prompt:
+            import inspect
+            try:
+                accepts_prompt = "prompt" in inspect.signature(pipe.__call__).parameters
+            except (TypeError, ValueError):
+                accepts_prompt = False
+            if accepts_prompt:
+                kwargs_3d["prompt"] = text_prompt
+                self._log("[direct] 建模使用图片与文字条件")
+            else:
+                self._log("[direct] 当前建模模型不支持文字条件，本次只使用图片")
+        progress_cb = params.get("progress_cb")
+        if callable(progress_cb) and loader.startswith("hy3dgen."):
+            def on_3d_step(step, _timestep, _outputs):
+                progress_cb(step + 1, steps)
+            kwargs_3d.update(callback=on_3d_step, callback_steps=1)
+        meshes = pipe(**kwargs_3d)
         mesh = meshes[0] if isinstance(meshes, (list, tuple)) else meshes
 
         # 【2026-11-26 修】直连后端原来完全没读 params["max_facenum"]，

@@ -1,0 +1,16 @@
+id: ssd1b
+kind: image
+label: SSD-1B · 轻量高清（实验）
+pipeline: StableDiffusionXLPipeline
+repo: segmind/SSD-1B
+vram_hint: 6
+notes: SDXL 蒸馏模型；本机限额测试可运行，6GB 笔记本仍需实测，使用模型内存卸载。
+defaults:
+  steps: 25
+  width: 512
+  height: 512
+  guidance: 7.5
+  dtype: float16
+  offload: model
+  quant: none
+  noise_threshold: 0.08
