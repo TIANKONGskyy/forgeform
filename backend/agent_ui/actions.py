@@ -117,3 +117,18 @@ def menu_open(conv, state, region=""):
         args=(ArgSpec("region", "enum", True, tuple(REGIONS.keys())),), elem_id="menu")
 def menu_close(conv, state, region=""):
     return {"output": close_menu(region)}
+
+
+@action("library.select", region="library", label="选中候选图",
+        args=(ArgSpec("path", "str", True),), requires_open=("library",), elem_id="asset_pick")
+def library_select(conv, state, path=""):
+    """等价于在作品库里点一张图：写入 selected 并进入选图阶段。"""
+    from pathlib import Path as _P
+    p_ = _P(path)
+    if not p_.is_file():
+        raise ValueError(f"文件不存在：{path}")
+    state["selected"] = str(p_)
+    if state.get("phase") in (None, "", "empty"):
+        state["phase"] = "selecting"
+    _save(state)
+    return {"output": {"selected": str(p_), "phase": state.get("phase")}}

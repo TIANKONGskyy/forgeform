@@ -234,6 +234,29 @@
         "elem_id": "menu",
         "highlight": true
       }
+    },
+    {
+      "name": "library__select",
+      "action": "library.select",
+      "label": "选中候选图",
+      "region": "library",
+      "description": "选中候选图（区域：library，需先展开 library）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "path"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "ui": {
+        "elem_id": "asset_pick",
+        "highlight": true
+      }
     }
   ]
 }

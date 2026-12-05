@@ -1857,6 +1857,25 @@ if __name__ == "__main__":
             pass
         return _JSON(trace, status_code=200 if ok else 500)
 
+    @_sa.get("/agent/activity")
+    def _agent_activity(limit: int = 20, actor: str = ""):
+        """最近的操作流水（人 + Agent 同一条流）。"""
+        from pathlib import Path as _P
+        p = _P("logs") / "agent-ops.jsonl"
+        if not p.is_file():
+            return _JSON({"items": []})
+        lines = p.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+        items = []
+        for line in lines[-max(1, min(int(limit), 200)):]:
+            try:
+                e = json.loads(line)
+            except Exception:
+                continue
+            if actor and e.get("actor") != actor:
+                continue
+            items.append(e)
+        return _JSON({"items": items[::-1]})
+
     @_sa.get("/agent/tutorials")
     def _agent_tutorials():
         from pathlib import Path as _P

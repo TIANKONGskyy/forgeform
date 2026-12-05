@@ -76,4 +76,38 @@
     setTimeout(poll, 300);
   }
   poll();
+
+  // ── 活动面板：人和 Agent 的操作流水（M4）──────────────
+  const panel = document.createElement('div');
+  panel.id = 'ff-agent-activity';
+  panel.style.cssText = 'margin-top:14px;border:1px solid #273042;border-radius:14px;' +
+    'background:#141a27;padding:10px 14px;font:12px/1.6 system-ui,sans-serif;color:#9da9bd;' +
+    'max-height:190px;overflow:auto;';
+  panel.innerHTML = '<div style="font-weight:600;color:#edf1fa;margin-bottom:6px">最近操作</div>' +
+    '<div id="ff-aa-list">暂无记录</div>';
+  function mountPanel() {
+    if (document.getElementById('ff-agent-activity')) return;
+    const anchor = document.querySelector('.action-bar') || document.querySelector('#chatbox');
+    if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(panel, anchor.nextSibling);
+    else document.body.appendChild(panel);
+  }
+  async function refreshActivity() {
+    try {
+      const r = await fetch('/agent/activity?limit=12', { cache: 'no-store' });
+      const j = await r.json();
+      const list = document.getElementById('ff-aa-list');
+      if (!list) return;
+      if (!j.items || !j.items.length) { list.textContent = '暂无记录'; return; }
+      list.innerHTML = j.items.map(it => {
+        const who = it.actor === 'human' ? '你' : 'Agent';
+        const ok = it.result === 'ok';
+        const color = ok ? '#22d3ee' : '#f87171';
+        const took = it.duration_s ? ' · ' + it.duration_s + 's' : '';
+        return '<div style="padding:2px 0;border-bottom:1px dashed rgba(39,48,66,.6)">' +
+          '<span style="color:' + color + '">●</span> ' + who + ' · ' + (it.action || '') +
+          took + (ok ? '' : ' · ' + (it.error || '')) + '</div>';
+      }).join('');
+    } catch (e) { /* ignore */ }
+  }
+  setTimeout(() => { mountPanel(); refreshActivity(); setInterval(refreshActivity, 4000); }, 1200);
 })();

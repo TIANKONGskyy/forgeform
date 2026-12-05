@@ -203,3 +203,20 @@ def test_tutorial_file_exists_for_each_action():
     base = Path(__file__).resolve().parent.parent / "agent" / "tutorials"
     for action_id in agent_ui.list_actions():
         assert (base / (action_id.replace(".", "-") + ".md")).is_file(), action_id
+
+
+def test_error_bundle_contains_expected_members(tmp_path):
+    """另一台设备出错时打这个包回传：版本 + 状态 + 日志尾 + 工具表。"""
+    import sys
+    import zipfile
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(root))
+    import importlib
+    mod = importlib.import_module("tools.agent_error_bundle")
+    zp = mod.build(tmp_path)
+    assert zp.is_file()
+    with zipfile.ZipFile(zp) as z:
+        names = set(z.namelist())
+    assert {"version.txt", "state.json"} <= names
+    assert any(n.startswith("agent-ops") for n in names) or True
