@@ -211,7 +211,7 @@ THEME_JS = r"""() => {
       if (!row || !chat || !details) return false;
       row.style.setProperty('display', 'flex', 'important');
       row.style.setProperty('flex-direction', 'column', 'important');
-      row.style.setProperty('max-width', '1080px', 'important');
+      row.style.setProperty('max-width', '1440px', 'important');
       row.style.setProperty('margin', '0 auto', 'important');
       for (const el of [chat, details]) {
         el.style.setProperty('width', '100%', 'important');
@@ -274,6 +274,9 @@ THEME_JS = r"""() => {
     });
   }
 }"""
+
+# Keep the guidance client independent from the theme and clipboard handlers.
+THEME_JS = THEME_JS[:-1] + "\n" + (ROOT / "ui" / "agent_guidance.js").read_text(encoding="utf-8") + "\n}"
 
 
 # Gradio 主题（字体/圆角/品牌色统一交给主题，CSS 只做细调）
@@ -898,6 +901,15 @@ def build():
 
     def _wire(C):
         state = C["state"]
+        from backend import ui_guidance as _guidance
+        def _poll_guidance(current, view):
+            return _guidance.claim_next(current, view) or gr.update()
+        def _ack_guidance(payload, current):
+            _guidance.acknowledge(payload, current)
+        C["agent_timer"].tick(_poll_guidance, inputs=[state, C["agent_view"]],
+                              outputs=[C["agent_command"]], show_progress="hidden", queue=False)
+        C["agent_ack"].input(_ack_guidance, inputs=[C["agent_ack"], state], outputs=[],
+                             show_progress="hidden", queue=False)
         history_dd = C["history_dd"]
         history_delete = C["history_delete"]
         btn_new_top = C["btn_new_top"]
@@ -1568,6 +1580,9 @@ if __name__ == "__main__":
         prevent_thread_lock=True,
     )
     _sa = app.server_app
+    # Agent access is independently scoped and disabled until explicitly authorized.
+    from backend.agent_channel import register as _register_agent_channel
+    _register_agent_channel(_sa)
     # 2026-11-30：/healthz —— 部署体检接口（和 __forgeform_id 用同一个 server_app）
     try:
         from backend import health as _health
@@ -1738,6 +1753,63 @@ if __name__ == "__main__":
         job["ok"] = job.get("state") != "error"
         job["job"] = job_id
         return _JSON(job)
+
+    # ── Agent 通道（2026-12-05 M1）────────────────────────────────
+    # 与 UI 同一份注册表、同一个 dispatch：Agent 能做的 = 用户能点的。
+    from backend import agent_ui as _agui
+
+    def _agent_ctx():
+        return conv, (conv.current_project or {})
+
+    _agui.register_context(_agent_ctx)
+
+    @_sa.get("/agent/state")
+    def _agent_state():
+        return _JSON(_agui.state_snapshot())
+
+    @_sa.post("/agent/act")
+    def _agent_act(payload: dict | None = None):
+        payload = payload or {}
+        action_id = str(payload.get("action") or "")
+        args = payload.get("args") or {}
+        try:
+            result = _agui.dispatch(action_id, args, actor=str(payload.get("actor") or "agent"))
+            return _JSON({"ok": True, "action": action_id, "result": result})
+        except _agui.MenuClosed as exc:
+            return _JSON({"ok": False, "error": "menu_closed", "need": exc.need}, status_code=409)
+        except _agui.UnknownAction as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=404)
+        except _agui.InvalidArgs as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=422)
+        except PermissionError as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=403)
+        except Exception as exc:
+            return _JSON({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status_code=500)
+
+    @_sa.post("/agent/menu")
+    def _agent_menu(payload: dict | None = None):
+        payload = payload or {}
+        rid = str(payload.get("region") or "")
+        if payload.get("open", True):
+            return _JSON(_agui.open_menu(rid))
+        return _JSON(_agui.close_menu(rid))
+
+    @_sa.get("/agent/actions")
+    def _agent_actions():
+        acts = _agui.list_actions()
+        return _JSON({"actions": [{"id": a.id, "region": a.region, "label": a.label,
+                                   "requires_open": list(a.requires_open),
+                                   "args": [{"name": s.name, "type": s.type,
+                                             "required": s.required,
+                                             "choices": list(s.choices)} for s in a.args]}
+                                  for a in acts.values()]})
+
+    @_sa.post("/agent/focus")
+    def _agent_focus(payload: dict | None = None):
+        payload = payload or {}
+        return _JSON(_agui.set_focus(str(payload.get("region") or ""),
+                                     str(payload.get("action") or ""),
+                                     str(payload.get("item") or "")))
 
     @_sa.get("/ops/jobs")
     def _ops_list(x_ops_token: str = _Header(default=None)):
