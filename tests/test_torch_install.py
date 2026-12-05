@@ -122,3 +122,62 @@ def test_cuda_tag_can_be_overridden(monkeypatch):
     assert torch_install.cuda_tag() == 'cu128'
     monkeypatch.delenv('FORGEFORM_TORCH_TAG')
     assert torch_install.cuda_tag() == 'cu126'
+
+
+def test_cached_wheels_download_then_install_locally(monkeypatch, tmp_path):
+    monkeypatch.setattr(torch_install, '_get', lambda url, timeout=25: SAMPLE)
+    rec = Recorder()
+    assert torch_install.install('py.exe', rec, log=lambda *_: None, cache_dir=tmp_path) == 'aliyun-pytorch-wheels'
+    assert 'fetch_torch_wheels.py' in ' '.join(rec.calls[0])
+    assert any('torch-2.14.1+cu126-cp311-cp311-win_amd64.whl' in a for a in rec.calls[1])
+    assert any('torchvision-0.29.1+cu126-cp311-cp311-win_amd64.whl' in a for a in rec.calls[1])
+
+
+def test_download_failure_falls_back_to_official(monkeypatch, tmp_path):
+    monkeypatch.setattr(torch_install, '_get', lambda url, timeout=25: SAMPLE)
+    rec = Recorder(fail_first=1)
+    assert torch_install.install('py.exe', rec, log=lambda *_: None, cache_dir=tmp_path) == 'pytorch-official'
+    assert 'download.pytorch.org' in ' '.join(rec.calls[1])
+
+
+def test_pick_any_falls_back_to_next_cuda_tag(monkeypatch):
+    """2026-12-05：一个 tag 缺轮子时换下一个，而不是直接跳官方源。"""
+    seen = []
+
+    def fake_pick(tag="", cp=""):
+        seen.append(tag)
+        if tag == "cu126":
+            return None
+        return ("2.5.1", "0.20.1", torch_install.MIRROR.format(tag=tag))
+
+    monkeypatch.setattr(torch_install, "pick", fake_pick)
+    hit = torch_install.pick_any("cp311", tags=["cu126", "cu121"])
+    assert hit == ("2.5.1", "0.20.1", torch_install.MIRROR.format(tag="cu121"), "cu121")
+    assert seen == ["cu126", "cu121"]
+
+
+def test_pick_any_honours_env_tag(monkeypatch):
+    monkeypatch.setenv("FORGEFORM_TORCH_TAG", "cu118")
+    assert torch_install.candidate_tags() == ["cu118"]
+
+
+def test_install_fails_fast_when_official_unreachable(monkeypatch):
+    """镜像没命中 + 官方源连不上 → 立刻给出可执行结论，不挂十分钟。"""
+    monkeypatch.setattr(torch_install, "pick_any", lambda cp, log=None: None)
+    monkeypatch.setattr(torch_install, "probe", lambda url, timeout=3.0: False)
+    called = []
+    with pytest.raises(RuntimeError) as exc:
+        torch_install.install("python", lambda argv: called.append(argv),
+                              log=lambda m: None, cache_dir=None)
+    assert "官方源连不上" in str(exc.value)
+    assert called == []          # 一次 pip 都没跑
+
+
+def test_diagnose_reports_each_tag(monkeypatch):
+    monkeypatch.setattr(torch_install, "pick", lambda tag="", cp="": ("2.14.1", "0.29.1", "m") if tag == "cu126" else None)
+    monkeypatch.setattr(torch_install, "probe", lambda url, timeout=3.0: True)
+    info = torch_install.diagnose("python")
+    assert info["cp"].startswith("cp")
+    assert info["mirror"]["cu126"]["ok"] is True
+    assert info["mirror"]["cu121"]["ok"] is False
+    assert info["official"]["reachable"] is True

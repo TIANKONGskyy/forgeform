@@ -29,6 +29,9 @@ from pathlib import Path
 MIRROR = "https://mirrors.aliyun.com/pytorch-wheels/{tag}/"
 OFFICIAL = "https://download.pytorch.org/whl/{tag}"
 DEFAULT_TAG = "cu126"
+# 老驱动 / 镜像缺 tag 时依次退：cu126 → cu124 → cu121 → cu118。
+# 之前只试 cu126，取不到就直接跳官方源（国内 0 字节卡 10 分钟）。
+CANDIDATE_TAGS = ("cu126", "cu124", "cu121", "cu118")
 UA = {"User-Agent": "ForgeForm-TorchInstall/1.0"}
 
 
@@ -126,6 +129,60 @@ def pick(tag: str = "", cp: str = "") -> tuple[str, str, str] | None:
     return hit[0], hit[1], url
 
 
+def candidate_tags() -> list[str]:
+    env = (os.environ.get("FORGEFORM_TORCH_TAG") or "").strip()
+    if env:
+        return [env]
+    return list(CANDIDATE_TAGS)
+
+
+def pick_any(cp: str = "", tags: list[str] | None = None, log=None) -> tuple[str, str, str, str] | None:
+    """按顺序试多个 CUDA tag，返回 (torch, vision, 镜像目录, tag)。
+
+    ★ 2026-12-05：现场（另一台电脑）一键安装卡住，根因是只试 cu126：
+      取不到就直接跳 download.pytorch.org，而国内那条 0 字节能卡十分钟。
+      现在镜像缺 tag / 缺该解释器的轮子时，先换下一个 tag，最后才考虑官方源。
+    """
+    cp = cp or python_tag()
+    for tag in (tags or candidate_tags()):
+        hit = pick(tag, cp)
+        if hit:
+            return hit[0], hit[1], hit[2], tag
+        if log:
+            log(f'镜像里没找到 {cp} 的 {tag} 轮子，试下一个（{tag} → 下一个）')
+    return None
+
+
+def probe(url: str, timeout: float = 3.0) -> bool:
+    """TCP 探测：只判断"能不能连上"，不下载任何字节。"""
+    import socket
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        if not host:
+            return False
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def diagnose(python: str = "") -> dict:
+    """给现场排查用：解释器标签、各 tag 的镜像情况、官方源可达性、本地已有轮子。"""
+    cp = python_tag(python)
+    info: dict = {"python": python or sys.executable, "cp": cp, "mirror": {}, "official": {}}
+    for tag in candidate_tags():
+        hit = pick(tag, cp)
+        info["mirror"][tag] = {"ok": bool(hit),
+                               "torch": hit[0] if hit else "", "torchvision": hit[1] if hit else ""}
+    tag = candidate_tags()[0]
+    official = OFFICIAL.format(tag=tag)
+    info["official"] = {"url": official, "reachable": probe(official, 4.0)}
+    return info
+
+
 def _host(url: str) -> str:
     m = re.match(r'https?://([^/]+)', url or '')
     return m.group(1) if m else ''
@@ -139,7 +196,7 @@ def _pypi_index() -> str:
         return "https://mirrors.aliyun.com/pypi/simple"
 
 
-def install(python: str, command, log=print, extra_args=(), tag: str = "", should_abort=None) -> str:
+def install(python: str, command, log=print, extra_args=(), tag: str = "", should_abort=None, cache_dir=None) -> str:
     """装 torch + torchvision；返回实际用的来源名。
 
     command：安装器的执行器（Studio.command），负责进度/取消/空闲看门狗；
@@ -148,11 +205,11 @@ def install(python: str, command, log=print, extra_args=(), tag: str = "", shoul
     tag = tag or cuda_tag()
     extra = list(extra_args or ())
     cp = python_tag(python)
-    pinned = pick(tag, cp)
+    pinned = pick_any(cp, log=log)
     errors: list[str] = []
 
     if pinned:
-        torch_v, vision_v, mirror = pinned
+        torch_v, vision_v, mirror, tag = pinned
         index = _pypi_index()
         log(f'从阿里云 pytorch-wheels 装 PyTorch {torch_v}+{tag} / torchvision {vision_v}+{tag}'
             f'（{cp} win_amd64，国内镜像，比官方源快）')
@@ -162,6 +219,17 @@ def install(python: str, command, log=print, extra_args=(), tag: str = "", shoul
                 '--timeout', '20', '--retries', '1', *extra,
                 '--trusted-host', _host(mirror), '--trusted-host', _host(index)]
         try:
+            if cache_dir is not None:
+                cache = Path(cache_dir)
+                names = [f'torch-{torch_v}+{tag}-{cp}-{cp}-win_amd64.whl',
+                         f'torchvision-{vision_v}+{tag}-{cp}-{cp}-win_amd64.whl']
+                helper = Path(__file__).resolve().parent.parent / 'tools' / 'fetch_torch_wheels.py'
+                log('正在并行下载 PyTorch 安装包；支持的服务器可断点续传。')
+                command([sys.executable, '-u', str(helper), '--cache', str(cache),
+                         '--mirror', mirror, *names])
+                argv = [python, '-m', 'pip', 'install', *(str(cache / n) for n in names),
+                        '--index-url', index, '--timeout', '20', '--retries', '1',
+                        *extra, '--trusted-host', _host(index)]
             command([a for a in argv if a])
             return 'aliyun-pytorch-wheels'
         except RuntimeError as exc:
@@ -170,13 +238,21 @@ def install(python: str, command, log=print, extra_args=(), tag: str = "", shoul
             log(f'国内镜像没装成（{exc}），改用 PyTorch 官方源重试。')
             errors.append(str(exc))
     else:
-        log(f'镜像目录里没找到 {cp} 的 {tag} 轮子，改用 PyTorch 官方源。')
+        log(f'镜像里没有 {cp} 可用的 CUDA 轮子（试过 {", ".join(candidate_tags())}），'
+            f'只能试 PyTorch 官方源。')
 
     official = OFFICIAL.format(tag=tag)
     if should_abort and should_abort():
         raise RuntimeError('任务已取消，可重试续传')
+    # ★ 2026-12-05：官方源在国内经常"能连上但 0 字节"，pip 会安静地挂十分钟。
+    #   先做 3 秒 TCP 探测：连不上就直接给结论，别让用户对着进度条干等。
+    if not probe(official, 3.0):
+        raise RuntimeError(
+            f'PyTorch 官方源连不上（{_host(official)}），国内镜像也没有 {cp} 的可用轮子。'
+            f'排查：运行 python -m backend.torch_install --check 看具体是哪一环；'
+            f'或设置 FORGEFORM_TORCH_TAG=cu121/cu118 再试。')
     argv = [python, '-m', 'pip', 'install', 'torch', 'torchvision', *extra,
-            '--index-url', official, '--timeout', '20', '--retries', '1',
+            '--index-url', official, '--timeout', '15', '--retries', '0',
             '--trusted-host', _host(official)]
     try:
         command([a for a in argv if a])
@@ -184,3 +260,20 @@ def install(python: str, command, log=print, extra_args=(), tag: str = "", shoul
     except RuntimeError as exc:
         errors.append(str(exc))
     raise RuntimeError('PyTorch 安装失败（镜像与官方源都没成功）：' + '；'.join(errors[-2:]))
+
+
+def _main(argv: list[str]) -> int:
+    import json
+    if '--check' in argv:
+        info = diagnose()
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+        ok = any(v.get('ok') for v in info['mirror'].values())
+        print('结论：' + ('镜像可用' if ok else '镜像不可用，只能走官方源')
+              + f"（解释器 {info['cp']}，官方源可达={info['official']['reachable']}）")
+        return 0 if ok else 2
+    print('用法：python -m backend.torch_install --check')
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(_main(sys.argv[1:]))

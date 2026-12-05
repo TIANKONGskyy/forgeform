@@ -21,7 +21,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 PIP_IDLE_TIMEOUT = 600  # seconds with no output; ordinary long downloads may continue
-PIP_TORCH_IDLE_TIMEOUT = 180
+# 2026-12-05: 2.5 GB 的 torch 轮子在慢网/镜像限速时，180 秒没读到新输出就杀掉，
+# 反复重试看起来就是「一直卡在那里」。给到 15 分钟，并靠 IO 计数+心跳判活。
+PIP_TORCH_IDLE_TIMEOUT = 900
 PIP_IDLE_NOTICE = 30
 
 _INSTALL_LOCK_STATE = threading.local()
@@ -767,7 +769,8 @@ class Studio:
                         self.log(message)
                     self._torch_source = _torch.install(
                         self.python, self.command, torch_log, extra_args=torch_options,
-                        should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set())
+                        should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set(),
+                        cache_dir=self.root / 'runtime' / 'downloads' / 'pytorch')
                     self.log(f'PyTorch 来源：{self._torch_source}')
                     self._task_detail('environment', '正在安装图片模型依赖')
                     self._pip_install_with_fallback(['diffusers', 'transformers==5.14.1',
