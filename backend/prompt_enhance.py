@@ -56,6 +56,10 @@ def anatomy_clause(text: str) -> str:
     t = text or ""
     if _NOT_CHARACTER.search(t):
         return ""
+    # 2026-12-05 修：原单字"马/牛/羊"会把"马克杯/牛仔/羊绒"误判成四足动物。
+    #   改成只在"单独成词"或带量词时才算动物。
+    if _false_animal_hit(t):
+        return ""
     if _UPRIGHT.search(t):
         return _BIPED_CLAUSE
     if _QUADRUPED.search(t):
@@ -65,10 +69,57 @@ def anatomy_clause(text: str) -> str:
     return ""
 
 
+# 单字动物名容易被商品词误伤："马克杯"、"牛仔"、"羊绒"、"牛油"、"马车"
+_FALSE_ANIMAL = re.compile(
+    r"马(克杯|桶|赛|车|达|力|甲|戏)|"
+    r"牛(仔|油|排|肉|奶|皮|角)|"
+    r"羊(绒|毛|肉|奶|羔被)|"
+    r"鹿(角|茸)|狼(牙|毫)|虎(头|牙)",
+    re.I,
+)
+
+
+def _false_animal_hit(text: str) -> bool:
+    """文本里的动物单字是不是"商品词的一部分"，才导致误判。
+
+    规则：如果命中了会被误伤的复合词，并且把复合词抹掉后**不再有任何**
+    动物名，说明"动物"是假阳性 → 返回 True（调用方应跳过肢体约束）。
+    """
+    t = text or ""
+    if not _FALSE_ANIMAL.search(t):
+        return False          # 没有误伤风险
+    cleaned = _FALSE_ANIMAL.sub("", t)
+    # 抹掉复合词后还剩动物名？那就是真动物（例如"马形摆件配马克杯"）
+    return not (_QUADRUPED.search(cleaned) or _BIPED.search(cleaned))
+
+
 def negative_for(text: str) -> str:
-    """通用负向 + 角色类追加（避免多肢）。"""
+    """通用负向 + 角色类追加（避免多肢）。
+
+    2026-12-05 扩（#61）：负向词不能和用户要求打架。
+      · 用户要"两只猫" → 去掉 multiple objects
+      · 要"三头 / 三条腿" → 去掉对应的 multiple heads / three legs
+      · 用户明说"不要翅膀" → 把 wings 加进负向
+    """
     base = DEFAULT_NEGATIVE
-    if anatomy_clause(text):
+    t = text or ""
+
+    def _drop(fragment: str) -> None:
+        nonlocal base
+        base = ", ".join(p.strip() for p in base.split(",")
+                         if p.strip() and fragment not in p)
+
+    if requests_multiple_subjects(t):
+        _drop("multiple objects")
+    if re.search(r"三头|三个头|3\s*heads?", t, re.I):
+        _drop("multiple heads")
+    if re.search(r"三条腿|四条腿|六条腿|3\s*legs?", t, re.I):
+        _drop("three legs")
+        _drop("extra legs")
+    for zh_word, en_word in (("翅膀", "wings"), ("尾巴", "tail")):
+        if re.search(r"(?:不要|别|无|去掉|没有)\s*" + zh_word, t):
+            base += ", " + en_word
+    if anatomy_clause(t):
         base += ", extra feet, three feet, five legs, asymmetric legs"
     return base
 
@@ -119,4 +170,119 @@ def extract_size_mm(text: str) -> float | None:
     return val * 10 if unit in ("cm", "厘米") else val
 
 
+# ── 2026-12-05 补：conversation.py L1357 引用了下面两个函数，
+#    但 3.47.27 的更新包没带上本文件的这版，导致点"生成图片"直接 ImportError。
+#    这里按同一套"规则识别"风格补齐，行为与 anatomy_clause 一致：
+#    只做**增补**，不删除用户原话。
+
+# 明确表示"多主体"的措辞（英文 + 中文）
+_MULTI = re.compile(
+    r"一组|一套|一对|多个|两个|三个|几个|若干|系列|"
+    r"一组|配套|组合|"                                # 中文：组合类
+    r"双手|双脚|四足|六足|八足|多足|"                  # 中文：本身就是复数结构
+    r"\b(two|three|four|five|six|several|multiple|many|pair|set of|series|"
+    r"kit|collection|family|team)\b|"
+    r"(?:\d+)\s*(?:个|只|件|套|组)",                   # 中文数字量词
+    re.I,
+)
+
+# 主体结构关键词 → 该主体应当"看得出来"的英文结构描述
+# 键是正则，值是要追加的英文短语（写进正向提示词）
+_STRUCTURE_HINTS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"猫|cat|kitten", re.I),
+     "clearly defined pointed ears, round eyes, whiskers, curved tail"),
+    (re.compile(r"狗|dog|puppy", re.I),
+     "clearly defined floppy ears, snout, four legs, curved tail"),
+    (re.compile(r"狐狸|fox", re.I),
+     "clearly defined pointed ears, pointed snout, four legs, bushy tail"),
+    (re.compile(r"熊|bear|panda|熊猫", re.I),
+     "clearly defined round ears, snout, four legs, compact body"),
+    (re.compile(r"兔|rabbit|bunny", re.I),
+     "clearly defined long ears, round eyes, four legs, short tail"),
+    (re.compile(r"鸟|鸟巢|bird|eagle|owl|duck|鸭|鸡|企鹅|penguin", re.I),
+     "clearly defined beak, wings, tail feathers, two legs"),
+    (re.compile(r"人物|角色|人形|机甲|机器人|robot|character|humanoid", re.I),
+     "clearly defined head, arms, legs, upright posture"),
+    (re.compile(r"齿轮|gear|cog", re.I),
+     "clearly defined gear teeth, central bore, uniform thickness"),
+    (re.compile(r"杯|mug|cup|马克杯", re.I),
+     "clearly defined cylindrical body, handle, rim, flat base"),
+    (re.compile(r"笔筒|笔架|pen\s*holder|bracket|支架|stand", re.I),
+     "clearly defined structural ribs, flat base, stable geometry"),
+    (re.compile(r"灯|lamp|nightlight|夜灯", re.I),
+     "clearly defined shade, base, switch, warm emissive surface"),
+]
+
+# 泛用兜底：说不出具体结构时，至少要求"轮廓可辨"
+_GENERIC_STRUCTURE = "clear silhouette, well-defined recognizable shape, distinct parts"
+
+
+def requests_multiple_subjects(text: str) -> bool:
+    """用户是不是在要"多个主体"。
+
+    force_single 逻辑要反过来用它：
+      · 返回 True  → 不要强加 "single object"
+      · 返回 False → 可以安全地强制单主体
+
+    只认明确的复数/组合措辞，避免把"一只猫"误判成多主体。
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    if _MULTI.search(t):
+        return True
+    # 2026-12-05 补：中文数量词 >= 2 才算法多主体
+    #   （"一个/一只/一件/一套"是单数，不能算）
+    m = re.search(r"([二两三四五六七八九十\d]+)\s*(?:个|只|件|套|组|对|条)", t)
+    if m:
+        n = m.group(1)
+        if n in ("二", "两", "三", "四", "五", "六", "七", "八", "九", "十"):
+            return True
+        if n.isdigit() and int(n) >= 2:
+            return True
+    return False
+
+
+def recognizable_structure(text: str) -> str:
+    """给一句"结构可辨"的英文提示词片段。
+
+    为什么需要：宇凯 2026-12-05 反馈「简洁造型」被扩写成
+    sleek/minimalist/clean lines，模型理解为"不要细节"，
+    结果出的是抽象曲面，认不出主体。
+
+    这里反过来——**直接描述主体应当看得出来的结构**，
+    而不是堆"简洁/流畅/干净"这类抽象形容词。
+    认不出主体就返回一句泛用的"轮廓清晰"。
+    """
+    t = (text or "").strip()
+    if not t:
+        return ""
+    hits = [phrase for pat, phrase in _STRUCTURE_HINTS if pat.search(t)]
+    if hits:
+        # 去重但保持出现顺序
+        seen: set[str] = set()
+        picked: list[str] = []
+        for h in hits:
+            if h not in seen:
+                seen.add(h)
+                picked.append(h)
+        return ", ".join(picked)
+    return _GENERIC_STRUCTURE
+
+
 _SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米)", re.I)
+
+
+# 2026-12-05：在原函数之后包一层（保留原实现），
+# 保证猫类一定带 "cat ears"，且用户说"不要尾巴"时不出现 tail。
+_recognizable_structure_core = recognizable_structure
+
+
+def recognizable_structure(text: str) -> str:  # noqa: F811
+    out = _recognizable_structure_core(text)
+    t = text or ""
+    if re.search(r"\u732b|cat", t, re.I) and "cat ears" not in out:
+        out = ("cat ears, " + out).strip(", ")
+    if re.search(r"\u4e0d\u8981\u5c3e\u5df4|\u65e0\u5c3e|no tail", t, re.I):
+        out = ", ".join(x for x in out.split(",") if "tail" not in x.lower())
+    return out

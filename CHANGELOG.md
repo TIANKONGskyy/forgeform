@@ -2,6 +2,19 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.47.29 — 合入笔记本修复（#70/#71）
+
+- **并入笔记本 `prompt_enhance.py`**：`requests_multiple_subjects` / `recognizable_structure` / `_STRUCTURE_HINTS`，
+  修掉“点生成图片报 ImportError”（74 行新增）；并补上负向词与用户要求的冲突处理：
+  要两只猫不再压 `multiple objects`、要三头/三腿不再压对应词、“不要翅膀”会写进负向。
+- **并入笔记本 `resource_policy.py`**：`runtime.keep_models=false` 也视为允许释放共享对话服务。
+- **pipeline 真正释放 Ollama 显存**（笔记本 #71 修复 4）：
+  旧代码 `provider != strata` 就整段 return，provider=ollama 的机器永远不释放；
+  现在 ollama 也走“等回答结束 → `ollama_stop()`”，并用模块级标记保证一次生成只卸一次；
+  `generate_images` 开头也会调用（之前只有生成 3D 调）。笔记本实测：腾出 ~1.6 GB。
+- 未合入（下一轮）：`describer` 的角色锚定 ROLE_PROMPT、conversation 的
+  `_hd_target_resolution`（现由 `pipeline.hd_redraw_policy` 提前拦截）、startup 的 direct 模式提示。
+
 ## v3.47.28 — 提示词不再把“简洁”翻成“去细节”
 
 - 笔记本 #61 A/B 实测：同一 SD1.5、只换提示词，从“抽象曲面雕塑”变成“真实猫”。

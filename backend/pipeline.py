@@ -80,6 +80,9 @@ def hd_redraw_policy(config: dict | None = None) -> str:
     return 'on'
 
 
+_CHAT_GPU_RELEASED = False
+
+
 def _release_chat_gpu() -> None:
     """生成前把对话大脑让出去。
 
@@ -88,8 +91,30 @@ def _release_chat_gpu() -> None:
     如果对话正在回答，先等它答完（最多 30s），还忙就拒绝这次生成——
     不打断回答，也不让 ComfyUI 和 Strata 抢显存。
     """
+    global _CHAT_GPU_RELEASED
     from backend import describer, gpu_state
-    if describer._agent_cfg_light().get("provider") != "strata":
+    provider = describer._agent_cfg_light().get("provider")
+    # 2026-12-05（笔记本 #71）：以前非 strata 就整段 return，
+    #   provider=ollama 的机器永远不释放：qwen3.5:2b 常驻 1.7GB，
+    #   出图只剩 4.3GB → 走 CPU offload → 吃内存 → 一步 47 秒。
+    if provider == "ollama":
+        if not _shared_release_allowed():
+            print("[pipeline] 保留共享对话服务；若显存不足请等待或手动释放。")
+            return
+        if gpu_state.is_chatting():
+            print("[pipeline] 对话还在回答，等它结束后再让出显存…")
+            if not gpu_state.wait_chat_idle(30):
+                raise RuntimeError("对话还在回答，请等这一轮结束后再点生成")
+        if _CHAT_GPU_RELEASED:
+            return
+        try:
+            describer.ollama_stop()
+            _CHAT_GPU_RELEASED = True
+            print("[pipeline] 已卸载 Ollama 对话模型，腾出显存给生成")
+        except Exception as exc:
+            print(f"[pipeline] 卸载 Ollama 模型失败（不影响生成）：{exc}")
+        return
+    if provider != "strata":
         return
     if not _shared_release_allowed():
         print("[pipeline] 保留共享对话服务；若显存不足请等待或手动释放。")
@@ -363,6 +388,10 @@ class Pipeline:
         steps_override：>0 时覆盖质量档位计算的步数，让 UI 步数滑块生效。
         reference_image：ComfyUI 使用 Qwen-Image-2.1，直连使用已选模型的 img2img。
         """
+        global _CHAT_GPU_RELEASED
+        _CHAT_GPU_RELEASED = False
+        _release_chat_gpu()      # 2026-12-05：出图前也要让出对话显存
+
         from .stages.base import StageResult
 
         # ★ 2026-11-15：模型配置里写了 cloud 就走云端（本地没装权重也能出图）。
