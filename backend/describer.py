@@ -16,8 +16,8 @@ _CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
 
 # config 缺失时的兜底（保守但可用：预算给足，避免推理模型饿死正文）
 _DEFAULT_LLM = {
-    "default_model": "qwen3.8:latest",
-    "fallback_model": "qwen3.8:latest",
+    "default_model": "qwen3.5:2b-q4_K_M",
+    "fallback_model": "qwen3.5:2b-q4_K_M",
     "models": {},
     "temperature": 0.7,
     "default_num_predict": 1200,

@@ -32,9 +32,9 @@
   },
   "models": {
     "llm": {
-      "default_model": "qwen3.8:latest",
-      "think": "low",
-      "fallback_model": "gpt-oss:20b",
+      "default_model": "qwen3.5:2b-q4_K_M",
+      "think": false,
+      "fallback_model": "qwen3.5:2b-q4_K_M",
       "temperature": 0.7,
       "default_num_predict": 1200,
       "models": {
@@ -43,7 +43,7 @@
           "num_predict": 2600,
           "num_ctx": 8192
         },
-        "qwen3.8:latest": {
+        "qwen3.5:2b-q4_K_M": {
           "think": false,
           "num_predict": 1800,
           "temperature": 0.2,

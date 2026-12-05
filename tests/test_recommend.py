@@ -256,3 +256,17 @@ def test_ssd_trial_is_available_but_not_automatically_selected():
     from tools.fetch_model import _match
     assert _match('unet/diffusion_pytorch_model.fp16.safetensors', download.include, download.exclude)
     assert not _match('unet/diffusion_pytorch_model.safetensors', download.include, download.exclude)
+
+
+def test_current_chat_choices_are_sized_and_laptop_default_is_conservative():
+    from backend.backends.recommend import list_llm_choices, pick_llm
+    choices = {c['model']: c for c in list_llm_choices(6, 16)}
+    assert pick_llm(6, 16)[0] == 'qwen3.5:2b-q4_K_M'
+    assert pick_llm(0, 8)[0] == 'qwen3.5:0.8b'
+    assert next(c for c in list_llm_choices(0, 8) if c['model'] == 'qwen3.5:0.8b')['fits']
+    assert pick_llm(24, 24)[0] != 'qwen3.5:27b-q4_K_M'
+    assert pick_llm(24, 48)[0] == 'qwen3.8:27b'
+    assert choices['qwen3.5:4b-q4_K_M']['size_gb'] >= 3.3
+    assert choices['qwen3.5:4b-q4_K_M']['fits']
+    assert not choices['qwen3.8:27b']['fits']
+    assert 'qwen3.5:0.8b-q4_K_M' not in choices

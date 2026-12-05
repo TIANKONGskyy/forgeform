@@ -217,36 +217,41 @@ def inspect_comfy_reuse(comfy_dir: str, config: dict, frameworks: list) -> tuple
 # 体积按 q4_K_M 估，实际以 ollama pull 显示的为准。
 _LLM_TIERS = [
     # (最低显存, ollama 模型名, 下载体积 GB, 说明)
-    (24, "qwen3.5:27b-q4_K_M", 16.0, "27B，复杂需求更稳，显存占用大"),
-    (16, "qwen3.5:9b-q4_K_M", 5.5, "9B，解析稳定，多数机器够用"),
-    (8, "qwen3.5:4b-q4_K_M", 2.5, "4B，8G 卡可跑，响应快"),
+    (24, "qwen3.8:27b", 17.8, "新版 27B，显存和内存占用大，需实机验证"),
+    (24, "qwen3.5:27b-q4_K_M", 17.5, "27B，显存占用大"),
+    (16, "qwen3.5:9b-q4_K_M", 6.6, "9B，适合较大显存"),
+    (8, "qwen3.5:4b-q4_K_M", 3.4, "4B，需要预留模型运行空间"),
     (5, "qwen3.5:2b-q4_K_M", 2.0, "2B，显存占用小，简单需求够"),
-    (0, "qwen3.5:0.8b-q4_K_M", 0.6, "0.8B，纯 CPU 也能跑"),
+    (0, "qwen3.5:0.8b", 1.4, "0.8B，CPU 可用，能力较有限"),
 ]
 
 # 可选清单：不只给"按显存自动选"的那一个，让界面能列出跨度更大的备选。
 _LLM_CHOICES = [
-    ("qwen3.5:0.8b-q4_K_M", 0.6, 0, "0.8B · 纯 CPU 可用"),
+    ("qwen3.5:0.8b", 1.4, 0, "0.8B · 纯 CPU 可用"),
     ("qwen3.5:2b-q4_K_M", 2.0, 4, "2B · 小显存"),
-    ("qwen3.5:4b-q4_K_M", 2.5, 7, "4B · 8G 卡"),
-    ("qwen3.5:9b-q4_K_M", 5.5, 12, "9B · 12G 以上"),
-    ("qwen3.5:27b-q4_K_M", 16.0, 22, "27B · 24G 以上"),
+    ("qwen3.5:4b-q4_K_M", 3.4, 6, "4B · 6G 显存可尝试，需预留内存"),
+    ("qwen3.5:9b-q4_K_M", 6.6, 12, "9B · 12G 以上"),
+    ("qwen3.5:27b-q4_K_M", 17.5, 24, "27B · 大显存"),
+    ("qwen3.8:27b", 17.8, 24, "Qwen 3.8 · 27B，新版大模型，需实机验证"),
 ]
 
 
 def list_llm_choices(vram_gb: float, ram_gb: float = float("inf")) -> list[dict]:
     """这台机器上能装的对话模型清单（装不下的也列出来，标 fits=False）。"""
     return [{"model": name, "size_gb": gb, "min_vram_gb": need,
-             "label": why, "fits": vram_gb >= need and ram_gb >= gb * 2 + 6}
+             "label": why, "fits": vram_gb >= need and
+             ram_gb >= (8 if name == "qwen3.5:0.8b" else gb * 2 + 6)}
             for name, gb, need, why in _LLM_CHOICES]
 
 
 def pick_llm(vram_gb: float, ram_gb: float) -> tuple[str, float, str]:
     """按显存挑对话模型。没 GPU 时也能退到 1.5B 跑 CPU。"""
+    if ram_gb < 10:
+        return ("qwen3.5:0.8b", 1.4, "内存较小：0.8B，能力有限")
     if ram_gb < 20:
         return ("qwen3.5:2b-q4_K_M", 2.0, "低内存模式：2B Q4；共享服务占用需自行检查")
     for need, name, gb, why in _LLM_TIERS:
-        if vram_gb >= need:
+        if vram_gb >= need and ram_gb >= gb * 2 + 6:
             return name, gb, why
     return _LLM_TIERS[-1][1], _LLM_TIERS[-1][2], _LLM_TIERS[-1][3]
 
