@@ -188,6 +188,13 @@ def _format_payload(json_mode: bool, json_schema: dict | None) -> dict:
     return {"format": "json"} if json_mode else {}
 
 
+def _ollama_keep_alive(model: str = ""):
+    """Use a short idle lease by default; never forcibly stop a shared service."""
+    profile = _profile(model or None)
+    value = profile.get("keep_alive", LLM_CFG.get("keep_alive", "1m"))
+    return value if isinstance(value, (str, int, float)) else "1m"
+
+
 def _generate_once(prompt: str, model: str, think, num_predict: int,
                    temperature: float, timeout: int, num_ctx: int = None,
                    json_mode: bool = False,
@@ -208,7 +215,7 @@ def _generate_once(prompt: str, model: str, think, num_predict: int,
             "prompt": prompt,
             "stream": False,
             "think": think,
-            "keep_alive": -1,
+            "keep_alive": _ollama_keep_alive(model),
             "options": opts,
             **_format_payload(json_mode, json_schema),
         }).encode("utf-8"),
@@ -238,7 +245,18 @@ def _failure_text(err) -> str:
     code = getattr(err, "code", None)
     if code == 404 or "404" in str(err):
         return NO_MODEL_MSG
-    return f"[描述生成失败: {err}]"
+    detail = ""
+    if code and callable(getattr(err, "read", None)):
+        try:
+            raw = err.read(1024).decode("utf-8", "replace")
+            try:
+                detail = str(json.loads(raw).get("error") or "")[:300]
+            except (ValueError, AttributeError):
+                detail = raw[:300]
+        except Exception:
+            pass
+    suffix = f"；服务返回：{detail}" if detail else ""
+    return f"[描述生成失败: {err}{suffix}]"
 
 
 def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
@@ -284,7 +302,7 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
             # 保证"结构化输出"是增强而不是硬依赖。
             if json_schema:
                 try:
-                    print(f"[DSH] schema 不被接受（{type(e).__name__}），退回 json 模式")
+                    print(f"[DSH] 结构化请求失败（{type(e).__name__}，HTTP {getattr(e, 'code', '未知')}），尝试普通 JSON 模式；原因尚未确定")
                     out = _generate_once(prompt, OLLAMA_MODEL, p["think"], p["num_predict"],
                                          p["temperature"], timeout, p.get("num_ctx"),
                                          json_mode=json_mode, json_schema=None)
@@ -341,7 +359,7 @@ _IMG_EN_CACHE: dict = {}
 
 _IMG_PROMPT_SPEC = """You are a senior prompt engineer for text-to-image diffusion models (FLUX / Qwen-Image-2.1 / SDXL / Z-Image).
 
-Turn the user's Chinese requirement into ONE detailed ENGLISH image prompt.
+Turn the user's requirement into one detailed ENGLISH image prompt. Preserve the requested subject count, colors, shape, materials, pose, accessories and relationships. Never invent or remove requested details.
 
 HARD RULES
 - Output the prompt text ONLY. No explanation, no markdown, no quotes, no headings, no Chinese.
@@ -366,8 +384,8 @@ HARD RULES
       photoreal face. The user is asking for a "写实的手办", not a 真人.
     - FORBIDDEN words for such subjects: "natural skin texture", "detailed facial features",
       "photorealistic", "realistic human", "human anatomy", "photo portrait".
-    - DO write instead: "stylized cartoon character, faithful to the original cartoon design,
-      smooth simplified forms, collectible toy figurine, no realistic human anatomy, no skin pores".
+    - Retain recognizable silhouette, facial features and structural details. Describe
+      the requested material separately, without adding negative instructions.
     - Style: the same animation/film style as the IP, plus a physical collectible-figurine look.
     - Render as a figurine: "standing figurine, character portrait" is fine, a mild pose is OK —
       but do NOT add a scene.
@@ -379,7 +397,7 @@ HARD RULES
 
   ELSE IF the request is industrial/mechanical (机械, 高达, robot arm base, gears, bracket, 摆件 for hardware):
     - Material: be specific (PLA 3D-printed / matte ABS plastic / brushed aluminium / walnut wood).
-    - Style: industrial design, clean product render, minimalist.
+    - Preserve visible structural detail; use minimalist or abstract styling only if explicitly requested.
     - Camera: 3/4 view, 45-degree, product shot.
     - Background: pure white (#FFFFFF), no floor, no shadow, no gradient, no surface.
       (阴影会被 3D 重建成一块底板 —— 实测 2026-10-19：带 soft contact shadow 的手机支架
@@ -415,7 +433,9 @@ HARD RULES
     - NEVER substitute a different named character you do know.
 
 - Always end with 1 quality booster: "ultra detailed, sharp focus".
-- Do NOT invent extra items, text, logos or hands.
+- Do NOT invent extra items, bases, props, text or logos. Keep recognizable anatomy
+  and the subject's distinctive features. Avoid generic sleek, smooth or minimalist
+  descriptors unless the user explicitly requests them.
 - The user's stated size, color and style are binding: never contradict them.
 
 ★★★ TWO HARD RULES that produced real failures on 2026-10-17 — follow them always:
@@ -437,17 +457,10 @@ HARD RULES
               并且务必把该物体最可识别的纹理/结构写出来（鳞片、叶冠、护目镜、
               罗纹、织纹…），否则模型会退化成纯色几何体。
 
-  ② ALWAYS render exactly ONE object, centred, alone.
-     Diffusion models love to draw pairs / sets / duplicates — and a 3D reconstruction
-     then fuses them into one broken blob.
-     实测：「带洞洞的拖鞋」出图是**两只鞋**，3D 重建把两只粘成了一个畸形整体 ✗
-
-     So every prompt must describe a SINGLE subject:
-       ✗ "slippers with holes"   (plural → draws two)
-       ✓ "one single slipper with a perforated upper, standing alone"
-     Use singular nouns, and prefer "a single …" / "one …" phrasing.
-     Never use plural nouns for the subject, even if the user wrote plural —
-     resolve it to one representative object (3D printing needs one solid part anyway).
+  ② Preserve the subject count explicitly requested by the user.
+     If no number is specified, prefer one complete subject for 3D reconstruction.
+     For multiple subjects, include each subject in the frame without cropping,
+     and retain the requested relationship and relative placement.
 
 For Chinese character names that have a canonical English name (e.g. 熊大 -> Briar Bear),
 use the English name so the diffusion model recognises the IP.
@@ -624,7 +637,66 @@ def _ensure_clean_background(prompt: str) -> str:
     return text[:900 - len(_BG_SUFFIX)].rstrip(" ,.") + _BG_SUFFIX
 
 
-def _clean_image_prompt(raw: str) -> str:
+def _remove_unrequested_abstraction(prompt: str, request: str) -> str:
+    """Remove isolated stylistic additions that can erase requested structure."""
+    if not prompt or re.search(r"极简|抽象|极度光滑|minimalis|abstract", request or "", re.I):
+        return prompt
+    # ★ 2026-12-05（笔记本 #61 实测）：以前只能精确匹配几个整句，
+    #   而模型会自己写出 "sleek silhouette" / "smooth brushed metal surfaces"
+    #   这类变体 —— 用户要的“简洁”被翻译成一串“去细节”的词，
+    #   SD1.5 就真的只画一个抽象曲面。这里改成“只要分句里带这些词就删”。
+    killers = re.compile(
+        r"\b(?:sleek|minimalis\w*|clean lines?|abstract|conceptual|"
+        r"no realistic (?:skin|anatomy|texture)\w*(?: or pores)?|no skin pores|"
+        r"simplified|flat surface|standing alone on a plain surface)\b", re.I)
+    kept = []
+    for part in (x.strip() for x in prompt.split(",")):
+        if not part:
+            continue
+        if killers.search(part):
+            continue
+        kept.append(part)
+    return ", ".join(kept)
+
+
+def _ensure_readable_structure(prompt: str, request: str = "") -> str:
+    """补回“让图能看懂的结构词”（笔记本 #61：C 组改写后从抽象变成真实猫）。
+
+    只加正面约束，不堆负面词（实测：40+ 个负面词会抢占 CLIP 预算，
+    E/G 组反而画崩）。动物/人物才加“耳朵眼睛腿”这类解剖词。
+    """
+    if not prompt:
+        return prompt
+    base = ("clearly readable silhouette, solid one-piece geometry, single object centered in frame")
+    zh = request or ""
+    if re.search(r"猫|狗|鸟|兔|熊|马|鱼|人|角色|手办|公仔|小人|动物|怪兽|飞龙|恐龙", zh):
+        base += (", visible head, ears, eyes, legs and tail as separate readable shapes, "
+                 "full body in frame")
+    lower = prompt.lower()
+    if "single object centered" in lower:
+        return prompt
+    return (prompt.rstrip(" ,.") + ", " + base)[:900]
+
+
+def _ensure_subject_framing(prompt: str) -> str:
+    """Place composition near the subject, before short text encoders truncate it."""
+    if not prompt:
+        return prompt
+    clause = "centered composition, entire subject visible, generous margins around the subject"
+    text = re.sub(r"(?:,\s*)?" + re.escape(clause), "", prompt, flags=re.I).strip(" ,.")
+    head, sep, tail = text.partition(",")
+    # Long unpunctuated expansions need the subject and framing within the
+    # encoder window too; leave the remainder in its original order.
+    if len(head) > 180:
+        cut = head.rfind(" ", 0, 180)
+        cut = cut if cut > 20 else 180
+        tail = head[cut:].strip() + (", " + tail.strip() if sep and tail.strip() else "")
+        head = head[:cut].strip()
+    result = ", ".join(part for part in (head, clause, tail.strip()) if part)
+    return result[:900 - len(_BG_SUFFIX)].rstrip(" ,.")
+
+
+def _clean_image_prompt(raw: str, force_single: bool = True) -> str:
     """清掉 markdown/引号/中英夹杂与多余空白；中文占比过高视为失败返回空串"""
     if not raw:
         return ""
@@ -646,7 +718,7 @@ def _clean_image_prompt(raw: str) -> str:
         return ""
     if len(t) < 30:                            # 太短 = 没扩写
         return ""
-    return _ensure_clean_background(_strip_negations(t))
+    return _ensure_clean_background(_strip_negations(t, force_single=force_single))
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -677,7 +749,7 @@ _NEG_PATTERNS = (
 )
 
 
-def _strip_negations(prompt: str) -> str:
+def _strip_negations(prompt: str, force_single: bool = True) -> str:
     """把提示词里的否定片段删掉。
 
     ★ 为什么删而不是改写：
@@ -712,7 +784,8 @@ def _strip_negations(prompt: str) -> str:
     parts = [p for p in parts if p and not re.fullmatch(r"(?:and|or|with|the|a|an)", p, re.I)]
     out = ", ".join(parts)
     out = re.sub(r"\s{2,}", " ", out).strip(" ,.")
-    out = _force_single_object(out)
+    if force_single:
+        out = _force_single_object(out)
     return _reinforce_shape(out)
 
 
@@ -1025,7 +1098,12 @@ def enhance_image_prompt(zh_prompt: str, timeout: int = 90) -> str:
         return en
     try:
         raw = _chat_call(f"{_IMG_PROMPT_SPEC}\n\nUser requirement (Chinese):\n{zh}\n\nEnglish prompt:", timeout=timeout)
-        en = _clean_image_prompt(raw)
+        from .prompt_enhance import requests_multiple_subjects
+        en = _clean_image_prompt(raw, force_single=not requests_multiple_subjects(zh))
+        # ★ 2026-12-05（#61）：这两个清理函数写了但**从来没被调用**，
+        #   所以模型写的 sleek/minimalist/no realistic skin 全部原样送进了 SD。
+        en = _remove_unrequested_abstraction(en, zh)
+        en = _ensure_readable_structure(en, zh)
         if en:
             _IMG_EN_CACHE[zh] = en
             return en
@@ -1492,7 +1570,19 @@ def _safe_english_template(zh: str) -> str:
             subj_en = " ".join(stripped.split()).strip()
         subj_en = subj_en or "object"
     mat_phrase = f" made of {mat}" if mat else ""
-    return _SAFE_TEMPLATE.format(subj_en=subj_en + mat_phrase)
+    attrs = _ip_specific_attrs(zh)
+    subject = subj_en + mat_phrase
+    from .prompt_enhance import requests_multiple_subjects
+    if requests_multiple_subjects(zh):
+        if re.search(r"(?:两|二|一对|一双|two|pair)", zh, re.I):
+            subject = "two separate examples of " + subject
+        elif re.search(r"(?:三|three)", zh, re.I):
+            subject = "three separate examples of " + subject
+        else:
+            subject = "multiple separate examples of " + subject
+    if attrs:
+        subject += ", " + attrs
+    return _SAFE_TEMPLATE.format(subj_en=subject)
 
 
 # ── Strata（Qwen3.8-Flash-Next 125B）OpenAI 兼容后端 ─────────────────
@@ -1823,7 +1913,7 @@ def warm_up_ollama(timeout: int = 240) -> bool:
                 "prompt": "hi",
                 "stream": False,
                 "think": p["think"],
-                "keep_alive": -1,
+                "keep_alive": _ollama_keep_alive(OLLAMA_MODEL),
                 "options": {"num_predict": 1}
             }).encode("utf-8"),
             headers={"Content-Type": "application/json"},
@@ -1877,7 +1967,7 @@ def _stream_once(prompt: str, model: str, think, num_predict: int,
         f"{OLLAMA_URL}/api/generate",
         data=json.dumps({
             "model": model, "prompt": prompt, "stream": True,
-            "think": think, "keep_alive": -1,
+            "think": think, "keep_alive": _ollama_keep_alive(model),
             "options": opts,
             **_format_payload(json_mode, json_schema),
         }).encode("utf-8"),

@@ -2,6 +2,19 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.47.28 — 提示词不再把“简洁”翻成“去细节”
+
+- 笔记本 #61 A/B 实测：同一 SD1.5、只换提示词，从“抽象曲面雕塑”变成“真实猫”。
+  根因是扩写把“简洁”写成 sleek / minimalist / clean lines /
+  no realistic skin or pores / smooth brushed metal surfaces。
+- `_remove_unrequested_abstraction` / `_ensure_subject_framing` 写了但**从来没被调用**（死代码）；
+  现在接在 `enhance_image_prompt` 的清理链上，并把“去细节词”从整句匹配改成“只要分句里带就删”。
+- 新增正面结构约束：“clearly readable silhouette, solid one-piece geometry,
+  single object centered in frame”；动物/人物再加“visible head, ears, eyes, legs, tail”。
+  实测过 40+ 个负面词会抢 CLIP 预算、反而画崩，所以只加正面约束。
+- 建模归一化：底面占比阈值从 10% 降到 1%，但要求又平又薄
+  （z 跨度 ≤ 总高 2%）—— 薄底座能回正，球体不会被误转。
+
 ## v3.47.27 — 低配设备默认不做高清重绘
 
 - 宇凯明确要求：低显存/低内存设备默认不开高清重绘。

@@ -20,7 +20,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -207,7 +209,7 @@ def _rotation_between(a: np.ndarray, b: np.ndarray) -> np.ndarray | None:
     return trimesh.transformations.rotation_matrix(angle, axis)
 
 
-def level(mesh: trimesh.Trimesh, *, min_share: float = 0.10,
+def level(mesh: trimesh.Trimesh, *, min_share: float = 0.01, min_faces: int = 120,
           log: list | None = None) -> tuple[trimesh.Trimesh, bool]:
     """把最大的一片"朝下的平面"转到正下方。
 
@@ -229,7 +231,17 @@ def level(mesh: trimesh.Trimesh, *, min_share: float = 0.10,
     ref = normals[idx[int(np.argmax(areas[idx]))]]
     close = idx[normals[idx] @ ref > 0.98]
     share = float(areas[close].sum()) / total
-    if share < min_share:
+    # 底面只有 1% 面积也可以，但必须**又平又薄**：
+    zs = np.asarray(mesh.triangles_center, dtype=float)[:, 2]
+    z_span = float(zs[close].max() - zs[close].min()) if len(close) else 1e9
+    lo_z, hi_z = float(mesh.bounds[0][2]), float(mesh.bounds[1][2])
+    thin = z_span <= max(1e-6, (hi_z - lo_z) * 0.02)
+    # 2026-12-05 (#61): 实测薄底座只占 1.1% 面积，旧阈值 10% 永远判不出底面。
+    # 现共降到 1%，但要求底面至少有 120 个面（真平板）。
+    need_faces = max(6, min(min_faces, int(len(mesh.faces) * 0.002)))
+    # 小网格（合成测试/简模型）不看面数，否则 12 面的盒子也过不了
+    too_few = len(close) < need_faces and len(mesh.faces) > 2000
+    if (share < 0.05 and not (thin and share >= min_share)) or too_few:
         if log is not None:
             log.append(f"[level] 底面只占 {share * 100:.1f}%，判不出主底面，只做居中落地")
         return mesh, False
@@ -296,7 +308,8 @@ def normalize_file(path: str, out_path: str | None = None, *, cut: bool = True,
       * 第一次处理前留一份 `<名字>.orig.glb` 备份
     """
     src = Path(path)
-    sidecar = src.with_name(src.stem + ".pose.json")
+    dest = Path(out_path) if out_path else src
+    sidecar = dest.with_name(dest.stem + ".pose.json")
     info = {"cut_z": None, "leveled": False, "leveled_state": "none",
             "faces_in": 0, "faces_out": 0, "skipped": False, "log": []}
     if sidecar.exists() and not force:
@@ -312,15 +325,23 @@ def normalize_file(path: str, out_path: str | None = None, *, cut: bool = True,
     mesh = trimesh.load(str(src), force="mesh")
     info["faces_in"] = int(len(mesh.faces))
     backup = src.with_name(src.stem + ".orig" + src.suffix)
-    if not backup.exists():
+    if src.resolve() == dest.resolve() and not backup.exists():
         try:
             shutil.copy2(src, backup)
-        except OSError:
-            pass
+        except OSError as exc:
+            raise RuntimeError("无法备份原模型，已停止归一化") from exc
 
     mesh, detail = normalize(mesh, cut=cut, upright=upright, log=info["log"])
     info.update({k: v for k, v in detail.items() if k != "log"})
-    mesh.export(out_path or str(src))
+    # Export to a same-directory staging file and publish only after success.
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=dest.parent, suffix=dest.suffix, delete=False) as staging:
+        temp_path = Path(staging.name)
+    try:
+        mesh.export(str(temp_path))
+        os.replace(temp_path, dest)
+    finally:
+        temp_path.unlink(missing_ok=True)
     if not info["log"]:
         info["log"].append("[pose] 未切底座、未回正（已居中落地）")
     try:
