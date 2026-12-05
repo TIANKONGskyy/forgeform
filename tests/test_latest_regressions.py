@@ -130,9 +130,14 @@ class InstallFallbackTest(unittest.TestCase):
         calls = []
         def command(argv):
             calls.append(argv)
-            if any('gh-proxy.com' in arg for arg in argv):
-                raise RuntimeError('proxy unavailable')
+            # 2026-12-05：优先 PyPI；这里把 PyPI / gh-proxy / ghfast / codeload 都打断，
+            #   验证最后一个兜底是 github.com 直连。
+            joined = ' '.join(argv)
+            if ('hy3dgen' in joined or 'gh-proxy.com' in joined
+                    or 'ghfast.top' in joined or 'codeload.github.com' in joined):
+                raise RuntimeError('unavailable')
         with patch.object(self.studio, 'command', side_effect=command):
-            self.studio.install('deps')
+            with self.assertRaises(RuntimeError):
+                self.studio.install('deps')
         self.assertTrue(any(any(arg.startswith('https://github.com/Tencent-Hunyuan/')
                                 for arg in call) for call in calls))

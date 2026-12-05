@@ -41,13 +41,17 @@ def test_inference_dependencies_retry_official_mirror_and_honor_cancel(tmp_path,
             raise RuntimeError('mirror unavailable')
     monkeypatch.setattr(app, 'command', command)
     app._pip_install_with_fallback(['diffusers'])
-    assert len(calls) == 2
-    assert 'https://pypi.org/simple' in calls[1]
+    # 2026-12-05：每个源内部会重试 N 次（默认 3），所以镜像段会有多次调用。
+    # 只锁两件事：先镜像、后官方，且最后一次必须是官方源。
+    assert len(calls) >= 2
+    assert 'https://pypi.org/simple' in calls[-1]
+    assert 'https://mirror.invalid/simple' in calls[0]
     calls.clear()
     app.cancelled.set()
     with pytest.raises(RuntimeError):
         app._pip_install_with_fallback(['diffusers'])
-    assert len(calls) == 1
+    # 2026-12-05：取消后不再发起任何 pip 调用（之前会先跑一次）
+    assert len(calls) == 0
 
 
 def test_failed_environment_repair_clears_old_success_marker(tmp_path, monkeypatch):

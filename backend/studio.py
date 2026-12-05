@@ -800,28 +800,21 @@ class Studio:
                         'https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip',
                     ]
                     self._task_detail('environment', '正在安装 Hunyuan3D 建模组件')
-                    _hy_errors = []
-                    try:
-                        self.command([self.python, '-m', 'pip', 'install', '--no-deps', *_hy_pkg, *PIP_ARGS])
-                        self.log('hy3dgen 已从 PyPI 镜像安装（不走 GitHub）')
-                        _hy_errors = []
-                    except Exception as _exc:
-                        if self.cancelled.is_set() or self.install_abort.is_set():
-                            raise RuntimeError('任务已取消，可重试续传')
-                        _hy_errors.append(f'PyPI: {_exc}')
-                        self.log('PyPI 镜像装 hy3dgen 失败，改试 GitHub 压缩包')
-                    for _url in ([] if not _hy_errors else _hy_urls):
-                        try:
-                            self.command([self.python, '-m', 'pip', 'install', '--no-deps', _url, *PIP_ARGS])
-                            _hy_errors = []
-                            break
-                        except Exception as _exc:
-                            if self.cancelled.is_set() or self.install_abort.is_set():
-                                raise RuntimeError('任务已取消，可重试续传')
-                            _hy_errors.append(f'{_url.split("/")[2]}: {_exc}')
-                            self.log(f'hy3dgen 下载包失败，换下一个源：{_url.split("/")[2]}')
-                    if _hy_errors:
-                        raise RuntimeError('；'.join(_hy_errors))
+                    from backend import install_retry as _retry
+                    _attempts, _backoff = _retry.retry_config(self.config)
+                    _sources = [('PyPI 镜像',
+                                 lambda: self.command([self.python, '-m', 'pip', 'install',
+                                                       '--no-deps', *_hy_pkg, *PIP_ARGS]))]
+                    for _url in _hy_urls:
+                        _host = _url.split('/')[2]
+                        _sources.append((_host, (lambda u=_url: self.command(
+                            [self.python, '-m', 'pip', 'install', '--no-deps', u, *PIP_ARGS]))))
+                    _ok_name, _ = _retry.try_sources(
+                        _sources, what='安装 hy3dgen',
+                        attempts=_attempts, backoff=_backoff, log=self.log,
+                        should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set(),
+                        sleep=time.sleep)
+                    self.log(f'hy3dgen 来源：{_ok_name}')
                     _hy_deps = ['omegaconf', 'einops', 'pygltflib', 'opencv-python', 'pymeshlab',
                                 'xatlas', 'ninja', 'pybind11', 'tqdm']
                     try:
@@ -840,6 +833,7 @@ class Studio:
                     self._task_detail('environment', '正在确认模型依赖版本')
                     self._pip_install_with_fallback(['transformers==5.14.1'])
                     self._task_detail('environment', '正在验证 CUDA 与建模组件')
+                    self._verify_torch_runtime()
                     self.command([self.python, '-c',
                         'import torch, torchvision; '
                         'from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline; '
@@ -852,17 +846,71 @@ class Studio:
                 exe = self._ensure_ollama()
                 self.command([exe, 'pull', item.repo])
 
-    def _pip_install_with_fallback(self, packages):
-        """Retry dependency resolution against PyPI when the selected mirror fails."""
-        cmd = [self.python, '-m', 'pip', 'install', *packages]
+
+    def _verify_torch_runtime(self) -> None:
+        """验证 torch 能真正 import；遇到 c10.dll / WinError 1114 就尝试修复。
+
+        2026-12-05 现场（截图）：
+          OSError: [WinError 1114] 动态链接库(DLL)初始化例程失败。
+          Error loading "...\\torch\\lib\\c10.dll" or one of its dependencies.
+        常见原因三个：VC++ 运行库缺失、torch 装坏了一半、
+        PATH 上有另一份 torch/mkl 抢先被加载。这里先自动重装一次，
+        仍失败则把三个可能原因写清楚。
+        """
+        code = 'import torch, torchvision; print(torch.__version__, torch.version.cuda)'
         try:
-            self.command([*cmd, *PIP_ARGS])
-        except RuntimeError:
-            if self.cancelled.is_set() or self.install_abort.is_set():
+            self.command([self.python, '-c', code, '--no-cache-dir'] if False else [self.python, '-c', code])
+            return
+        except RuntimeError as exc:
+            text = str(exc)
+            if '1114' not in text and 'c10.dll' not in text and 'DLL' not in text.upper():
                 raise
-            self.log('推理依赖镜像安装失败，正在使用 PyPI 官方源重试。')
-            self.command([*cmd, '--index-url', 'https://pypi.org/simple',
-                          '--timeout', '30', '--retries', '2'])
+            self.log('PyTorch 加载失败（c10.dll / WinError 1114），正在自动修复…')
+            # 诊断信息：Python 版本、torch 目录是否存在、VC++ 运行库
+            try:
+                self.command([self.python, '-c',
+                              'import sys, os; print("python", sys.version); '
+                              'import site; print("site", site.getsitepackages()[:1]); '
+                              'print("vcruntime", os.path.exists(r"C:\\Windows\\System32\\vcruntime140.dll"), '
+                              'os.path.exists(r"C:\\Windows\\System32\\msvcp140.dll"))'])
+            except Exception:
+                pass
+            try:
+                from backend import torch_install as _torch
+                _torch.install(self.python, self.command,
+                               lambda m: self.log(str(m)), extra_args=['--force-reinstall'],
+                               should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set())
+                self.command([self.python, '-c', code])
+                self.log('PyTorch 已重装并通过 import 验证。')
+                return
+            except Exception as exc2:
+                raise RuntimeError(
+                    'PyTorch 加载失败（c10.dll / WinError 1114），重装后仍不行。'
+                    '三个常见原因：'
+                    '① 系统缺 VC++ 2015-2022 运行库（装 vc_redist.x64.exe）；'
+                    '② torch 与当前 Python 版本不匹配（需重装对应 cp 标签的轮子）；'
+                    '③ PATH 或环境里有另一份 torch/MKL 抢先加载。'
+                    f'详情：{exc2}') from exc2
+
+    def _pip_install_with_fallback(self, packages):
+        """先镜像、再官方源；**每个源都重试 N 次**（runtime.install_retries）。"""
+        from backend import install_retry as _retry
+        attempts, backoff = _retry.retry_config(self.config)
+        cmd = [self.python, '-m', 'pip', 'install', *packages]
+
+        def _mirror():
+            return self.command([*cmd, *PIP_ARGS])
+
+        def _official():
+            return self.command([*cmd, '--index-url', 'https://pypi.org/simple',
+                                 '--timeout', '30', '--retries', '2'])
+
+        _retry.try_sources(
+            [('国内镜像', _mirror), ('PyPI 官方', _official)],
+            what='依赖安装 ' + ','.join(packages[:3]),
+            attempts=attempts, backoff=backoff, log=self.log,
+            should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set(),
+            sleep=time.sleep)
 
     def _find_ollama(self):
         candidates = [str(self.root / 'runtime' / 'ollama' / 'ollama.exe'), shutil.which('ollama')]

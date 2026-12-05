@@ -205,6 +205,19 @@ def install(python: str, command, log=print, extra_args=(), tag: str = "", shoul
     tag = tag or cuda_tag()
     extra = list(extra_args or ())
     cp = python_tag(python)
+
+    # 2026-12-05：每个源内部重试 N 次（同一源偶发 403/超时很常见）
+    from . import install_retry as _retry
+    try:
+        from . import config as _cfgmod
+        _attempts, _backoff = _retry.retry_config(_cfgmod.load() if hasattr(_cfgmod, "load") else {})
+    except Exception:
+        _attempts, _backoff = 3, 5.0
+
+    def _run(argv):
+        return _retry.retry_call(lambda: command(argv), what='PyTorch 安装',
+                                 attempts=_attempts, backoff=_backoff, log=log,
+                                 should_abort=should_abort)
     pinned = pick_any(cp, log=log)
     errors: list[str] = []
 
@@ -225,12 +238,12 @@ def install(python: str, command, log=print, extra_args=(), tag: str = "", shoul
                          f'torchvision-{vision_v}+{tag}-{cp}-{cp}-win_amd64.whl']
                 helper = Path(__file__).resolve().parent.parent / 'tools' / 'fetch_torch_wheels.py'
                 log('正在并行下载 PyTorch 安装包；支持的服务器可断点续传。')
-                command([sys.executable, '-u', str(helper), '--cache', str(cache),
+                _run([sys.executable, '-u', str(helper), '--cache', str(cache),
                          '--mirror', mirror, *names])
                 argv = [python, '-m', 'pip', 'install', *(str(cache / n) for n in names),
                         '--index-url', index, '--timeout', '20', '--retries', '1',
                         *extra, '--trusted-host', _host(index)]
-            command([a for a in argv if a])
+            _run([a for a in argv if a])
             return 'aliyun-pytorch-wheels'
         except RuntimeError as exc:
             if should_abort and should_abort():
@@ -255,7 +268,7 @@ def install(python: str, command, log=print, extra_args=(), tag: str = "", shoul
             '--index-url', official, '--timeout', '15', '--retries', '0',
             '--trusted-host', _host(official)]
     try:
-        command([a for a in argv if a])
+        _run([a for a in argv if a])
         return 'pytorch-official'
     except RuntimeError as exc:
         errors.append(str(exc))
