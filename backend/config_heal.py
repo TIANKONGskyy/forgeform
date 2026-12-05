@@ -174,6 +174,29 @@ def heal(config_path: Path) -> list[str]:
         except Exception:
             pass
 
+    # ── 新模型入库（#2026-12-05）：插件目录里有的模型，配置里没有 → 补一条 ──
+    #   现场：plugins/image/ssd1b.yaml、plugins/mesh/trellis2*.yaml 早就存在，
+    #   但旧 config.json 没这些 key，界面的"出图模型/建模模型"下拉永远看不到它们。
+    #   只补条目，不改 stages 的默认值（默认换模型是用户的选择）。
+    try:
+        from .plugins.spec import resolve as _resolve_plugin  # noqa: F401
+        from .plugins import spec as _spec
+        registry = _spec.registry()
+        for kind, stage in (("image", "image"), ("3d", "mesh")):
+            bucket = cfg.setdefault("models", {}).setdefault(kind, {})
+            if not isinstance(bucket, dict):
+                continue
+            existing = {str(k).lower() for k in bucket}
+            for plugin in registry.of_kind(stage):
+                if str(plugin.id).lower() in existing:
+                    continue
+                bucket[plugin.id] = {"pipeline": plugin.pipeline or "",
+                                     "path": plugin.path or "",
+                                     "repo": plugin.repo or ""}
+                changed.append(f"models.{kind}.{plugin.id}: 新模型入库（插件目录里有）")
+    except Exception:
+        pass
+
     installed = ollama_models()    # ── 对话模型：配置里的名字本机没有 → 换成真有的 ──
     llm = cfg.setdefault("models", {}).setdefault("llm", {})
     cur_llm = str(llm.get("default_model") or "").strip()

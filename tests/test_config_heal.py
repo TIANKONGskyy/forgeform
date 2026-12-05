@@ -182,3 +182,18 @@ def test_embedding_models_are_not_chosen(monkeypatch):
     picked = config_heal._pick_chat_model(["nomic-embed-text"], "qwen3.8:latest")
     assert picked == ""
     assert config_heal._pick_chat_model(["nomic-embed-text", "qwen3.5:2b"], "x:1b") == "qwen3.5:2b"
+
+
+
+def test_new_plugin_models_appear_in_config(tmp_path, monkeypatch):
+    """2026-12-05：插件目录里的新模型（ssd1b / trellis2）要自动进入下拉候选。"""
+    _stub_installed(monkeypatch)
+    monkeypatch.setattr(config_heal, "ollama_models", lambda timeout=2.0: [])
+    cfg = _base()
+    changes = config_heal.heal(_write(tmp_path, cfg))
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert "ssd1b" in saved["models"]["image"]
+    assert "trellis2" in saved["models"]["3d"]
+    assert any("入库" in c for c in changes)
+    # 只补条目，不抢用户的默认模型
+    assert saved["stages"]["image"]["default_model"]

@@ -2,6 +2,12 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v3.47.26 — 新模型自动入库
+
+- 插件目录里已有的模型（`ssd1b`、`flux2klein4b`、`trellis2`、`trellis2_gguf`）以前只存在于 YAML，而界面下拉是从 `config.json` 读的 —— 所以用户根本选不到它们。
+  现在 `config_heal` 启动时把插件目录里的模型补进 `models.image` / `models.3d`（只补条目，不改 `stages.*.default_model`）。
+- 测试：新增“插件里的模型必须出现在配置候选里”。
+
 ## v3.47.25 — PyTorch 安装修复（重发）
 
 与 v3.47.24 内容相同，为避开已被占用的 tag 重发一次：cu126→cu124→cu121→cu118 依次回退、官方源 3 秒 TCP 探测、`python -m backend.torch_install --check` 诊断、torch 下载空闲阈值 900s。
