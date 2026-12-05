@@ -19,6 +19,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
+# Fast path: if an instance is already serving this port, prepare nothing.
+# Open the browser and tell the launcher window to close itself.
+try {
+    $probe = Invoke-WebRequest ("http://127.0.0.1:{0}/healthz" -f $Port) -UseBasicParsing -TimeoutSec 2
+    if ($probe.StatusCode -eq 200) {
+        Write-Host ("Already running on {0}, opening browser." -f $Port) -ForegroundColor Green
+        Start-Process 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' ("http://127.0.0.1:{0}/" -f $Port)
+        Write-Output ("ForgeForm Desktop: http://127.0.0.1:{0}" -f $Port)
+        exit 0
+    }
+} catch { }
 
 function Say($msg, $color = 'Cyan') { Write-Host $msg -ForegroundColor $color }
 function Btn($msg) { Write-Host $msg -ForegroundColor White -BackgroundColor DarkBlue }
