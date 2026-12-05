@@ -789,13 +789,28 @@ class Studio:
                     #   可选依赖（rembg/onnxruntime/gradio/fastapi）——它们在新版 Python 上
                     #   经常没有预编译轮子，一开始编译就是 exit code 1。
                     #   先 --no-deps 装包本身，再装一份**建模真正用得到**的依赖。
+                    # 2026-12-05 现场：gh-proxy 与 github 直连都返回 403（限流/封锁）。
+                    #   hy3dgen 2.0.2 本身在 PyPI（含 wheel），国内镜像就有 —— 优先走它，
+                    #   不再依赖 GitHub 压缩包。
+                    _hy_pkg = ['hy3dgen==2.0.2']
                     _hy_urls = [
                         'https://gh-proxy.com/https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip',
+                        'https://ghfast.top/https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip',
+                        'https://codeload.github.com/Tencent-Hunyuan/Hunyuan3D-2/zip/refs/heads/main',
                         'https://github.com/Tencent-Hunyuan/Hunyuan3D-2/archive/refs/heads/main.zip',
                     ]
                     self._task_detail('environment', '正在安装 Hunyuan3D 建模组件')
                     _hy_errors = []
-                    for _url in _hy_urls:
+                    try:
+                        self.command([self.python, '-m', 'pip', 'install', '--no-deps', *_hy_pkg, *PIP_ARGS])
+                        self.log('hy3dgen 已从 PyPI 镜像安装（不走 GitHub）')
+                        _hy_errors = []
+                    except Exception as _exc:
+                        if self.cancelled.is_set() or self.install_abort.is_set():
+                            raise RuntimeError('任务已取消，可重试续传')
+                        _hy_errors.append(f'PyPI: {_exc}')
+                        self.log('PyPI 镜像装 hy3dgen 失败，改试 GitHub 压缩包')
+                    for _url in ([] if not _hy_errors else _hy_urls):
                         try:
                             self.command([self.python, '-m', 'pip', 'install', '--no-deps', _url, *PIP_ARGS])
                             _hy_errors = []
