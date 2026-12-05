@@ -24,8 +24,14 @@ Set-Location $root
 try {
     $probe = Invoke-WebRequest ("http://127.0.0.1:{0}/healthz" -f $Port) -UseBasicParsing -TimeoutSec 2
     if ($probe.StatusCode -eq 200) {
-        Write-Host ("Already running on {0}, opening browser." -f $Port) -ForegroundColor Green
-        Start-Process 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' ("http://127.0.0.1:{0}/" -f $Port)
+        Write-Host ("Already running on {0}, opening the desktop window." -f $Port) -ForegroundColor Green
+        $deskPy = Join-Path $root '.desktop-venv\Scripts\pythonw.exe'
+        $winScript = Join-Path $root 'tools\desktop_window.py'
+        if ((Test-Path -LiteralPath $deskPy -PathType Leaf) -and (Test-Path -LiteralPath $winScript -PathType Leaf)) {
+            Start-Process -FilePath $deskPy -ArgumentList @($winScript, "$Port") -WindowStyle Hidden
+        } else {
+            Start-Process 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' ("http://127.0.0.1:{0}/" -f $Port)
+        }
         Write-Output ("ForgeForm Desktop: http://127.0.0.1:{0}" -f $Port)
         exit 0
     }

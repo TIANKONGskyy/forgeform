@@ -13,18 +13,24 @@ description: 打开/更新/安装/校验/操作铸想 ForgeForm（本地 Gradio 
 - 安装控制台（Studio）：**http://127.0.0.1:7861**
 - Python：`.venv\Scripts\python.exe`（3.12）；ComfyUI 在 `D:\ComfyUI-New`，端口 8188
 
-## 1. 打开（最常用）
+## 1. 打开（最常用）——开的是 **桌面 App 窗口**，不是网站
+
+铸想的正常形态是 pywebview 桌面窗口（标题：铸想 ForgeForm，带自己的图标）。
+`http://127.0.0.1:7860` 只是**调试用的回退**，不要当成产品形态交付。
+
 ```powershell
-# 首选：桌面快捷方式 / 启动.bat（会先起 Studio 控制台再进创作空间）
+# 首选：桌面快捷方式 / 启动.bat（splash → start.ps1）
 Start-Process 'D:\ForgeForm-oss\启动.bat'
 
-# 只想直接进创作空间（不经过控制台）
-Start-Process 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' 'http://127.0.0.1:7860/'
+# 已有实例在跑：直接开桌面窗口（实测 0.9 秒）
+& 'D:\ForgeForm-oss\.desktop-venv\Scripts\pythonw.exe' 'D:\ForgeForm-oss\tools\desktop_window.py' 7860
 
-# 已在运行？（先探活，别重复起）
+# 只想快速验证服务在不在（不是交付形态）
 (Invoke-WebRequest http://127.0.0.1:7860/healthz -UseBasicParsing).Content
 ```
-判据：`healthz` 返回 `{"version": "...", "comfy": {"up": true}}` 就是活着；页面首屏 HTML 约 1 MB，Gradio 渲染要 10–30 秒，**不是卡死**。
+- 判据：任务管理器里出现 `pythonw.exe` 且窗口标题是「铸想 ForgeForm」；
+- `healthz` 返回 `{"version": "...", "comfy": {"up": true}}` 就是后台活着；
+- 首屏 Gradio 渲染 10–30 秒，不是卡死；关窗口不会停后台服务。
 
 ## 2. 手动起（不经快捷方式）
 ```powershell
