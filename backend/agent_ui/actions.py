@@ -132,3 +132,60 @@ def library_select(conv, state, path=""):
         state["phase"] = "selecting"
     _save(state)
     return {"output": {"selected": str(p_), "phase": state.get("phase")}}
+
+
+@action("chat.send", region="chat", label="发送消息",
+        args=(ArgSpec("text", "str", True),), elem_id="send_btn")
+def chat_send(conv, state, text=""):
+    """和用户在输入框里回车一样：走一轮完整对话。
+
+    LLM 不可用时自动降级为「写入需求」，保证 Agent 不会因为模型没启而失败。
+    """
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("消息不能为空")
+    if hasattr(conv, "current_project"):
+        conv.current_project = state
+    try:
+        out = conv.handle_user_input(text) or {}
+        return {"output": {"reply": (out.get("reply") or out.get("message") or "")[:400],
+                           "phase": state.get("phase", "")}}
+    except Exception as exc:
+        state["base_prompt"] = text
+        state["user_prompt"] = text
+        state.setdefault("conversation", []).append({"role": "user", "content": text})
+        if state.get("phase") in (None, "", "empty"):
+            state["phase"] = "confirm"
+        _save(state)
+        return {"output": {"reply": "", "phase": state.get("phase"),
+                           "degraded": f"已转为需求写入（{type(exc).__name__}）"}}
+
+
+@action("library.upload", region="library", label="上传参考图",
+        args=(ArgSpec("name", "str", True), ArgSpec("content_b64", "str", True)),
+        requires_open=("library",), elem_id="ref_upload")
+def library_upload(conv, state, name="", content_b64=""):
+    """跨设备上传参考图（base64）→ 写进当前项目的 refs/ 并选中它。"""
+    import base64
+    import re
+    from pathlib import Path as _P
+    raw = re.sub(r"^data:image/[a-z0-9.+]+;base64,", "", (content_b64 or "").strip(), flags=re.I)
+    if not raw:
+        raise ValueError("缺少图片内容（content_b64）")
+    data = base64.b64decode(raw, validate=False)
+    if not data:
+        raise ValueError("图片为空")
+    safe = re.sub(r"[^0-9A-Za-z._-]+", "_", name or "upload.png")[-80:]
+    if "." not in safe:
+        safe += ".png"
+    folder = state.get("folder") or ""
+    base = _P("projects") / folder / "refs" if folder else _P("temp") / "agent-uploads"
+    base.mkdir(parents=True, exist_ok=True)
+    out = base / safe
+    out.write_bytes(data)
+    state["selected"] = str(out.resolve())
+    state["ref_upload"] = str(out.resolve())
+    if state.get("phase") in (None, "", "empty"):
+        state["phase"] = "selecting"
+    _save(state)
+    return {"output": {"path": state["selected"], "bytes": len(data), "phase": state.get("phase")}}

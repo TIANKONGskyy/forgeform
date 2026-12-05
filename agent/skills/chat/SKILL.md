@@ -1,13 +1,13 @@
 ---
 name: forgeform-chat
-description: 铸想 ForgeForm 的「创作对话」区域能力：提交需求, 展开菜单, 收起菜单。
+description: 铸想 ForgeForm 的「创作对话」区域能力：提交需求, 展开菜单, 收起菜单, 发送消息。
   当需要创作对话相关操作时使用；只允许调用本区域列出的动作，不能跨级。
 ---
 
 # 创作对话（chat）
 
 ## 何时使用
-用户要创作对话相关的操作（提交需求, 展开菜单, 收起菜单）时。
+用户要创作对话相关的操作（提交需求, 展开菜单, 收起菜单, 发送消息）时。
 
 ## 先看状态
 ```
@@ -22,6 +22,7 @@ GET /agent/state
 | `chat.set_requirement` | 提交需求 | text | — |
 | `menu.open` | 展开菜单 | region | — |
 | `menu.close` | 收起菜单 | region | — |
+| `chat.send` | 发送消息 | text | — |
 
 ## 调用
 ```

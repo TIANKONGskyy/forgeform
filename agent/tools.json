@@ -257,6 +257,57 @@
         "elem_id": "asset_pick",
         "highlight": true
       }
+    },
+    {
+      "name": "chat__send",
+      "action": "chat.send",
+      "label": "发送消息",
+      "region": "chat",
+      "description": "发送消息（区域：chat）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "text"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "ui": {
+        "elem_id": "send_btn",
+        "highlight": true
+      }
+    },
+    {
+      "name": "library__upload",
+      "action": "library.upload",
+      "label": "上传参考图",
+      "region": "library",
+      "description": "上传参考图（区域：library，需先展开 library）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "name"
+          },
+          "content_b64": {
+            "type": "string",
+            "description": "content_b64"
+          }
+        },
+        "required": [
+          "name",
+          "content_b64"
+        ]
+      },
+      "ui": {
+        "elem_id": "ref_upload",
+        "highlight": true
+      }
     }
   ]
 }

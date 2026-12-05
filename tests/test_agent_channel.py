@@ -220,3 +220,42 @@ def test_error_bundle_contains_expected_members(tmp_path):
         names = set(z.namelist())
     assert {"version.txt", "state.json"} <= names
     assert any(n.startswith("agent-ops") for n in names) or True
+
+
+# ── M5：对话 / 上传 ───────────────────────────────────
+
+def test_chat_send_degrades_when_llm_missing(wired):
+    conv, state, _ = wired
+    class BadConv(FakeConv):
+        def handle_user_input(self, text):
+            raise RuntimeError("llm offline")
+    conv2 = BadConv()
+    out = agent_ui.dispatch("chat.send", {"text": "一只蓝色猫"}, ctx=(conv2, state))
+    assert "degraded" in out["output"]
+    assert "已转为需求写入" in out["output"]["degraded"]
+    assert state["base_prompt"] == "一只蓝色猫"
+
+
+def test_library_upload_writes_file(wired, tmp_path, monkeypatch):
+    import base64
+    import os
+    monkeypatch.chdir(tmp_path)   # 上传写到 projects/<folder>/refs；用 chdir 免得污染后续用例
+    (tmp_path / "projects" / "proj").mkdir(parents=True)
+    conv, state, _ = wired
+    agent_ui.open_menu("library")
+    try:
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
+        out = agent_ui.dispatch("library.upload", {"name": "ref.png", "content_b64": png},
+                                ctx=(conv, state))
+        assert out["output"]["bytes"] > 0
+        assert (tmp_path / "projects" / "proj" / "refs" / "ref.png").is_file()
+        assert state["selected"].endswith("ref.png")
+    finally:
+        agent_ui.close_menu("library")
+
+
+def test_readme_and_llms_txt_exist():
+    from pathlib import Path
+    base = Path(__file__).resolve().parent.parent / "agent"
+    assert (base / "README.md").is_file()
+    assert (base / "tools.json").is_file()
