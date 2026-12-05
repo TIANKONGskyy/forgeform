@@ -815,8 +815,11 @@ class Studio:
                         should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set(),
                         sleep=time.sleep)
                     self.log(f'hy3dgen 来源：{_ok_name}')
+                    # 2026-12-05 实测：``hy3dgen.shapegen`` 的顶层 import 需要
+                    #   trimesh（pipelines.py）与 scikit-image（surface_extractors），
+                    #   它们原本靠 rembg 间接带进来；--no-deps 之后必须显式装。
                     _hy_deps = ['omegaconf', 'einops', 'pygltflib', 'opencv-python', 'pymeshlab',
-                                'xatlas', 'ninja', 'pybind11', 'tqdm']
+                                'xatlas', 'ninja', 'pybind11', 'tqdm', 'trimesh', 'scikit-image', 'uvicorn']
                     try:
                         self.command([self.python, '-m', 'pip', 'install', *_hy_deps,
                                       '--only-binary=:all:', *PIP_ARGS])
@@ -827,7 +830,8 @@ class Studio:
                                  '只装建模必需部分（pymeshlab/xatlas 可后补）。')
                         self.command([self.python, '-m', 'pip', 'install',
                                       'omegaconf', 'einops', 'pygltflib', 'opencv-python',
-                                      'ninja', 'pybind11', 'tqdm', *PIP_ARGS])
+                                      'ninja', 'pybind11', 'tqdm', 'trimesh', 'scikit-image', 'uvicorn',
+                                      *PIP_ARGS])
                     # The upstream package can change transitive dependencies. Restore
                     # the DINOv2 implementation verified with Hunyuan3D 2mini.
                     self._task_detail('environment', '正在确认模型依赖版本')
