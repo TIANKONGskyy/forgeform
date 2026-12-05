@@ -259,3 +259,53 @@ def test_readme_and_llms_txt_exist():
     base = Path(__file__).resolve().parent.parent / "agent"
     assert (base / "README.md").is_file()
     assert (base / "tools.json").is_file()
+
+
+# ── 本地实例与占用（2026-12-06 场景纠正）────────────────────
+
+def test_instance_identity_has_port_and_pid(wired):
+    from backend.agent_ui import instance as inst
+    ident = inst.identity()
+    assert ident["port"] == int(__import__("os").environ.get("FOUNDRY_PORT", "7860"))
+    assert ident["pid"] and ident["instance_id"]
+
+
+def test_claim_conflict_blocks_second_agent(wired):
+    from backend.agent_ui import instance as inst
+    inst.release("agent-a")
+    inst.release("agent-b")
+    inst.claim("agent-a", "first")
+    with pytest.raises(PermissionError):
+        inst.claim("agent-b")
+    assert inst.owner()["agent_id"] == "agent-a"
+    inst.release("agent-a")
+    assert inst.owner()["agent_id"] == ""
+
+
+def test_release_by_other_agent_is_rejected(wired):
+    from backend.agent_ui import instance as inst
+    inst.release("owner")
+    inst.claim("owner")
+    with pytest.raises(PermissionError):
+        inst.release("intruder")
+    inst.release("owner")
+
+
+def test_state_snapshot_includes_instance_and_owner(wired):
+    from backend.agent_ui import instance as inst
+    inst.claim("agent-z")
+    try:
+        snap = agent_ui.state_snapshot()
+        assert snap["instance"]["instance_id"]
+        assert snap["agent_owner"]["agent_id"] == "agent-z"
+    finally:
+        inst.release("agent-z")
+
+
+def test_ops_log_records_instance(wired):
+    import json
+    conv, state, tmp = wired
+    agent_ui.dispatch("settings.set_quality", {"quality": "快速"})
+    line = (tmp / "agent-ops.jsonl").read_text(encoding="utf-8").strip().splitlines()[-1]
+    entry = json.loads(line)
+    assert entry["instance"]

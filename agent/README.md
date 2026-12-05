@@ -1,9 +1,24 @@
-# 铸想 ForgeForm · Agent 接入（5 分钟）
+# 铸想 ForgeForm · 本地 Agent 接入
+
+> **场景：本地 Agent 驱动本地铸想。** 不是远程调用，也不需要鉴权/隧道。
+> 一台机器可以同时跑多个铸想实例（不同 `FOUNDRY_PORT`），**一个实例归一个 Agent**：
+> Agent A 用 7860，Agent B 用 7861，各管各的项目，互不打扰。
+
 
 > 给另一台设备上的 Agent 用。不需要读源码，不需要看界面，全部走 HTTP。
 > 服务地址：`http://<主机>:7860`（经隧道时把 7860 换成隧道域名；长动作注意 100 s 网关上限，见文末）
 
-## 0. 先确认版本与状态
+## 0. 选一个铸想实例
+```bash
+curl -s http://127.0.0.1:7860/agent/instances       # 本机所有实例：端口、PID、版本、谁在用
+curl -s -X POST http://127.0.0.1:7860/agent/claim \
+  -H 'Content-Type: application/json' -d '{"agent_id":"agent-a","note":"做猫摆件"}'
+```
+- 已被别的 Agent 占用 → `409`（先让对方 `release`）；
+- 占用后 UI 顶部会显示「当前操作者：agent-a」；
+- 用完 `POST /agent/release {"agent_id":"agent-a"}`。
+
+## 0.1 确认版本与状态
 ```bash
 curl -s http://127.0.0.1:7860/agent/state
 ```
@@ -86,11 +101,13 @@ python tools/agent_error_bundle.py --push
 ```
 生成 `forgeform-agent-bundle-<时间>.zip`（版本 + state 快照 + 两个日志尾 + tools.json）并通过 relay 上传。
 
-## 8. 隧道注意事项
-- 经 `zykt.space` 类 CF 隧道时，**HTTP 约 100 s 上限**：`actions.build_3d` 这类长动作请把客户端超时设到 ≥ 10 min，或者用 `/agent/events` 观察进度而不是死等响应。
-- 网关会按浏览器签名拦非浏览器 UA；curl 记得带 `-A "Mozilla/5.0 ForgeForm-Agent"`。
+## 8. 并跑多个实例的注意事项
+- 每个实例有自己的 `runtime/agent-instances/<port>.json`（身份 + 占用）与 `logs/agent-ops-<port>.jsonl`；
+- 跨实例不要共用项目目录：不同实例的 `projects/` 同名会撞，建议每个实例独立安装或独立 `FOUNDRY_DATA`；
+- 长动作（`build_3d` 本机实测 453.7 s）用 `/agent/events` 看进度，别死等 HTTP 响应。
 
 ## 9. 约束（重要）
+- **一个实例同一时刻只归一个 Agent**（claim/release），这是防止两个 Agent 抢同一个项目的硬约束。
 - **不允许跨级调用**：只能调注册表里的动作，不能请求内部函数；同一动作在哪个区域，就只能在那个区域调用。
 - **Agent 能做的 = 人能点的**：两者走同一个 `dispatch`，返回结构一致。
 - 每次动作都有日志，失败会带错误原因，别静默重试长动作（建模重复跑会白烧 GPU）。

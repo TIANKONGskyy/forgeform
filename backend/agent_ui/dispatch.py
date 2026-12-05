@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import events as _events
+from . import instance as _instance
 from .registry import (Action, ArgSpec, MenuClosed, REGIONS, ROOT, UnknownAction,
                        InvalidArgs, LOG_PATH)
 
@@ -146,12 +147,15 @@ def _check_args(a: Action, args: dict) -> dict:
 
 
 def _log(entry: dict) -> None:
-    try:
-        LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with LOG_PATH.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
+    """同时写全局流水与**本实例**流水（多个铸想并跑时分得清）。"""
+    entry = {"instance": _instance.INSTANCE_ID, **entry}
+    for path in (LOG_PATH, LOG_PATH.parent / f"agent-ops-{_instance._port()}.jsonl"):
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
 
 
 def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
@@ -176,7 +180,8 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
         entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "actor": actor,
                  "region": a.region, "action": action_id, "args": args}
         _events.publish("action", phase="before", actor=actor, region=a.region,
-                        action=action_id, elem=a.elem_id, label=a.label)
+                        action=action_id, elem=a.elem_id, label=a.label,
+                        instance=_instance.INSTANCE_ID, agent=_instance.owner().get("agent_id", ""))
         try:
             import inspect
             kwargs = dict(args)
@@ -234,6 +239,8 @@ def state_snapshot() -> dict:
             "requirement": state.get("base_prompt") or state.get("user_prompt") or "",
         },
         "focus": FOCUS.copy(),
+        "instance": _instance.identity(),
+        "agent_owner": _instance.owner(),
     }
 
 

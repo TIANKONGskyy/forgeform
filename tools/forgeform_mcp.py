@@ -28,7 +28,9 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE = os.environ.get("FORGEFORM_URL", "http://127.0.0.1:7860").rstrip("/")
+PORT = os.environ.get("FORGEFORM_PORT", "7860")
+BASE = os.environ.get("FORGEFORM_URL", f"http://127.0.0.1:{PORT}").rstrip("/")
+AGENT_ID = os.environ.get("FORGEFORM_AGENT_ID", f"mcp-{os.getpid()}")
 UA = {"User-Agent": "ForgeForm-MCP/1.0", "Content-Type": "application/json"}
 
 
@@ -73,7 +75,8 @@ def call_tool(name: str, arguments: dict) -> str:
         return json.dumps({"ok": False, "error": f"未知工具 {name}；先调 forgeform_state / tools/list"}, ensure_ascii=False)
     if t.get("action") == "__state":
         return json.dumps(_http("/agent/state"), ensure_ascii=False)
-    resp = _http("/agent/act", {"action": t["action"], "args": arguments or {}, "actor": "mcp"})
+    resp = _http("/agent/act", {"action": t["action"], "args": arguments or {},
+                                "actor": AGENT_ID})
     return json.dumps(resp, ensure_ascii=False)
 
 

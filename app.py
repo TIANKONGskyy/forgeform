@@ -1774,6 +1774,7 @@ if __name__ == "__main__":
         return conv, (conv.current_project or {})
 
     _agui.register_context(_agent_ctx)
+    _agui.instance.publish_state()
 
     @_sa.get("/agent/state")
     def _agent_state():
@@ -1856,6 +1857,31 @@ if __name__ == "__main__":
         except OSError:
             pass
         return _JSON(trace, status_code=200 if ok else 500)
+
+    @_sa.post("/agent/claim")
+    def _agent_claim(payload: dict | None = None):
+        """一个铸想实例同一时刻只归一个本地 Agent。"""
+        payload = payload or {}
+        try:
+            return _JSON({"ok": True, "owner": _agui.instance.claim(
+                str(payload.get("agent_id") or ""), str(payload.get("note") or ""))})
+        except PermissionError as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=409)
+        except ValueError as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=422)
+
+    @_sa.post("/agent/release")
+    def _agent_release(payload: dict | None = None):
+        payload = payload or {}
+        try:
+            return _JSON({"ok": True, "owner": _agui.instance.release(str(payload.get("agent_id") or ""))})
+        except PermissionError as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=409)
+
+    @_sa.get("/agent/instances")
+    def _agent_instances():
+        """本机所有铸想实例（Agent 用它挑“用哪个铸想”）。"""
+        return _JSON({"instances": _agui.instance.discover()})
 
     @_sa.get("/agent/activity")
     def _agent_activity(limit: int = 20, actor: str = ""):
