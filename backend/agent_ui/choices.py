@@ -32,22 +32,28 @@ _CHOICE_OF = {
 }
 
 
-def _visible_ids() -> set[str]:
-    snap = _d.ui_snapshot()
+def _visible_ids(session_id: str = '', project_id: str | None = None) -> set[str]:
+    snap = _d.ui_snapshot(session_id, project_id)
     return set(snap.get("elem_ids") or [])
 
 
-def choices(state: dict | None = None) -> dict:
+def choices(state: dict | None = None, *, session_id: str = '', project_id: str | None = None) -> dict:
     """当前界面上，Agent 可以做的**选项**（只列真正看得见的按钮）。"""
     _, st = (None, state) if state is not None else _d._ctx()
-    visible = _visible_ids()
+    current_project = (st or {}).get('folder', '')
+    scope_ok = bool(session_id) and (project_id is None or project_id == current_project)
+    visible = _visible_ids(session_id, current_project) if scope_ok else set()
+    snap = _d.ui_snapshot(session_id, current_project) if scope_ok else {'age_s': None, 'open_menus': []}
+    fresh = bool(visible) and (snap.get("age_s") is not None) and (snap["age_s"] <= 20.0)
     items = []
     for action_id, (cid, label) in _CHOICE_OF.items():
         a = _d.actions().get(action_id)
         if not a:
             continue
-        on_screen = a.elem_id in visible if visible else True
-        enabled = _d.action_visible(action_id, st or {})
+        on_screen = (a.elem_id in visible) if fresh else None
+        wired = action_id in ('library.list', 'viewer.outputs', 'settings.set_quality')
+        menu_open = all(m in snap.get('open_menus', []) for m in a.requires_open)
+        enabled = bool(fresh and on_screen and wired and menu_open and _d.action_visible(action_id, st or {}, session_id))
         items.append({
             "id": cid,
             "label": label,
@@ -57,19 +63,23 @@ def choices(state: dict | None = None) -> dict:
                       "choices": list(s.choices)} for s in a.args],
             "on_screen": on_screen,
             "enabled": bool(on_screen and enabled),
-            "reason": "" if on_screen else f"界面上看不到 {a.elem_id}",
+            "reason": ("未接入同会话界面回调" if not wired else
+                       "菜单尚未实际展开" if not menu_open else
+                       "" if on_screen else f"界面上看不到 {a.elem_id}"),
         })
     return {"phase": (st or {}).get("phase", ""), "owner": _instance.owner(),
-            "choices": items}
+            "snapshot_ok": fresh, "snapshot_age_s": snap.get("age_s"), "choices": items}
 
 
-def choose(choice_id: str, payload: dict | None = None, actor: str = "agent") -> dict:
+def choose(choice_id: str, payload: dict | None = None, actor: str = "agent", *,
+           session_id: str = '', project_id: str | None = None) -> dict:
     """Agent 只会这一个动作：选一个当前可用的选项。"""
     payload = payload or {}
     for action_id, (cid, _label) in _CHOICE_OF.items():
         if cid != choice_id:
             continue
         return {"choice": cid, "action": action_id,
-                "result": _d.dispatch(action_id, payload, actor=actor)}
+                "result": _d.dispatch(action_id, payload, actor=actor,
+                                      session_id=session_id, project_id=project_id)}
     available = [cid for cid, _ in _CHOICE_OF.values()]
     raise ValueError(f"没有这个选项：{choice_id}（可选：{', '.join(available)}）")

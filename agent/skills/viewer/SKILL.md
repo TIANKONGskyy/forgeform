@@ -11,23 +11,22 @@ description: 铸想 ForgeForm 的「模型预览」区域能力：查看当前�
 
 ## 先看状态
 ```
-GET /agent/state
+GET /agent/choices
 ```
-- `project.phase` 决定哪些按钮可见；`regions.viewer` 给出本区域动作与 `visible`。
-- 只有 `visible: true` 的动作才能调；否则会 403。
+- 以当前实例返回的选项和可用状态为准；没有可用回执时不要执行。
 
 ## 动作
 | 动作 | 界面按钮 | 参数 | 前置 |
 |---|---|---|---|
-| `viewer.outputs` | 查看当前产物 | — | — |
+| `show_outputs` | 查看当前产物 | — | — |
 
 ## 调用
 ```
-POST /agent/act
-{"action": "<动作 id>", "args": {...}}
+POST /agent/choose
+{"choice": "<当前可用选项 id>", "payload": {...}}
 ```
 成功返回 `{"ok": true, "result": {"output": ...}}`；
-`409 menu_closed` → 先 `POST /agent/menu {"region": "viewer", "open": true}` 再重试；
+`409 menu_closed` → 先选择并确认展开相应菜单，再读取选项；
 `403` → 当前阶段这个按钮不可用，先完成前置步骤（看 `project.phase`）。
 
 ## 验证

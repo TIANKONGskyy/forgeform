@@ -32,6 +32,7 @@ try {
         } else {
             Start-Process 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' ("http://127.0.0.1:{0}/" -f $Port)
         }
+        Write-Output "DESKTOP_STARTED"
         Write-Output ("ForgeForm Desktop: http://127.0.0.1:{0}" -f $Port)
         exit 0
     }

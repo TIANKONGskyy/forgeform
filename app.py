@@ -279,9 +279,8 @@ THEME_JS = r"""() => {
 # Agent\uff08\u6216\u6559\u7a0b\uff09\u505a\u4e8b\u65f6\uff1a\u76ee\u6807\u6309\u94ae\u547c\u5438\u63cf\u8fb9 + \u9876\u90e8\u6d6e\u5c42\u8bf4\u660e\uff1b
 
 
-# Keep the guidance client independent from the theme and clipboard handlers.
-THEME_JS = (THEME_JS[:-1] + "\n" + (ROOT / "ui" / "agent_guidance.js").read_text(encoding="utf-8")
-            + "\n" + (ROOT / "ui" / "agent_ui_feedback.js").read_text(encoding="utf-8") + "\n}")
+# Keep the activity feedback client independent from the theme handlers.
+THEME_JS = THEME_JS[:-1] + "\n" + (ROOT / "ui" / "agent_ui_feedback.js").read_text(encoding="utf-8") + "\n}"
 
 
 # Gradio 主题（字体/圆角/品牌色统一交给主题，CSS 只做细调）
@@ -913,15 +912,58 @@ def build():
 
     def _wire(C):
         state = C["state"]
-        from backend import ui_guidance as _guidance
-        def _poll_guidance(current, view):
-            return _guidance.claim_next(current, view) or gr.update()
-        def _ack_guidance(payload, current):
-            _guidance.acknowledge(payload, current)
-        C["agent_timer"].tick(_poll_guidance, inputs=[state, C["agent_view"]],
-                              outputs=[C["agent_command"]], show_progress="hidden", queue=False)
-        C["agent_ack"].input(_ack_guidance, inputs=[C["agent_ack"], state], outputs=[],
-                             show_progress="hidden", queue=False)
+        def _ui_observation(raw, current, request: gr.Request):
+            from backend.agent_ui import set_ui_snapshot
+            try:
+                if not request or not request.session_hash or not (current or {}).get('folder'):
+                    return
+                obj = json.loads(raw or '{}')
+                if not isinstance(obj, dict):
+                    return
+                allowed = {'chatbox', 'chat_input', 'send_btn', 'history_dd', 'new_project_top',
+                           'btn_gen', 'btn_model', 'btn_stl', 'btn_edit', 'btn_refine', 'btn_new',
+                           'quality_radio', 'img_model_dd', 'model_3d_dd', 'glb_viewer', 'stl_file',
+                           'asset_drawer', 'asset_gallery', 'asset_pick', 'setup_hint', 'hw_panel'}
+                ids = obj.get('elem_ids') if isinstance(obj.get('elem_ids'), list) else []
+                ids = [x for x in ids[:100] if isinstance(x, str) and x in allowed]
+                menus = ['library'] if obj.get('library_open') is True and 'asset_drawer' in ids else []
+                set_ui_snapshot(ids, session_id=request.session_hash,
+                                project_id=current['folder'], open_menus=menus)
+                ack = obj.get('quality_ack')
+                if isinstance(ack, dict):
+                    from backend.agent_ui import ui_queue
+                    command = ui_queue.status(str(ack.get('id') or ''))
+                    if (command and command['session_id'] == request.session_hash
+                            and command['project_id'] == current['folder']
+                            and command['action'] == 'settings.set_quality'
+                            and ack.get('quality') == command['args']['quality']
+                            and current.get('quality') == command['args']['quality']):
+                        ui_queue.complete(command['id'], request.session_hash, current['folder'],
+                                          success=True, detail='界面已显示所选画质')
+            except (ValueError, TypeError, KeyError, OverflowError):
+                return
+
+        def _ui_agent_events(current, cursor, request: gr.Request):
+            from backend.agent_ui import events
+            import html
+            if not request or not request.session_hash or not (current or {}).get('folder'):
+                return gr.update(), cursor
+            entries = events.since(int(cursor or 0))
+            latest = max([int(e.get('seq', 0)) for e in entries] or [int(cursor or 0)])
+            scoped = [e for e in entries if e.get('session_id') == request.session_hash
+                      and e.get('project_id') == current['folder']]
+            safe_keys = ('seq', 'kind', 'phase', 'actor', 'region', 'action', 'elem', 'label', 'ok', 'duration_s')
+            clean = [{k: e[k] for k in safe_keys if k in e} for e in scoped][-30:]
+            if not clean:
+                return gr.update(), latest
+            data = html.escape(json.dumps(clean, ensure_ascii=True), quote=True)
+            return '<span data-ff-events="' + data + '"></span>', latest
+
+        C['agent_ui_snapshot'].input(_ui_observation, inputs=[C['agent_ui_snapshot'], state],
+                                     outputs=[], show_progress='hidden', queue=False, api_name=False)
+        C['agent_ui_timer'].tick(_ui_agent_events, inputs=[state, C['agent_ui_cursor']],
+                                 outputs=[C['agent_ui_events'], C['agent_ui_cursor']],
+                                 show_progress='hidden', queue=False, api_name=False)
         history_dd = C["history_dd"]
         history_delete = C["history_delete"]
         btn_new_top = C["btn_new_top"]
@@ -980,7 +1022,37 @@ def build():
                       btn_stl, btn_adopt, sidebar, history_dd, progress, stl_file]
 
         quality_radio.change(fn=on_quality_change, inputs=[quality_radio, state],
-                         outputs=[state, sidebar])
+                         outputs=[state, sidebar], concurrency_id='ff_quality_change',
+                         concurrency_limit=1)
+
+        def _ui_quality_command(current, draft, request: gr.Request):
+            from backend.agent_ui import ui_queue
+            import html
+            if not request or not request.session_hash or not (current or {}).get('folder') or draft:
+                return gr.update(), gr.update(), gr.update(), gr.update()
+            project = current['folder']
+            command = ui_queue.claim(request.session_hash, project)
+            if not command:
+                return gr.update(), gr.update(), gr.update(), gr.update()
+            try:
+                if current.get('quality') != command.get('expected_quality'):
+                    ui_queue.complete(command['id'], request.session_hash, project,
+                                      success=False, detail='用户已更改质量')
+                    return gr.update(), gr.update(), gr.update(), gr.update()
+                quality = command['args']['quality']
+                updated, side = on_quality_change(quality, current)
+                data = html.escape(json.dumps({'id': command['id'], 'quality': quality},
+                                              ensure_ascii=True), quote=True)
+                return updated, side, quality, '<span data-ff-command="' + data + '"></span>'
+            except Exception as exc:
+                ui_queue.complete(command['id'], request.session_hash, project,
+                                  success=False, detail=str(exc))
+                return gr.update(), gr.update(), gr.update(), gr.update()
+
+        C['agent_ui_timer'].tick(_ui_quality_command, inputs=[state, msg],
+                                 outputs=[state, sidebar, quality_radio, C['agent_ui_command']],
+                                 show_progress='hidden', concurrency_id='ff_quality_change',
+                                 concurrency_limit=1, api_name=False)
 
         btn_calib.click(fn=on_calibrate, inputs=[state],
                         outputs=[sidebar, msg])
@@ -1056,7 +1128,8 @@ def build():
         btn_stl.click(fn=on_btn_export_stl, inputs=[state], outputs=[state] + ui_outputs).then(
             _asset_refresh, outputs=[asset_side, asset_pick])
         btn_new.click(fn=on_btn_new, inputs=[state], outputs=[state] + ui_outputs)
-        btn_new_top.click(fn=on_btn_new, inputs=[state], outputs=[state] + ui_outputs)
+        btn_new_top.click(fn=on_btn_new, inputs=[state], outputs=[state] + ui_outputs,
+                          concurrency_id='ff_quality_change', concurrency_limit=1)
 
         # ── 产物库：刷新 / 打开 ─────────────────────────────
         def _asset_open(path):
@@ -1221,9 +1294,11 @@ def build():
         C["delete_conversation_no"].click(lambda: ("", gr.update(visible=False)),
                                            outputs=[delete_target, delete_panel])
         C["delete_conversation_yes"].click(_delete_conversation, inputs=[delete_target, state],
-                                            outputs=[state] + ui_outputs + [auto_timer, delete_panel])
+                                            outputs=[state] + ui_outputs + [auto_timer, delete_panel],
+                                            concurrency_id='ff_quality_change', concurrency_limit=1)
 
-        history_dd.input(fn=on_switch_project, inputs=[history_dd], outputs=[state]).then(
+        history_dd.input(fn=on_switch_project, inputs=[history_dd], outputs=[state],
+                         concurrency_id='ff_quality_change', concurrency_limit=1).then(
             fn=_update_ui, inputs=[state], outputs=ui_outputs).then(
             fn=lambda s: (s.get("quality") or "高质量", s.get("image_model") or img_model_dd.value or None,
                           s.get("model_3d") or model_3d_dd.value or None),
@@ -1233,6 +1308,7 @@ def build():
     app, _C = build_layout(initial, hist_choices, _init_btns,
                            _init_glb if _init_glb_ok else None, _init_glb_ok,
                            _init_stl_ok, _init_stl, conv, CSS, THEME, THEME_JS, wire=_wire)
+
     return app
 
 
@@ -1577,6 +1653,7 @@ if __name__ == "__main__":
             print(f"[port] {_want} 已被占用，改用 {_port}", flush=True)
 
 
+    from starlette.middleware import Middleware as _Middleware
     app.launch(
         server_name=os.environ.get("FOUNDRY_HOST", "127.0.0.1"),
         server_port=_port,
@@ -1593,9 +1670,9 @@ if __name__ == "__main__":
         prevent_thread_lock=True,
     )
     _sa = app.server_app
-    # Agent access is independently scoped and disabled until explicitly authorized.
-    from backend.agent_channel import register as _register_agent_channel
-    _register_agent_channel(_sa)
+    from backend.agent_ui import auth as _agent_auth
+
+
     # 2026-11-30：/healthz —— 部署体检接口（和 __forgeform_id 用同一个 server_app）
     try:
         from backend import health as _health
@@ -1769,7 +1846,11 @@ if __name__ == "__main__":
 
     # ── Agent 通道（2026-12-05 M1）────────────────────────────────
     # 与 UI 同一份注册表、同一个 dispatch：Agent 能做的 = 用户能点的。
+    from fastapi import Request
     from backend import agent_ui as _agui
+    from backend.agent_ui import auth as _agent_auth
+
+
 
     def _agent_ctx():
         return conv, (conv.current_project or {})
@@ -1778,16 +1859,20 @@ if __name__ == "__main__":
     _agui.instance.publish_state()
 
     @_sa.get("/agent/state")
-    def _agent_state():
-        return _JSON(_agui.state_snapshot())
+    def _agent_state(request: Request, session_id: str = '', project_id: str = ''):
+        _agent_auth.require(request)
+        return _JSON(_agui.state_snapshot(session_id=session_id, project_id=project_id))
 
     @_sa.post("/agent/act")
-    def _agent_act(payload: dict | None = None):
+    def _agent_act(request: Request, payload: dict | None = None):
+        _agent_auth.require(request)
+        return _JSON({'ok': False, 'error': '请使用同会话的 /agent/choose'}, status_code=403)
         payload = payload or {}
         action_id = str(payload.get("action") or "")
         args = payload.get("args") or {}
+        actor = str(payload.get("actor") or (_agui.instance.owner().get("agent_id") or "agent"))
         try:
-            result = _agui.dispatch(action_id, args, actor=str(payload.get("actor") or "agent"))
+            result = _agui.dispatch(action_id, args, actor=actor)
             return _JSON({"ok": True, "action": action_id, "result": result})
         except _agui.MenuClosed as exc:
             return _JSON({"ok": False, "error": "menu_closed", "need": exc.need}, status_code=409)
@@ -1801,7 +1886,9 @@ if __name__ == "__main__":
             return _JSON({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status_code=500)
 
     @_sa.post("/agent/menu")
-    def _agent_menu(payload: dict | None = None):
+    def _agent_menu(request: Request, payload: dict | None = None):
+        _agent_auth.require(request)
+        return _JSON({'ok': False, 'error': '菜单展开暂不支持远程操作'}, status_code=403)
         payload = payload or {}
         rid = str(payload.get("region") or "")
         if payload.get("open", True):
@@ -1809,7 +1896,8 @@ if __name__ == "__main__":
         return _JSON(_agui.close_menu(rid))
 
     @_sa.get("/agent/actions")
-    def _agent_actions():
+    def _agent_actions(request: Request):
+        _agent_auth.require(request)
         acts = _agui.list_actions()
         return _JSON({"actions": [{"id": a.id, "region": a.region, "label": a.label,
                                    "requires_open": list(a.requires_open),
@@ -1819,11 +1907,13 @@ if __name__ == "__main__":
                                   for a in acts.values()]})
 
     @_sa.post("/agent/tutorial")
-    def _agent_tutorial(payload: dict | None = None):
+    def _agent_tutorial(request: Request, payload: dict | None = None):
+        _agent_auth.require(request)
         """按注册表回放一个动作的完整步骤：先展开前置菜单，再执行。
 
         每步都发事件（界面会高亮），并写 logs/agent-tutorial.jsonl。
         """
+        return _JSON({'ok': False, 'error': '教程操作尚未接入同会话界面'}, status_code=403)
         payload = payload or {}
         action_id = str(payload.get("action") or payload.get("capability") or "")
         args = payload.get("args") or {}
@@ -1860,37 +1950,50 @@ if __name__ == "__main__":
         return _JSON(trace, status_code=200 if ok else 500)
 
     @_sa.get("/agent/choices")
-    def _agent_choices():
+    def _agent_choices(request: Request, session_id: str = '', project_id: str = ''):
+        _agent_auth.require(request)
         """Agent 只能从这里选（选项 = 屏幕上真实可点的按钮）。"""
-        return _JSON(_agui.choices())
+        return _JSON(_agui.choices(session_id=session_id, project_id=project_id))
 
     @_sa.post("/agent/choose")
-    def _agent_choose(payload: dict | None = None):
+    def _agent_choose(request: Request, payload: dict | None = None):
+        _agent_auth.require(request)
         payload = payload or {}
         try:
+            actor = str(_agui.instance.owner().get("agent_id") or "")
+            if not actor or actor.casefold() in ('human', 'tutorial'):
+                raise PermissionError('请先以 Agent 身份取得实例使用权')
             return _JSON({"ok": True, **_agui.choose(str(payload.get("choice") or ""),
-                                                     payload.get("payload") or {},
-                                                     actor=str(payload.get("actor") or "agent"))})
+                                                     payload.get("payload") or {}, actor=actor,
+                                                     session_id=str(payload.get('session_id') or ''),
+                                                     project_id=str(payload.get('project_id') or ''))})
         except PermissionError as exc:
             return _JSON({"ok": False, "error": str(exc)}, status_code=403)
         except ValueError as exc:
             return _JSON({"ok": False, "error": str(exc)}, status_code=422)
 
     @_sa.post("/agent/ui-snapshot")
-    def _agent_ui_snapshot(payload: dict | None = None):
+    def _agent_ui_snapshot(request: Request, payload: dict | None = None):
+        _agent_auth.require(request)
         """浏览器上报：屏幕上真正看得到哪些 elem_id。
 
         之后 Agent 能调哪些按钮，以这份快照为准（而不是让 Agent 自己猜 phase）。
         """
+        # 屏幕快照只能由同会话回调写入（session_id + project_id），
+        # HTTP 直接上报会被伪造，一律拒绝。
+        return _JSON({'ok': False, 'error': '界面状态仅通过同会话回调上报'}, status_code=403)
         payload = payload or {}
         ids = payload.get("elem_ids") or []
         return _JSON(_agui.set_ui_snapshot(ids))
 
     @_sa.post("/agent/claim")
-    def _agent_claim(payload: dict | None = None):
+    def _agent_claim(request: Request, payload: dict | None = None):
+        _agent_auth.require(request)
         """一个铸想实例同一时刻只归一个本地 Agent。"""
         payload = payload or {}
         try:
+            if str(payload.get('agent_id') or '').strip().casefold() in ('human', 'tutorial'):
+                raise ValueError('保留身份不可用于 Agent')
             return _JSON({"ok": True, "owner": _agui.instance.claim(
                 str(payload.get("agent_id") or ""), str(payload.get("note") or ""))})
         except PermissionError as exc:
@@ -1898,8 +2001,22 @@ if __name__ == "__main__":
         except ValueError as exc:
             return _JSON({"ok": False, "error": str(exc)}, status_code=422)
 
+    @_sa.get('/agent/commands/{command_id}')
+    def _agent_command_status(command_id: str):
+        from backend.agent_ui import ui_queue
+        command = ui_queue.status(command_id)
+        if command is None:
+            return _JSON({'ok': False, 'error': '命令不存在'}, status_code=404)
+        return _JSON({'ok': True, 'command': command})
+
+    @_sa.get('/agent/sessions')
+    def _agent_sessions():
+        from backend.agent_ui.dispatch import active_ui_sessions
+        return _JSON({'ok': True, 'sessions': active_ui_sessions()})
+
     @_sa.post("/agent/release")
-    def _agent_release(payload: dict | None = None):
+    def _agent_release(request: Request, payload: dict | None = None):
+        _agent_auth.require(request)
         payload = payload or {}
         try:
             return _JSON({"ok": True, "owner": _agui.instance.release(str(payload.get("agent_id") or ""))})
@@ -1907,12 +2024,14 @@ if __name__ == "__main__":
             return _JSON({"ok": False, "error": str(exc)}, status_code=409)
 
     @_sa.get("/agent/instances")
-    def _agent_instances():
+    def _agent_instances(request: Request):
+        _agent_auth.require(request)
         """本机所有铸想实例（Agent 用它挑“用哪个铸想”）。"""
         return _JSON({"instances": _agui.instance.discover()})
 
     @_sa.get("/agent/activity")
-    def _agent_activity(limit: int = 20, actor: str = ""):
+    def _agent_activity(request: Request, limit: int = 20, actor: str = ""):
+        _agent_auth.require(request)
         """最近的操作流水（人 + Agent 同一条流）。"""
         from pathlib import Path as _P
         p = _P("logs") / "agent-ops.jsonl"
@@ -1931,7 +2050,8 @@ if __name__ == "__main__":
         return _JSON({"items": items[::-1]})
 
     @_sa.get("/agent/tutorials")
-    def _agent_tutorials():
+    def _agent_tutorials(request: Request):
+        _agent_auth.require(request)
         from pathlib import Path as _P
         base = _P("agent") / "tutorials"
         items = []
@@ -1941,14 +2061,16 @@ if __name__ == "__main__":
         return _JSON({"tutorials": items})
 
     @_sa.get("/agent/events")
-    def _agent_events(seq: int = 0, wait: float = 20):
+    def _agent_events(request: Request, seq: int = 0, wait: float = 20):
+        _agent_auth.require(request)
         """长轮询（CF 隧道 100s 上限内）：返回 seq 之后的新事件。"""
         from backend.agent_ui import events as _ev
         evts = _ev.wait_for(int(seq), timeout=min(max(float(wait), 0.0), 25.0))
         return _JSON({"events": evts, "seq": evts[-1]["seq"] if evts else int(seq)})
 
     @_sa.post("/agent/focus")
-    def _agent_focus(payload: dict | None = None):
+    def _agent_focus(request: Request, payload: dict | None = None):
+        _agent_auth.require(request)
         payload = payload or {}
         return _JSON(_agui.set_focus(str(payload.get("region") or ""),
                                      str(payload.get("action") or ""),

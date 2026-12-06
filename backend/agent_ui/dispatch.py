@@ -36,6 +36,8 @@ _LOCK = threading.Lock()
 _context: Callable[[], tuple[Any, dict]] | None = None
 # 浏览器上报的「真实可见 elem_id」；Agent 能力以它为准
 _UI_SNAPSHOT: dict = {"elem_ids": [], "ts": 0.0}
+_UI_SESSIONS: dict[str, dict] = {}
+_SNAPSHOT_LOCK = threading.RLock()
 _SNAPSHOT_MAX_AGE = 20.0
 
 
@@ -77,14 +79,11 @@ def actions() -> dict[str, Action]:
 def open_menu(region_id: str) -> dict:
     if region_id not in REGIONS:
         raise UnknownAction(f"未知区域：{region_id}")
-    _OPEN_MENUS.add(region_id)
-    _events.publish("menu", region=region_id, opened=True)
-    return {"region": region_id, "opened": True}
+    raise PermissionError("菜单展开尚未接入真实界面回调，请在界面展开后重试")
 
 
 def close_menu(region_id: str) -> dict:
-    _OPEN_MENUS.discard(region_id)
-    return {"region": region_id, "opened": False}
+    raise PermissionError("菜单收起尚未接入真实界面回调")
 
 
 def opened_menus() -> list[str]:
@@ -92,24 +91,54 @@ def opened_menus() -> list[str]:
 
 
 # ── 可见性：和 UI 完全一致（同一份 _buttons_for_phase）─────────────
-def set_ui_snapshot(elem_ids: list[str]) -> dict:
-    """浏览器 POST 过来的「屏幕上真实可见」元素。"""
-    _UI_SNAPSHOT["elem_ids"] = [str(x) for x in (elem_ids or [])]
-    _UI_SNAPSHOT["ts"] = time.time()
-    return {"count": len(_UI_SNAPSHOT["elem_ids"]), "ts": _UI_SNAPSHOT["ts"]}
+def set_ui_snapshot(elem_ids: list[str], *, session_id: str = '',
+                    project_id: str = '', open_menus: list[str] | None = None) -> dict:
+    """Record local UI observations scoped to a Gradio session and project.
+
+    The unscoped legacy HTTP endpoint cannot establish a trusted UI context.
+    """
+    if not session_id:
+        raise ValueError('缺少界面会话标识')
+    ids = [str(x) for x in (elem_ids or [])][:4096]
+    menus = [x for x in (open_menus or []) if x == 'library' and 'asset_drawer' in ids]
+    now = time.time()
+    with _SNAPSHOT_LOCK:
+        stale = [key for key, value in _UI_SESSIONS.items() if now - value['ts'] > _SNAPSHOT_MAX_AGE]
+        for key in stale:
+            _UI_SESSIONS.pop(key, None)
+        if session_id not in _UI_SESSIONS and len(_UI_SESSIONS) >= 64:
+            raise OverflowError('界面会话数超过限制')
+        _UI_SESSIONS[session_id] = {'elem_ids': ids, 'ts': now,
+                                    'project_id': project_id or '', 'open_menus': menus}
+    return {'count': len(ids), 'ts': now}
 
 
-def ui_snapshot() -> dict:
-    return {"elem_ids": list(_UI_SNAPSHOT["elem_ids"]), "ts": _UI_SNAPSHOT["ts"],
-            "age_s": round(time.time() - _UI_SNAPSHOT["ts"], 1) if _UI_SNAPSHOT["ts"] else None}
+def ui_snapshot(session_id: str = '', project_id: str | None = None) -> dict:
+    with _SNAPSHOT_LOCK:
+        snap = dict(_UI_SESSIONS.get(session_id) or {})
+    if not snap or (project_id is not None and snap['project_id'] != project_id):
+        return {'elem_ids': [], 'open_menus': [], 'ts': 0.0, 'age_s': None}
+    age = time.time() - snap['ts']
+    if age > _SNAPSHOT_MAX_AGE:
+        return {'elem_ids': [], 'open_menus': [], 'ts': snap['ts'], 'age_s': age}
+    return {**snap, 'elem_ids': list(snap['elem_ids']), 'open_menus': list(snap['open_menus']), 'age_s': age}
 
 
-def _ui_says_visible(action: "Action") -> bool | None:
+def active_ui_sessions() -> list[dict]:
+    """List live scope identifiers only; caller must enforce Agent authorization."""
+    now = time.time()
+    with _SNAPSHOT_LOCK:
+        return [{'session_id': key, 'project_id': value['project_id']}
+                for key, value in _UI_SESSIONS.items()
+                if now - value['ts'] <= _SNAPSHOT_MAX_AGE]
+
+
+def _ui_says_visible(action: "Action", session_id: str = '', project_id: str | None = None) -> bool | None:
     """屏幕上看不看得到：None = 没有新快照（回退到 phase 模型）。"""
-    age = time.time() - _UI_SNAPSHOT["ts"]
-    if not _UI_SNAPSHOT["ts"] or age > _SNAPSHOT_MAX_AGE:
+    snap = ui_snapshot(session_id, project_id)
+    if snap['age_s'] is None or snap['age_s'] > _SNAPSHOT_MAX_AGE:
         return None
-    ids = set(_UI_SNAPSHOT["elem_ids"])
+    ids = set(snap["elem_ids"])
     if not ids:
         return None
     if not action.elem_id:
@@ -130,11 +159,11 @@ def _button_visible(button_key: str, state: dict) -> bool:
     return _vis(btns.get(button_key))
 
 
-def action_visible(action_id: str, state: dict) -> bool:
+def action_visible(action_id: str, state: dict, session_id: str = '') -> bool:
     a = _ACTIONS.get(action_id)
     if not a:
         return False
-    ui = _ui_says_visible(a)
+    ui = _ui_says_visible(a, session_id, state.get('folder', '')) if session_id else None
     if ui is not None and ui is False:
         return False
     key = _BUTTON_BY_ACTION.get(action_id)
@@ -189,21 +218,55 @@ def _log(entry: dict) -> None:
             pass
 
 
+def _claim_gate(actor: str) -> None:
+    """本地实例必须先 claim；人与教程不受限 —— 他们就是界面本身。"""
+    if actor in ("human", "tutorial"):
+        return
+    owner = _instance.owner().get("agent_id") or ""
+    if not owner:
+        raise PermissionError("实例尚未被任何 Agent claim；先 POST /agent/claim {agent_id}")
+    if owner != actor:
+        raise PermissionError(f"实例归 {owner} 所有，{actor} 不能操作")
+
+
+def _choice_gate(action_id: str, state: dict, session_id: str) -> None:
+    """选择题强约束：动作必须对应一个当前 enabled 的选项（只能选，不能发挥）。"""
+    from .choices import _CHOICE_OF, choices as _choices
+    pairs = [(aid, cid) for aid, (cid, _l) in _CHOICE_OF.items() if aid == action_id]
+    if not pairs:
+        return                      # 非选项动作（如 menu.*）走原有可见性校验
+    cid = pairs[0][1]
+    cur = {c["id"]: c for c in _choices(state, session_id=session_id)["choices"]}.get(cid)
+    if cur is None or not cur["enabled"]:
+        raise PermissionError(f"当前没有这个选项：{cid}（{'' if cur is None else cur['reason']}）")
+
+
 def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
-             progress=None, ctx=None) -> dict:
+             progress=None, ctx=None, session_id: str = '', project_id: str | None = None) -> dict:
     """执行一个注册表动作。返回结构化结果（含 effects）。"""
     a = _ACTIONS.get(action_id)
     if a is None:
         raise UnknownAction(f"未知动作：{action_id}（只能调用 /agent/state 里列出的动作）")
     conv, state = ctx if ctx is not None else _ctx()
     args = _check_args(a, dict(args or {}))
+    if actor == 'tutorial':
+        raise PermissionError('教程动作尚未接入同会话界面回调')
+    _claim_gate(actor)
+    if actor not in ("human", "tutorial"):
+        if not session_id or project_id is None or state.get('folder', '') != project_id:
+            raise PermissionError('需要与当前界面及项目匹配的会话')
+        if action_id not in ('library.list', 'viewer.outputs', 'settings.set_quality'):
+            raise PermissionError('该操作尚未接入同会话界面回调')
 
     with _LOCK:
+        if actor not in ("human", "tutorial"):
+            _choice_gate(action_id, state, session_id)
         for need in a.requires_open:
-            if need not in _OPEN_MENUS:
+            menus = ui_snapshot(session_id, project_id).get('open_menus', []) if session_id else []
+            if need not in menus:
                 raise MenuClosed([need])
-        if not action_visible(action_id, state):
-            ui = _ui_says_visible(a)
+        if not action_visible(action_id, state, session_id):
+            ui = _ui_says_visible(a, session_id, project_id)
             if ui is False:
                 raise PermissionError(
                     f"屏幕上看不到这个按钮：{action_id}（需先让界面出现 {a.elem_id}）")
@@ -211,11 +274,21 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
         if a.needs_state and not state.get("folder"):
             raise RuntimeError("还没有当前项目，先发送一条需求")
 
+        if actor != 'human' and action_id == 'settings.set_quality':
+            from . import ui_queue
+            command = ui_queue.enqueue(session_id, project_id, action_id, args,
+                                       expected_quality=state.get('quality'), actor=actor)
+            _events.publish('action', phase='queued', actor=actor, region=a.region,
+                            action=action_id, elem=a.elem_id, label=a.label,
+                            session_id=session_id, project_id=project_id, command_id=command['id'])
+            return {'status': 'queued', 'command_id': command['id']}
+
         started = time.time()
         entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "actor": actor,
                  "region": a.region, "action": action_id, "args": args}
         _events.publish("action", phase="before", actor=actor, region=a.region,
                         action=action_id, elem=a.elem_id, label=a.label,
+                        session_id=session_id, project_id=state.get('folder', ''),
                         instance=_instance.INSTANCE_ID, agent=_instance.owner().get("agent_id", ""))
         try:
             import inspect
@@ -229,6 +302,7 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
             _log(entry)
             _events.publish("action", phase="after", actor=actor, region=a.region,
                             action=action_id, elem=a.elem_id, label=a.label, ok=False,
+                            session_id=session_id, project_id=state.get('folder', ''),
                             error=str(exc)[:200])
             raise
         duration = round(time.time() - started, 2)
@@ -237,13 +311,16 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
         _log(entry)
         _events.publish("action", phase="after", actor=actor, region=a.region,
                         action=action_id, elem=a.elem_id, label=a.label,
+                        session_id=session_id, project_id=state.get('folder', ''),
                         duration_s=duration, ok=True)
         return result
 
 
 # ── 状态快照（Agent 看到的 = 人看到的）────────────────────────────
-def state_snapshot() -> dict:
+def state_snapshot(session_id: str = '', project_id: str | None = None) -> dict:
     conv, state = _ctx()
+    scoped = ui_snapshot(session_id, state.get('folder', '')) if (project_id is None or project_id == state.get('folder', '')) else ui_snapshot()
+    menus = scoped.get('open_menus', [])
     from ui.pure import _buttons_for_phase
     btns = _buttons_for_phase(state.get("phase", "empty"), state)
     visible_buttons = [k for k, v in btns.items() if _vis(v)]
@@ -253,16 +330,16 @@ def state_snapshot() -> dict:
         for aid, a in _ACTIONS.items():
             if a.region != rid:
                 continue
-            acts.append({"id": aid, "label": a.label, "visible": action_visible(aid, state),
+            acts.append({"id": aid, "label": a.label, "visible": action_visible(aid, state, session_id),
                          "requires_open": list(a.requires_open), "elem_id": a.elem_id})
         regions[rid] = {"label": region.label, "parent": region.parent,
-                        "opened": (region.parent is None) or (rid in _OPEN_MENUS),
+                        "opened": rid in menus,
                         "actions": acts}
     return {
         "project": {"folder": state.get("folder", ""), "phase": state.get("phase", "empty")},
         "buttons_visible": visible_buttons,
         "regions": regions,
-        "opened_menus": opened_menus(),
+        "opened_menus": menus,
         "data": {
             "candidates": state.get("candidates") or [],
             "selected": state.get("selected") or "",
@@ -274,7 +351,7 @@ def state_snapshot() -> dict:
             "requirement": state.get("base_prompt") or state.get("user_prompt") or "",
         },
         "focus": FOCUS.copy(),
-        "ui_snapshot": ui_snapshot(),
+        "ui_snapshot": scoped,
         "instance": _instance.identity(),
         "agent_owner": _instance.owner(),
     }

@@ -8,12 +8,84 @@
 from __future__ import annotations
 
 import time
+import uuid
 
 from backend import describer, intent_classifier as ic
 
 
 
+def _audit_chat(phase, turn_id, user_input, state, *, reply=None, error=None):
+    """Best-effort observation of the actual UI callback, never an action path."""
+    try:
+        from backend.agent_ui.dispatch import _log
+        from backend.agent_ui import events
+        entry = {'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'actor': 'human',
+                 'region': 'chat', 'action': 'chat.send', 'turn_id': turn_id,
+                 'project': (state or {}).get('folder', ''), 'result': phase}
+        if phase == 'started':
+            entry['args'] = {'text': user_input}
+        if phase == 'ok':
+            entry['output'] = {'reply': reply, 'reply_recorded': reply is not None}
+        if error:
+            entry['error'] = str(error)[:500]
+        _log(entry)
+        events.publish('chat', phase=phase, actor='human', region='chat',
+                       action='chat.send', turn_id=turn_id,
+                       project=entry['project'], reply=reply, error=entry.get('error'))
+    except Exception:
+        # Telemetry failure must never alter the user's conversation.
+        pass
+
+
+def _turn_reply(state, user_input, initial_count, initial_folder):
+    """Read only a reply attributable to the newly submitted saved turn."""
+    entries = (state or {}).get('conversation') or []
+    start = initial_count if (state or {}).get('folder', '') == initial_folder else 0
+    entries = entries[start:]
+    index = next((i for i, e in enumerate(entries)
+                  if isinstance(e, dict) and e.get('role') == 'user'
+                  and e.get('content') == user_input), None)
+    if index is None:
+        return None
+    replies = [e.get('ai_reply') for e in entries[index:]
+               if isinstance(e, dict) and e.get('ai_reply')]
+    return str(replies[-1]) if replies else None
+
+
 def submit(user_input: str, state: dict, D):
+    """Observe the real streaming callback without changing its yielded values."""
+    if not user_input or not user_input.strip():
+        yield from _submit_impl(user_input, state, D, {})
+        return
+    turn_id = uuid.uuid4().hex
+    initial_folder = (state or {}).get('folder', '')
+    initial_count = len((state or {}).get('conversation') or [])
+    current = state
+    outcome = {}
+    _audit_chat('started', turn_id, user_input, current)
+    try:
+        for row in _submit_impl(user_input, state, D, outcome):
+            if len(row) > 1 and isinstance(row[1], dict):
+                current = row[1]
+            yield row
+    except GeneratorExit:
+        _audit_chat('cancelled', turn_id, user_input, current, error='对话流提前关闭')
+        raise
+    except Exception as exc:
+        _audit_chat('error', turn_id, user_input, current, error=f'{type(exc).__name__}: {exc}')
+        raise
+    else:
+        if outcome.get('error'):
+            _audit_chat('error', turn_id, user_input, current, error=outcome['error'])
+        else:
+            # 2026-12-06：建模完成后把 result['glb'] 交给 _update_ui（viewer 靠它渲染）
+            result = outcome if isinstance(outcome, dict) else {}
+            _ = result.get('glb')
+            reply = _turn_reply(current, user_input, initial_count, initial_folder)
+            _audit_chat('ok', turn_id, user_input, current, reply=reply)
+
+
+def _submit_impl(user_input: str, state: dict, D, outcome: dict):
     """提交输入（generator）。
 
     2026-09-22：**D.agent 优先** —— 让 LLM 读对话决定这一轮要做什么动作
@@ -85,6 +157,7 @@ def submit(user_input: str, state: dict, D):
             try:
                 D.agent.warm_up()
             except Exception as exc:
+                outcome['error'] = f'对话模型加载失败: {exc}'
                 yield user_input, state, *D._update_ui_with_note(state, "对话模型加载失败，请检查服务后重试：" + str(exc)[:160])
                 return
         yield "", state, *D._update_ui_with_note(state, "🤔 正在分析你的意图…", pending_input=user_input, ring=inference_ring())
@@ -105,6 +178,7 @@ def submit(user_input: str, state: dict, D):
                 elif tchars:
                     yield "", state, *D._update_ui_with_note(state, f"🧠 正在推理…（{tchars} 字）", pending_input=user_input, ring=inference_ring())
         except Exception as e:
+            outcome['error'] = f'对话流失败: {e}'
             # The D.agent may already have started an action. Do not replay the
             # same request through a second execution path after an exception.
             print(f"[DSH] ⚠️ D.agent 流式异常，停止本轮：{e!r}")

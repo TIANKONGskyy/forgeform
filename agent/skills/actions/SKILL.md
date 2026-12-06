@@ -11,25 +11,24 @@ description: 铸想 ForgeForm 的「动作区」区域能力：生成图片, 生
 
 ## 先看状态
 ```
-GET /agent/state
+GET /agent/choices
 ```
-- `project.phase` 决定哪些按钮可见；`regions.actions` 给出本区域动作与 `visible`。
-- 只有 `visible: true` 的动作才能调；否则会 403。
+- 以当前实例返回的选项和可用状态为准；没有可用回执时不要执行。
 
 ## 动作
 | 动作 | 界面按钮 | 参数 | 前置 |
 |---|---|---|---|
-| `actions.generate_image` | 生成图片 | — | — |
-| `actions.build_3d` | 生成 3D | — | — |
-| `actions.export_stl` | 导出 STL | — | — |
+| `gen_image` | 生成图片 | — | — |
+| `build_3d` | 生成 3D | — | — |
+| `export_stl` | 导出 STL | — | — |
 
 ## 调用
 ```
-POST /agent/act
-{"action": "<动作 id>", "args": {...}}
+POST /agent/choose
+{"choice": "<当前可用选项 id>", "payload": {...}}
 ```
 成功返回 `{"ok": true, "result": {"output": ...}}`；
-`409 menu_closed` → 先 `POST /agent/menu {"region": "actions", "open": true}` 再重试；
+`409 menu_closed` → 先选择并确认展开相应菜单，再读取选项；
 `403` → 当前阶段这个按钮不可用，先完成前置步骤（看 `project.phase`）。
 
 ## 验证
