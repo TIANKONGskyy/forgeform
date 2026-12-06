@@ -91,8 +91,16 @@ jobs:
         # 用户要求：下载下来双击就装，不要再解压一次
         run: |
           python3 tools/make_setup_bat.py --boot boot --out forgeform-setup.bat
+          # 2026-12-06：Windows 11 智能应用控制（SAC）会直接拦 .bat，
+          #   所以同时发一份 zip（解压后再运行不带 MOTW）。
+          mkdir -p setup-zip
+          cp forgeform-setup.bat setup-zip/铸想安装.bat
+          cp -r boot setup-zip/
+          (cd setup-zip && zip -qr ../forgeform-setup.zip .)
+          ls -lh forgeform-setup.zip
           ls -lh forgeform-setup.bat
           echo "ASSET_SETUP=forgeform-setup.bat" >> "$GITHUB_ENV"
+          echo "ASSET_SETUP_ZIP=forgeform-setup.zip" >> "$GITHUB_ENV"
 
       - name: Create or update release
         uses: softprops/action-gh-release@v2
@@ -104,6 +112,7 @@ jobs:
             ${{ env.ASSET_TAR }}
             ${{ env.ASSET_BOOT }}
             ${{ env.ASSET_SETUP }}
+            ${{ env.ASSET_SETUP_ZIP }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
