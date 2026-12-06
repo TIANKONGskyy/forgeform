@@ -249,8 +249,8 @@ try {
     $launcher = Join-Path $Dest '启动.bat'
     $desktop = if ($ShortcutDir) { $ShortcutDir } else { [Environment]::GetFolderPath('Desktop') }
     $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
-    $l1 = New-Shortcut $launcher $desktop 'ZYKT铸想' $Dest
-    $l2 = New-Shortcut $launcher $startMenu 'ZYKT铸想' $Dest
+    $l1 = New-Shortcut $launcher $desktop '铸想 ForgeForm' $Dest
+    $l2 = New-Shortcut $launcher $startMenu '铸想 ForgeForm' $Dest
     if ($l1) { Ok "桌面图标：$l1" } else { Warn "桌面快捷方式创建失败，请从安装目录双击 启动.bat" }
     if ($l2) { Ok "开始菜单：$l2" }
 } catch {
