@@ -34,6 +34,9 @@ _ACTIONS: dict[str, Action] = {}
 _OPEN_MENUS: set[str] = set()
 _LOCK = threading.Lock()
 _context: Callable[[], tuple[Any, dict]] | None = None
+# 浏览器上报的「真实可见 elem_id」；Agent 能力以它为准
+_UI_SNAPSHOT: dict = {"elem_ids": [], "ts": 0.0}
+_SNAPSHOT_MAX_AGE = 20.0
 
 
 def register_context(provider: Callable[[], tuple[Any, dict]]) -> None:
@@ -89,6 +92,31 @@ def opened_menus() -> list[str]:
 
 
 # ── 可见性：和 UI 完全一致（同一份 _buttons_for_phase）─────────────
+def set_ui_snapshot(elem_ids: list[str]) -> dict:
+    """浏览器 POST 过来的「屏幕上真实可见」元素。"""
+    _UI_SNAPSHOT["elem_ids"] = [str(x) for x in (elem_ids or [])]
+    _UI_SNAPSHOT["ts"] = time.time()
+    return {"count": len(_UI_SNAPSHOT["elem_ids"]), "ts": _UI_SNAPSHOT["ts"]}
+
+
+def ui_snapshot() -> dict:
+    return {"elem_ids": list(_UI_SNAPSHOT["elem_ids"]), "ts": _UI_SNAPSHOT["ts"],
+            "age_s": round(time.time() - _UI_SNAPSHOT["ts"], 1) if _UI_SNAPSHOT["ts"] else None}
+
+
+def _ui_says_visible(action: "Action") -> bool | None:
+    """屏幕上看不看得到：None = 没有新快照（回退到 phase 模型）。"""
+    age = time.time() - _UI_SNAPSHOT["ts"]
+    if not _UI_SNAPSHOT["ts"] or age > _SNAPSHOT_MAX_AGE:
+        return None
+    ids = set(_UI_SNAPSHOT["elem_ids"])
+    if not ids:
+        return None
+    if not action.elem_id:
+        return None
+    return action.elem_id in ids
+
+
 def _vis(value) -> bool:
     """gr.update(...) 返回的是 dict；兼容 dict 与对象两种形态。"""
     if isinstance(value, dict):
@@ -105,6 +133,9 @@ def _button_visible(button_key: str, state: dict) -> bool:
 def action_visible(action_id: str, state: dict) -> bool:
     a = _ACTIONS.get(action_id)
     if not a:
+        return False
+    ui = _ui_says_visible(a)
+    if ui is not None and ui is False:
         return False
     key = _BUTTON_BY_ACTION.get(action_id)
     if key is not None:
@@ -172,6 +203,10 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
             if need not in _OPEN_MENUS:
                 raise MenuClosed([need])
         if not action_visible(action_id, state):
+            ui = _ui_says_visible(a)
+            if ui is False:
+                raise PermissionError(
+                    f"屏幕上看不到这个按钮：{action_id}（需先让界面出现 {a.elem_id}）")
             raise PermissionError(f"当前阶段这个按钮不可用：{action_id}（phase={state.get('phase')}）")
         if a.needs_state and not state.get("folder"):
             raise RuntimeError("还没有当前项目，先发送一条需求")
@@ -239,6 +274,7 @@ def state_snapshot() -> dict:
             "requirement": state.get("base_prompt") or state.get("user_prompt") or "",
         },
         "focus": FOCUS.copy(),
+        "ui_snapshot": ui_snapshot(),
         "instance": _instance.identity(),
         "agent_owner": _instance.owner(),
     }

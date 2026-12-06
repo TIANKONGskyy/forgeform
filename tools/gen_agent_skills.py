@@ -51,7 +51,25 @@ def tools_payload() -> dict:
             "parameters": {"type": "object", "properties": props, "required": required},
             "ui": {"elem_id": a.elem_id, "highlight": True},
         })
+    tools.insert(0, {
+        "name": "forgeform_choose",
+        "action": "choose",
+        "label": "选一个选项",
+        "region": "chat",
+        "description": "先 GET /agent/choices 拿当前可选项，再 POST /agent/choose {choice, payload}。"
+                       "只能选屏幕上真实可见的项，不允许自由发挥。",
+        "parameters": {"type": "object",
+                       "properties": {"choice": {"type": "string", "description": "choices 返回的 id"},
+                                      "payload": {"type": "object", "description": "选项需要的参数"}},
+                       "required": ["choice"]},
+        "ui": {"elem_id": "", "highlight": True},
+    })
     return {"schema_version": 1, "generated_from": "backend/agent_ui/registry.py",
+            "protocol": {"mode": "choice",
+                         "list": "/agent/choices",
+                         "do": "/agent/choose",
+                         "state": "/agent/state",
+                         "human_actions": "/agent/activity?actor=human"},
             "endpoint": {"state": "/agent/state", "act": "/agent/act",
                          "menu": "/agent/menu", "events": "/agent/events",
                          "tutorial": "/agent/tutorial"},

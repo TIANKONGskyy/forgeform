@@ -1045,6 +1045,7 @@ def build():
 
         btn_refine.click(fn=on_btn_refine, inputs=[state], outputs=[state] + ui_outputs)
         # generator 事件：outputs 需含 state + 所有 UI
+
         btn_gen.click(fn=on_btn_generate, inputs=[state], outputs=[state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
             _asset_refresh, outputs=[asset_side, asset_pick])
@@ -1857,6 +1858,33 @@ if __name__ == "__main__":
         except OSError:
             pass
         return _JSON(trace, status_code=200 if ok else 500)
+
+    @_sa.get("/agent/choices")
+    def _agent_choices():
+        """Agent 只能从这里选（选项 = 屏幕上真实可点的按钮）。"""
+        return _JSON(_agui.choices())
+
+    @_sa.post("/agent/choose")
+    def _agent_choose(payload: dict | None = None):
+        payload = payload or {}
+        try:
+            return _JSON({"ok": True, **_agui.choose(str(payload.get("choice") or ""),
+                                                     payload.get("payload") or {},
+                                                     actor=str(payload.get("actor") or "agent"))})
+        except PermissionError as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=403)
+        except ValueError as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=422)
+
+    @_sa.post("/agent/ui-snapshot")
+    def _agent_ui_snapshot(payload: dict | None = None):
+        """浏览器上报：屏幕上真正看得到哪些 elem_id。
+
+        之后 Agent 能调哪些按钮，以这份快照为准（而不是让 Agent 自己猜 phase）。
+        """
+        payload = payload or {}
+        ids = payload.get("elem_ids") or []
+        return _JSON(_agui.set_ui_snapshot(ids))
 
     @_sa.post("/agent/claim")
     def _agent_claim(payload: dict | None = None):

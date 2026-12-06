@@ -33,7 +33,11 @@ def set_requirement(conv, state, text=""):
         raise ValueError("需求不能为空")
     state["base_prompt"] = text
     state["user_prompt"] = text
-    state.setdefault("conversation", []).append({"role": "user", "content": text})
+    if hasattr(conv, "_append_conversation"):
+        conv._append_conversation(state, "user", text, "")
+        conv._append_conversation(state, "assistant", "", "已理解需求，准备出图。")
+    else:
+        state.setdefault("conversation", []).append({"role": "user", "content": text})
     if state.get("phase") in (None, "", "empty"):
         state["phase"] = "confirm"
     _save(state)
@@ -66,6 +70,8 @@ def set_model(conv, state, kind="image", key=""):
 @action("actions.generate_image", region="actions", label="生成图片",
         needs_state=True, elem_id="btn_gen")
 def generate_image(conv, state, progress=None):
+    if hasattr(conv, "_append_conversation"):
+        conv._append_conversation(state, "assistant", "", "🎨 正在生成图片…")
     res = conv._do_generate_images(state, progress_cb=progress) or {}
     return {"output": res}
 
@@ -73,6 +79,8 @@ def generate_image(conv, state, progress=None):
 @action("actions.build_3d", region="actions", label="生成 3D",
         needs_state=True, elem_id="btn_model")
 def build_3d(conv, state, progress=None):
+    if hasattr(conv, "_append_conversation"):
+        conv._append_conversation(state, "assistant", "", "🧊 正在 3D 建模…")
     res = conv._do_generate_3d(state, progress_cb=progress) or {}
     return {"output": res}
 
@@ -189,3 +197,28 @@ def library_upload(conv, state, name="", content_b64=""):
         state["phase"] = "selecting"
     _save(state)
     return {"output": {"path": state["selected"], "bytes": len(data), "phase": state.get("phase")}}
+
+
+@action("chat.new", region="chat", label="新建对话",
+        elem_id="btn_new")
+def chat_new(conv, state):
+    """和点「新建作品」一样：换一个干净的对话组。"""
+    fn = getattr(conv, "rotate_conversation", None)
+    if callable(fn):
+        try:
+            out = fn(state) or {}
+            if isinstance(out, dict) and out.get("project"):
+                state = out["project"]
+        except Exception:
+            pass
+    state["conversation"] = []
+    state["phase"] = "empty"
+    state["folder"] = ""
+    state["base_prompt"] = ""
+    state["user_prompt"] = ""
+    state["candidates"] = []
+    state["selected"] = ""
+    state["glb_path"] = ""
+    state["stl_path"] = ""
+    _save(state)
+    return {"output": {"phase": state.get("phase"), "conversation": 0}}
