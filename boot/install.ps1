@@ -228,7 +228,12 @@ function New-Shortcut([string]$target, [string]$lnkDir, [string]$name, [string]$
         $lnk = Join-Path $lnkDir ($name + '.lnk')
         $ws = New-Object -ComObject WScript.Shell
         $sc = $ws.CreateShortcut($lnk)
-        $sc.TargetPath = $target
+        if ($target -like '*.ps1') {
+            $sc.TargetPath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+            $sc.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $target + '"'
+        } else {
+            $sc.TargetPath = $target
+        }
         $sc.WorkingDirectory = $workDir
         $icon = Join-Path $workDir 'docs\assets\icon.ico'
         if (Test-Path -LiteralPath $icon -PathType Leaf) {
@@ -246,7 +251,9 @@ function New-Shortcut([string]$target, [string]$lnkDir, [string]$name, [string]$
 }
 
 try {
-    $launcher = Join-Path $Dest '启动.bat'
+    # 2026-12-06：优先指向 GUI 启动器（无黑窗闪过）；没有则回退 .bat
+    $gui = Join-Path $Dest 'launch-gui.ps1'
+    $launcher = if (Test-Path -LiteralPath $gui) { $gui } else { Join-Path $Dest '启动.bat' }
     $desktop = if ($ShortcutDir) { $ShortcutDir } else { [Environment]::GetFolderPath('Desktop') }
     $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
     $l1 = New-Shortcut $launcher $desktop '铸想 ForgeForm' $Dest
