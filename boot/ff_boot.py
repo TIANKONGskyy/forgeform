@@ -45,10 +45,10 @@ def log(msg: str) -> None:
 
 
 try:
-    from network_route import urlopen as _route_open
+    from urllib.request import urlopen as _route_open  # 2026-12-06：自包含，不依赖 tools/
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from tools.network_route import urlopen as _route_open
+    from urllib.request import urlopen as _route_open  # 2026-12-06：自包含，不依赖 tools/
 
 
 class _Resp:
