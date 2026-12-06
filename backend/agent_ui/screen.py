@@ -7,14 +7,8 @@
   · 每秒刷新一次，只回变化（增量），页面没变就不发文字；
   · 窗口尺寸/全屏/最小化会改变可见内容，所以也纳入文字屏。
 
-命令（`POST /agent/say {"text": ...}`，一行一条）：
-  点击 <elem_id>          等价于点那个按钮（必须当前可见且已 claim）
-  输入 <要打的字>          等价于在输入框输入并发送
-  选择 <choice_id>        等价于选择题选项
-  滚动 <up|down> [n]      等价于滚轮（n 默认 3）
-  全屏 / 退出全屏          窗口状态
-  最小化 / 还原
-任何不认识的行 → 400，并返回当前屏的文字（照抄其中一行即可）。
+命令需要指定当前界面会话及作品，只能选择已接入的可见选项。
+滚动、窗口控制和尚未接入的按钮会明确返回错误。
 """
 from __future__ import annotations
 
@@ -22,10 +16,9 @@ import time
 
 from . import dispatch as _d
 from . import instance as _instance
-from . import ui_queue as _queue
 from .choices import choices as _choices
 
-_REV = {"n": 0, "text": "", "ts": 0.0}
+_REV = {}
 _WINDOW: dict = {"width": 0, "height": 0, "fullscreen": False, "minimized": False}
 _LINES: list[str] = []
 _LAST_SNAPSHOT: dict = {"text": "", "ts": 0.0}
@@ -34,7 +27,6 @@ _LAST_SNAPSHOT: dict = {"text": "", "ts": 0.0}
 def set_window(width: int = 0, height: int = 0, fullscreen: bool = False, minimized: bool = False) -> dict:
     _WINDOW.update({"width": int(width or 0), "height": int(height or 0),
                     "fullscreen": bool(fullscreen), "minimized": bool(minimized)})
-    _bump()
     return dict(_WINDOW)
 
 
@@ -44,8 +36,10 @@ def screen_text(state: dict, choices: dict, chat: list[str] | None = None) -> st
     win = _WINDOW
     if win["minimized"]:
         lines.append("窗口: 最小化（看不到任何按钮；先发“还原”）")
-    else:
+    elif win['width'] and win['height']:
         lines.append(f"窗口: {win['width']}x{win['height']}" + (" 全屏" if win["fullscreen"] else ""))
+    else:
+        lines.append('窗口: 状态未知')
     lines.append(f"阶段: {state.get('phase', 'empty')}")
     lines.append(f"操作者: {(choices.get('owner') or {}).get('agent_id') or '无（先 claim）'}")
     for c in choices.get("choices", []):
@@ -57,12 +51,6 @@ def screen_text(state: dict, choices: dict, chat: list[str] | None = None) -> st
     lines.append(f"选中图: {data or '无'}")
     lines.append(f"模型: {'有' if state.get('glb_path') else '无'} / STL: {'有' if state.get('stl_path') else '无'}")
     return "\n".join(lines)
-
-
-def _bump() -> str:
-    text = _REV["text"]
-    _REV["n"] += 1
-    return text
 
 
 def live_sessions() -> list[dict]:
@@ -90,22 +78,19 @@ def current(chat: list[str] | None = None, session_id: str = "", project_id: str
 
     必须绑定到一个真实的界面会话：没有就直接告诉 Agent “先打开铸想窗口”。
     """
-    if not session_id:
-        live = live_sessions()
-        if not live:
-            return {"rev": 0, "text": "界面: 未打开（没有活着的界面会话；请先双击铸想快捷方式）",
-                    "diff": [], "changed": False, "window": dict(_WINDOW), "sessions": []}
-        session_id = live[0]["session_id"]
-        project_id = live[0]["project_id"]
+    if not session_id or not project_id:
+        raise PermissionError('请指定界面会话和作品')
     conv, state = _d.scoped_context(session_id, project_id or "")
     ch = _choices(state, session_id=session_id, project_id=project_id)
     text = screen_text(state, ch, chat)
-    old = set(_REV["text"].splitlines())
+    rev = _REV.setdefault((session_id, project_id), {"n": 0, "text": "", "ts": 0.0})
+    old = set(rev["text"].splitlines())
     diff = [ln for ln in text.splitlines() if ln not in old]
-    if text != _REV["text"]:
-        _REV.update({"text": text, "n": _REV["n"] + 1, "ts": time.time()})
-    return {"rev": _REV["n"], "text": text, "diff": diff,
-            "changed": bool(diff), "window": dict(_WINDOW)}
+    changed = text != rev["text"]
+    if changed:
+        rev.update({"text": text, "n": rev["n"] + 1, "ts": time.time()})
+    return {"rev": rev["n"], "text": text, "diff": diff,
+            "changed": changed, "window": dict(_WINDOW)}
 
 
 def say(text: str, actor: str = "agent", session_id: str = "", project_id: str | None = None) -> dict:
@@ -114,11 +99,8 @@ def say(text: str, actor: str = "agent", session_id: str = "", project_id: str |
     if not text:
         raise ValueError("空命令；请照抄屏幕里的一行，例如：点击 btn_gen")
     low = text.lower()
-    if not session_id:
-        live = live_sessions()
-        if not live:
-            raise ValueError("界面未打开：先双击铸想快捷方式再下命令")
-        session_id, project_id = live[0]["session_id"], live[0]["project_id"]
+    if not session_id or not project_id:
+        raise PermissionError('请指定界面会话和作品')
     cur = _choices(session_id=session_id, project_id=project_id)
     by_id = {c["id"]: c for c in cur["choices"]}
 
@@ -129,9 +111,9 @@ def say(text: str, actor: str = "agent", session_id: str = "", project_id: str |
                 if not c["enabled"]:
                     raise PermissionError(f"这个按钮现在不可点：{target}（{c['reason']}）")
                 # 2026-12-06：不直接调内部函数，而是入队，由**在线界面认领并真正点下去**
-                cmd = _queue.enqueue(session_id, project_id or "", c["action"], {},
-                                     actor=actor)
-                return {"ok": True, "did": "click", "target": target, "queued": cmd}
+                from .choices import choose
+                return {"ok": True, "did": "click", "target": target,
+                        **choose(c['id'], {}, actor=actor, session_id=session_id, project_id=project_id)}
         raise ValueError(f"屏幕上没有这个按钮：{target}；现有：{', '.join(by_id)}")
 
     if low.startswith("选择 "):
@@ -139,13 +121,15 @@ def say(text: str, actor: str = "agent", session_id: str = "", project_id: str |
         if cid not in by_id:
             raise ValueError(f"没有这个选项：{cid}")
         from .choices import choose
-        return {"ok": True, "did": "choose", **choose(cid, {}, actor=actor)}
+        return {"ok": True, "did": "choose", **choose(cid, {}, actor=actor,
+                                                           session_id=session_id, project_id=project_id)}
 
     if text.startswith("输入 ") or text.startswith("输入"):
         payload = text.split(maxsplit=1)[1].strip() if " " in text else ""
         if not payload:
             raise ValueError("输入后面要跟文字")
-        return {"ok": True, "did": "input", "result": _d.dispatch("chat.send", {"text": payload}, actor=actor)}
+        return {"ok": True, "did": "input", "result": _d.dispatch("chat.send", {"text": payload}, actor=actor,
+                                                                       session_id=session_id, project_id=project_id)}
 
     if low.startswith("滚动"):
         parts = text.split()
@@ -153,17 +137,10 @@ def say(text: str, actor: str = "agent", session_id: str = "", project_id: str |
         ticks = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 3
         if direction not in ("up", "down", "left", "right"):
             raise ValueError("滚动方向只能是 up/down/left/right")
-        return {"ok": True, "did": "scroll", "direction": direction, "ticks": ticks}
+        raise PermissionError('滚动尚未接入界面')
 
     if text in ("全屏", "退出全屏", "最小化", "还原"):
-        _WINDOW["fullscreen"] = text == "全屏" or (text == "退出全屏" and False)
-        if text == "退出全屏":
-            _WINDOW["fullscreen"] = False
-        _WINDOW["minimized"] = text == "最小化"
-        if text == "还原":
-            _WINDOW["minimized"] = False
-        _bump()
-        return {"ok": True, "did": "window", "window": dict(_WINDOW)}
+        raise PermissionError('窗口控制尚未接入界面')
 
     allowed = "点击 <id> / 选择 <id> / 输入 <文字> / 滚动 down 3 / 全屏 / 最小化 / 还原"
     raise ValueError(f"听不懂：{text}。可用：{allowed}")
