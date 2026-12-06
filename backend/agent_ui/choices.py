@@ -39,11 +39,19 @@ def _visible_ids(session_id: str = '', project_id: str | None = None) -> set[str
 
 def choices(state: dict | None = None, *, session_id: str = '', project_id: str | None = None) -> dict:
     """当前界面上，Agent 可以做的**选项**（只列真正看得见的按钮）。"""
-    _, st = (None, state) if state is not None else _d._ctx()
+    if state is None:
+        if not session_id or project_id is None:
+            raise PermissionError('需要界面会话和项目')
+        _, st = _d.scoped_context(session_id, project_id)
+    else:
+        st = state
     current_project = (st or {}).get('folder', '')
-    scope_ok = bool(session_id) and (project_id is None or project_id == current_project)
-    visible = _visible_ids(session_id, current_project) if scope_ok else set()
-    snap = _d.ui_snapshot(session_id, current_project) if scope_ok else {'age_s': None, 'open_menus': []}
+    if not session_id or (project_id is not None and project_id != current_project):
+        raise PermissionError('需要与当前界面及项目匹配的会话')
+    visible = _visible_ids(session_id, current_project)
+    snap = _d.ui_snapshot(session_id, current_project)
+    if snap.get('age_s') is None or snap['age_s'] > 20.0:
+        raise PermissionError('界面会话不存在或已过期')
     fresh = bool(visible) and (snap.get("age_s") is not None) and (snap["age_s"] <= 20.0)
     items = []
     for action_id, (cid, label) in _CHOICE_OF.items():
@@ -51,9 +59,13 @@ def choices(state: dict | None = None, *, session_id: str = '', project_id: str 
         if not a:
             continue
         on_screen = (a.elem_id in visible) if fresh else None
-        wired = action_id in ('library.list', 'viewer.outputs', 'settings.set_quality')
+        wired = action_id in ('library.list', 'viewer.outputs', 'settings.set_quality', 'menu.open', 'library.select', 'chat.new')
         menu_open = all(m in snap.get('open_menus', []) for m in a.requires_open)
-        enabled = bool(fresh and on_screen and wired and menu_open and _d.action_visible(action_id, st or {}, session_id))
+        from .visible_assets import visible_assets
+        options = visible_assets(session_id, current_project) if action_id == 'library.select' else []
+        enabled = bool(fresh and on_screen and wired and menu_open
+                       and (action_id != 'library.select' or options)
+                       and _d.action_visible(action_id, st or {}, session_id))
         items.append({
             "id": cid,
             "label": label,
@@ -65,7 +77,9 @@ def choices(state: dict | None = None, *, session_id: str = '', project_id: str 
             "enabled": bool(on_screen and enabled),
             "reason": ("未接入同会话界面回调" if not wired else
                        "菜单尚未实际展开" if not menu_open else
+                       "没有可见图片" if action_id == 'library.select' and not options else
                        "" if on_screen else f"界面上看不到 {a.elem_id}"),
+            "options": options,
         })
     return {"phase": (st or {}).get("phase", ""), "owner": _instance.owner(),
             "snapshot_ok": fresh, "snapshot_age_s": snap.get("age_s"), "choices": items}

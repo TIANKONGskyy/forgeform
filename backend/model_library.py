@@ -66,7 +66,7 @@ def publish(
     """把 STL/GLB 文件发布到本地模型库。
 
     安全约束（2026-11-12 补）：
-      · 只允许发布 outputs/ 目录下的文件 —— 否则 publish 能把 C:\Windows\... 之类
+      · 只允许发布 outputs/ 目录下的文件 —— 否则 publish 能把 C:/Windows/... 之类
         的系统文件复制进模型库，再通过 /model-library/file/{id} 读出来。
         这个接口有 token 保护，但 token 只该是"防误触"，不该是唯一一道门。
       · 只允许 3D 模型扩展名 —— 免得把 .exe / .dll / .pem 塞进公开可下载的目录。

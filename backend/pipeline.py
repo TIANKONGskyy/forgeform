@@ -80,9 +80,6 @@ def hd_redraw_policy(config: dict | None = None) -> str:
     return 'on'
 
 
-_CHAT_GPU_RELEASED = False
-
-
 def _release_chat_gpu() -> None:
     """生成前把对话大脑让出去。
 
@@ -91,7 +88,6 @@ def _release_chat_gpu() -> None:
     如果对话正在回答，先等它答完（最多 30s），还忙就拒绝这次生成——
     不打断回答，也不让 ComfyUI 和 Strata 抢显存。
     """
-    global _CHAT_GPU_RELEASED
     from backend import describer, gpu_state
     provider = describer._agent_cfg_light().get("provider")
     # 2026-12-05（笔记本 #71）：以前非 strata 就整段 return，
@@ -105,12 +101,11 @@ def _release_chat_gpu() -> None:
             print("[pipeline] 对话还在回答，等它结束后再让出显存…")
             if not gpu_state.wait_chat_idle(30):
                 raise RuntimeError("对话还在回答，请等这一轮结束后再点生成")
-        if _CHAT_GPU_RELEASED:
-            return
         try:
-            describer.ollama_stop()
-            _CHAT_GPU_RELEASED = True
-            print("[pipeline] 已卸载 Ollama 对话模型，腾出显存给生成")
+            if describer.ollama_stop():
+                print("[pipeline] 已卸载 Ollama 对话模型，腾出显存给生成")
+            else:
+                print("[pipeline] 未能确认 Ollama 模型已释放，请检查显存占用")
         except Exception as exc:
             print(f"[pipeline] 卸载 Ollama 模型失败（不影响生成）：{exc}")
         return
@@ -388,10 +383,6 @@ class Pipeline:
         steps_override：>0 时覆盖质量档位计算的步数，让 UI 步数滑块生效。
         reference_image：ComfyUI 使用 Qwen-Image-2.1，直连使用已选模型的 img2img。
         """
-        global _CHAT_GPU_RELEASED
-        _CHAT_GPU_RELEASED = False
-        _release_chat_gpu()      # 2026-12-05：出图前也要让出对话显存
-
         from .stages.base import StageResult
 
         # Physical print sizes/settings stay in project state and export, not
@@ -412,6 +403,7 @@ class Pipeline:
             prompt = _ensure_clean_background(_strip_negations(prompt, force_single=not requests_multiple_subjects(prompt)))
             return self._generate_images_cloud(prompt, model_key, _mc, count, StageResult)
 
+        _release_chat_gpu()
         direct_edit = bool(reference_image and self.backend_mode == "direct")
         if reference_image and self.backend_mode == "hybrid":
             direct_edit = getattr(self.comfy.pick("image", model_cfg), "name", "comfyui") == "direct"
@@ -1395,8 +1387,6 @@ class Pipeline:
           不传仍走 quality_name 的预设（不改变原有行为）。
         """
         from .stages.base import StageResult
-        _release_chat_gpu()
-        
         input_image = image_path or self.state.selected_image_path
         if not input_image or not Path(input_image).exists():
             return StageResult(False, error="未选择图片或图片不存在")
@@ -1433,6 +1423,7 @@ class Pipeline:
         if _td_probe.get("cloud"):
             return self._generate_3d_cloud(input_image, model_key, _td_probe, StageResult)
 
+        _release_chat_gpu()
         # 获取模型配置
         td_models = self.config.get("models", {}).get("3d", {})
         model_cfg = td_models.get(model_key)

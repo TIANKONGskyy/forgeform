@@ -76,3 +76,9 @@ def test_distilled_pipeline_without_negative_input_is_supported():
             pass
     assert not _accepts_negative_prompt(Distilled())
     assert _accepts_negative_prompt(Standard())
+def test_standing_or_cartoon_cat_is_not_automatically_bipedal():
+    from backend.prompt_enhance import anatomy_clause
+    for prompt in ('a cat standing', '一只站立的猫', 'cartoon cat'):
+        assert 'four legs' in anatomy_clause(prompt)
+    assert 'two arms and two legs' in anatomy_clause('一只拟人狐狸')
+

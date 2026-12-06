@@ -96,8 +96,7 @@ def _submit_impl(user_input: str, state: dict, D, outcome: dict):
         # ★ 2026-11-18 实测：空输入原来直接 `return`，聊天框看起来"点了发送没反应"，
         #   用户会以为卡了（实测还出现过把上一轮的回复原样留着）。
         #   现在明确回一句提示，并把输入框清掉。
-        _hint = ("想做一个什么？一句话就行 —— 比如「一个直径 90mm 的六边形笔筒，"
-                 "壁厚 3mm」。也可以先上传一张图片，我按图改。")
+        _hint = "请描述你的需求，或上传参考图片。"
         try:
             st = state or {}
             # 聊天记录读的是 state["conversation"]（不是 messages）

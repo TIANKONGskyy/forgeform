@@ -959,6 +959,9 @@ class TestAgentLayer(unittest.TestCase):
     def test_plan_stream_yields_progress_then_plan(self):
         import backend.describer as de
         orig = de._stream_once
+        orig_resolve = de.resolve_model
+        de.resolve_model = lambda *args, **kwargs: 'test-model'
+        self.addCleanup(lambda: setattr(de, 'resolve_model', orig_resolve))
         # 真实 _stream_once 给的是**累积文本**，假流式必须照此契约
         full = ('{"understanding":["x"],"reply":"你好，这是回复。",'
                 '"actions":[{"name":"answer","args":{}}]}')

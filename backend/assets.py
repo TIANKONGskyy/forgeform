@@ -241,23 +241,6 @@ def usage() -> dict:
             "by_kind": by_kind, "max_bytes": MAX_BYTES}
 
 
-def _enforce_quota() -> int:
-    """超容量就按时间从旧到新删，返回删掉的条数。"""
-    rows = _read_index()
-    total = sum(int(r.get("bytes") or 0) for r in rows)
-    if total <= MAX_BYTES:
-        return 0
-    rows.sort(key=lambda r: r.get("created", ""))
-    removed = 0
-    for r in list(rows):
-        if total <= MAX_BYTES:
-            break
-        total -= int(r.get("bytes") or 0)
-        remove(r["id"])
-        removed += 1
-    return removed
-
-
 def clean(kind: str | None = None, older_than_days: int = 30) -> int:
     """清理旧产物（默认 30 天前），返回删除条数。"""
     cutoff = time.time() - older_than_days * 86400

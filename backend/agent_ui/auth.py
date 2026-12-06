@@ -8,8 +8,8 @@
 这里做四件事：
   1. 独立 token：首次启动生成 `runtime/agent-token.txt`（32 字节 hex，权限尽量收紧）；
   2. **默认拒绝**：所有 `/agent/*` 必须带 `X-Agent-Token`（或 Bearer），否则 401；
-  3. `/agent/ui-snapshot` 额外校验**本机 UI 来源**：Origin 必须是本服务自己；
-  4. 页面内脚本由服务端注入 token（同源才能拿到），跨站页面拿不到。
+  3. `/agent/ui-snapshot` 额外校验本机 UI 来源；该 HTTP 入口目前仍拒绝写入；
+  4. 界面通过 Gradio 同会话回调更新状态，Agent token 不注入页面。
 """
 from __future__ import annotations
 

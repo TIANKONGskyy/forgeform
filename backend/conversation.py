@@ -970,7 +970,7 @@ class ConversationManager:
 
             elif intent == ic.Intent.REFINE_REQUIREMENT:
                 # 进入"细化中"状态，提示用户继续输入（不调 LLM，秒回）
-                reply = "请继续输入，告诉我你想细化/调整的要求。\n比如：「颜色改成蓝色」「尺寸改成 80mm」「加一个底座」"
+                reply = "请告诉我想调整哪些细节。"
                 new_phase = "refining"
 
             elif intent == ic.Intent.START_GENERATE:
@@ -981,7 +981,7 @@ class ConversationManager:
                 return self._do_new_project()
 
             else:
-                reply = "请先告诉我你想打印什么，比如：\n「我要一个熊大」\n「帮我设计一个机械手臂底座」\n「画一个茶杯垫」"
+                reply = "请先描述你想创作的物品。"
 
         # 注：原有的「阶段0.5 细化中」独立分支已删除（2026-09-22）——
         # refining 现已并入上面的需求聊天块，所有轮次统一走「累积 + LLM 总结」，
@@ -995,7 +995,7 @@ class ConversationManager:
                 idx = int(arg) if arg else 0
                 return self._do_select_image(state, idx)
             elif intent == ic.Intent.REFINE:
-                reply = "请描述你想怎么修改这张图，比如「颜色再亮一点」「背景换成海边」..."
+                reply = "请描述想如何修改这张图片。"
                 new_phase = "editing"
             elif intent == ic.Intent.NEW_PROJECT:
                 return self._do_new_project()
@@ -1051,8 +1051,7 @@ class ConversationManager:
                     self._append_conversation(state, "user", text, reply)
                     return self._do_generate_images(state)
                 new_phase = "editing"
-                reply = ("请描述你想怎么改，比如「颜色换成蓝色」「背景简单一点」「小一点」「不要底座」。\n"
-                         "说得越具体，改得越准。")
+                reply = "请描述想修改的细节。"
             elif intent == ic.Intent.REGENERATE:
                 return self._do_generate_images(state)
             elif intent == ic.Intent.NEW_PROJECT:
@@ -1101,8 +1100,7 @@ class ConversationManager:
                                  not any(a in text for a in _ACTIONABLE_WORDS)
                 if pure_complaint:
                     new_phase = "editing"
-                    reply = ("收到，我来改。请说得具体一点，比如「颜色换成红色」"
-                             "「背景简洁一点」「小一点」「去掉底座」，我按你说的重新生成。")
+                    reply = "请说得具体一点，我会按要求重新生成。"
                     self._append_conversation(state, "user", text, reply)
                     return {"project": state, "reply": reply, "images": []}
                 changes = _apply_refinement(state, text)
@@ -1387,7 +1385,7 @@ class ConversationManager:
                     "这组对话还没有说要做什么，我先不出图 ——\n\n"
                     "空提示词会让模型**自己编一个主体**，出来的东西跟你想要的完全无关"
                     "（实测：要浣熊出卡通小男孩、要大象出女战士）。\n\n"
-                    "先说一句你要做什么（比如「一只浣熊，写实风格」），再点「🎨 生成图片」。"
+                    "请先描述你想创作的物品，再点「生成图片」。"
                 ),
                 "images": [],
             }

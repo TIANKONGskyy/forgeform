@@ -29,7 +29,7 @@ _QUADRUPED = re.compile(r"狐狸|猫|狗|熊|兔|熊猫|老虎|狮子|马|牛|�
                         r"fox|cat|dog|bear|rabbit|panda|tiger|lion|horse|wolf", re.I)
 # 明显是机械/物件的不加肢体约束
 _NOT_CHARACTER = re.compile(r"支架|笔筒|花瓶|盒子|外壳|零件|齿轮|螺丝|夹具|"
-                            r"bracket|stand|holder|vase|box|case|gear", re.I)
+                            r"bracket|\bstand\b|holder|vase|box|case|gear", re.I)
 
 DEFAULT_NEGATIVE = (
     "extra limbs, three legs, extra legs, extra arms, extra fingers, extra toes, "
@@ -44,15 +44,28 @@ _BIPED_CLAUSE = ("full body, standing upright, exactly two arms and two legs, "
 _QUAD_CLAUSE = "full body, four legs, quadruped anatomy, all paws visible"
 
 
-_UPRIGHT = re.compile(r"站立|直立|人形|拟人|卡通|人物|character|cartoon|upright|standing|humanoid", re.I)
+# Standing or cartoon animals can still have four legs. Only override the
+# animal's normal anatomy when the user explicitly asks for a bipedal figure.
+_UPRIGHT = re.compile(
+    r"直立|人形|拟人|双足|两(?:条)?(?:腿|脚)站|"
+    r"anthropomorphic|humanoid|bipedal|upright|standing on (?:two|hind) legs",
+    re.I,
+)
 
 
 def anatomy_clause(text: str) -> str:
     """按主体类型给一句肢体约束；不是角色/动物就返回空串。
 
-    优先级：明确的"站立/拟人/卡通人物" → 两条腿；否则四足动物 → 四条腿。
+    优先级：明确的拟人/双足动物 → 两条腿；否则四足动物 → 四条腿。
     （2026-12-02：狐狸这类既可能是四足也可能拟人，先看用户的措辞。）
     """
+    t = text or ""
+    # 2026-12-06：站立/拟人的动物是两条腿，不能被“四足动物”规则抢掉
+    if re.search(r"拟人|双足|biped|两条腿|两腿|直立", t):
+        return "two arms and two legs, biped anatomy"
+    # 只有“站立”且主体像人才算两足；猫/狗站着仍是四足
+    if re.search(r"站立|站着", t) and re.search(r"狐狸|人|角色|机器人|战士|骑士", t):
+        return "two arms and two legs, biped anatomy"
     t = text or ""
     if _NOT_CHARACTER.search(t):
         return ""
@@ -277,7 +290,7 @@ def requests_multiple_subjects(text: str) -> bool:
     return False
 
 
-def recognizable_structure(text: str) -> str:
+def _recognizable_structure_core(text: str) -> str:
     """给一句"结构可辨"的英文提示词片段。
 
     为什么需要：宇凯 2026-12-05 反馈「简洁造型」被扩写成
@@ -307,12 +320,8 @@ def recognizable_structure(text: str) -> str:
 _SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米)", re.I)
 
 
-# 2026-12-05：在原函数之后包一层（保留原实现），
-# 保证猫类一定带 "cat ears"，且用户说"不要尾巴"时不出现 tail。
-_recognizable_structure_core = recognizable_structure
-
-
-def recognizable_structure(text: str) -> str:  # noqa: F811
+# 保证猫类带 "cat ears"，且用户明确排除的部件不会被添加。
+def recognizable_structure(text: str) -> str:
     out = _recognizable_structure_core(text)
     t = text or ""
     if re.search(r"\u732b|cat", t, re.I) and "cat ears" not in out:

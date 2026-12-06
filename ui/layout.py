@@ -14,7 +14,7 @@ import gradio as gr
 from backend import asset_ui, model_ui, setup_hint
 from backend import capability_ui
 
-from .pure import HERO_HTML, _buttons_for_phase, _chat_value, ring_html
+from .pure import _buttons_for_phase, _chat_value, ring_html
 from .sidebar import build_sidebar
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,7 +71,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
         with gr.Row(elem_classes="main-wrap"):
             # 左侧作品入口：展开后浏览和管理所有产物。
             with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
-                with gr.Accordion("作品库", open=False, elem_id="asset_drawer"):
+                with gr.Accordion("作品库", open=False, elem_id="asset_drawer") as asset_drawer:
                     gr.HTML('<div class="library-heading"><h2>你的作品</h2></div>')
                     _library_images, _library_models = asset_ui.visual_assets()
                     with gr.Tab("图片"):
@@ -111,7 +111,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         asset_copy_file = gr.Button("复制文件 · Ctrl+Shift+C", size="sm", elem_id="asset_copy_file")
                         asset_copy = gr.Button("复制路径", size="sm", elem_id="asset_copy")
                         gr.HTML('<div id="asset_copy_status" role="status" aria-live="polite"></div>')
-                        asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="例如：保留主体，把杯身改成蓝色",
+                        asset_revision_prompt = gr.Textbox(label="产物修改要求", placeholder="描述需要修改的内容",
                                                             lines=2, elem_id="asset_revision_prompt")
                         with gr.Row(elem_classes="asset-actions"):
                             asset_ref = gr.Button("用于对话", size="sm", variant="secondary", elem_id="asset_ref")
@@ -195,7 +195,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         gr.HTML('<div class="reference-title"><strong>参考图建模</strong><span>添加图片后可在这里输入修改要求。</span></div>')
                     with gr.Row(elem_classes="input-row input-row-upload"):
                         edit_prompt = gr.Textbox(
-                            placeholder="可选：例如给主体加一对翅膀，保留原有姿势", lines=1,
+                            placeholder="描述需要修改的内容", lines=1,
                             scale=8, min_width=120, show_label=False, container=False,
                             elem_id="edit_prompt")
                         # 2026-11-29：动作条里已有「修改图片」，这里不再重复

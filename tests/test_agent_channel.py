@@ -53,6 +53,12 @@ def wired(monkeypatch, tmp_path, state):
     conv = FakeConv()
     monkeypatch.setattr(D, "LOG_PATH", tmp_path / "agent-ops.jsonl")
     D.register_context(lambda: (conv, state))
+    original_snapshot = D.set_ui_snapshot
+    def snapshot_with_state(ids, **kwargs):
+        project = kwargs.get('project_id', '')
+        kwargs.setdefault('state', state if project == state['folder'] else {'folder': project})
+        return original_snapshot(ids, **kwargs)
+    monkeypatch.setattr(D, 'set_ui_snapshot', snapshot_with_state)
     D._OPEN_MENUS.clear()
     return conv, state, tmp_path
 
@@ -86,7 +92,7 @@ def test_menu_must_be_opened_first(wired, monkeypatch):
 
 def test_bad_enum_is_invalid_args(wired):
     with pytest.raises(InvalidArgs):
-        agent_ui.dispatch("settings.set_quality", {"quality": "超高"})
+        agent_ui.dispatch("settings.set_quality", {"quality": "超高"}, actor="human")
 
 
 def test_generate_flow_updates_state_and_logs(wired):
@@ -99,7 +105,8 @@ def test_generate_flow_updates_state_and_logs(wired):
 
 def test_state_snapshot_mirrors_ui_visibility(wired):
     conv, state, _ = wired
-    snap = agent_ui.state_snapshot()
+    D.set_ui_snapshot(['btn_gen'], session_id='ui', project_id='proj')
+    snap = agent_ui.state_snapshot(session_id='ui', project_id='proj')
     assert snap["project"]["phase"] == "confirm"
     assert "gen" in snap["buttons_visible"]      # 与 _buttons_for_phase 一致
     assert snap["regions"]["actions"]["actions"][0]["visible"] in (True, False)
@@ -178,7 +185,8 @@ def test_menu_actions_are_registered(wired):
 
 def test_settings_menu_is_open_by_default(wired):
     agent_ui.register_context(lambda: (None, {}))
-    assert agent_ui.state_snapshot()['opened_menus'] == []
+    D.set_ui_snapshot(['quality_radio'], session_id='ui', project_id='')
+    assert agent_ui.state_snapshot(session_id='ui', project_id='')['opened_menus'] == []
 
 
 def test_tutorial_file_exists_for_each_action():
@@ -266,7 +274,8 @@ def test_state_snapshot_includes_instance_and_owner(wired):
     from backend.agent_ui import instance as inst
     inst.claim("agent-z")
     try:
-        snap = agent_ui.state_snapshot()
+        D.set_ui_snapshot(['btn_gen'], session_id='ui', project_id='proj')
+        snap = agent_ui.state_snapshot(session_id='ui', project_id='proj')
         assert snap["instance"]["instance_id"]
         assert snap["agent_owner"]["agent_id"] == "agent-z"
     finally:

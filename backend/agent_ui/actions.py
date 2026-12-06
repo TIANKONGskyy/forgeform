@@ -116,7 +116,7 @@ def library_list(conv, state):
 
 # ── 二级菜单（必须先展开才能调里面的动作）──────────────
 @action("menu.open", region="chat", label="展开菜单",
-        args=(ArgSpec("region", "enum", True, tuple(REGIONS.keys())),), elem_id="menu")
+        args=(ArgSpec("region", "enum", True, ('library',)),), elem_id="asset_drawer")
 def menu_open(conv, state, region=""):
     return {"output": open_menu(region)}
 
@@ -128,18 +128,9 @@ def menu_close(conv, state, region=""):
 
 
 @action("library.select", region="library", label="选中候选图",
-        args=(ArgSpec("path", "str", True),), requires_open=("library",), elem_id="asset_pick")
-def library_select(conv, state, path=""):
-    """等价于在作品库里点一张图：写入 selected 并进入选图阶段。"""
-    from pathlib import Path as _P
-    p_ = _P(path)
-    if not p_.is_file():
-        raise ValueError(f"文件不存在：{path}")
-    state["selected"] = str(p_)
-    if state.get("phase") in (None, "", "empty"):
-        state["phase"] = "selecting"
-    _save(state)
-    return {"output": {"selected": str(p_), "phase": state.get("phase")}}
+        args=(ArgSpec("option_id", "str", True),), requires_open=("library",), elem_id="asset_gallery")
+def library_select(conv, state, option_id=""):
+    raise RuntimeError("作品选择必须由当前界面的共享回调执行")
 
 
 @action("chat.send", region="chat", label="发送消息",
@@ -200,7 +191,7 @@ def library_upload(conv, state, name="", content_b64=""):
 
 
 @action("chat.new", region="chat", label="新建对话",
-        elem_id="btn_new")
+        elem_id="new_project_top")
 def chat_new(conv, state):
     """和点「新建作品」一样：换一个干净的对话组。"""
     fn = getattr(conv, "rotate_conversation", None)

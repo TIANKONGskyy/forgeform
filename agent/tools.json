@@ -9,11 +9,12 @@
     "human_actions": "/agent/activity?actor=human"
   },
   "endpoint": {
+    "sessions": "/agent/sessions",
     "state": "/agent/state",
     "choices": "/agent/choices",
     "choose": "/agent/choose",
-    "events": "/agent/events",
-    "tutorial": "/agent/tutorial"
+    "command_status": "/agent/commands/{id}",
+    "activity": "/agent/activity"
   },
   "tools": [
     {
@@ -21,7 +22,7 @@
       "action": "choose",
       "label": "选一个选项",
       "region": "chat",
-      "description": "先 GET /agent/choices 拿当前可选项，再 POST /agent/choose {choice, payload}。只能选屏幕上真实可见的项，不允许自由发挥。",
+      "description": "先选择活动会话和作品，读取当前可选项，再选择其中已启用的选项。只能选屏幕上真实可见的项，不允许自由发挥。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -32,10 +33,18 @@
           "payload": {
             "type": "object",
             "description": "选项需要的参数"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
           }
         },
         "required": [
-          "choice"
+          "choice",
+          "session_id",
+          "project_id"
         ]
       },
       "ui": {

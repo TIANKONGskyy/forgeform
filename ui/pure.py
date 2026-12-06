@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """纯展示层：给定 state 生成 HTML / 组件 update（从 app.py 搬出，2026-11-29）。
-
 这些函数不引用任何 Gradio 组件对象，因此可以单独测试、单独改版式。
 """
 from __future__ import annotations
@@ -166,16 +165,3 @@ def ring_html(stage: str = "", elapsed: float = 0.0, done: bool = False, *, star
     <span class="forge-progress-time">已运行 <time data-forge-start="{start}">00:00</time></span></div>
     <div class="forge-progress-track" role="progressbar" aria-label="{label}进行中，具体进度未知"><i></i></div>
     <small>{html.escape(estimate)} · 正在处理，进度暂不可量化</small></div></section>'''
-
-HERO_HTML = """
-<div class="empty-hero">
-  <h2>一句话到<span class="accent">可打印模型</span></h2>
-  <p>描述你想要的物品 → 生成图片 → 一键重建 3D → 导出 STL 直接打印</p>
-  <div class="chips" aria-label="创作示例">
-    <div class="chip">直径 80mm 的法兰盘</div>
-    <div class="chip">带四个安装孔的底座</div>
-    <div class="chip">茶杯垫，直径 90mm</div>
-    <div class="chip">手机支架</div>
-  </div>
-</div>
-"""

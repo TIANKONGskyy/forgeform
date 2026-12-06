@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import time
+import threading
 import uuid
 from pathlib import Path
 
@@ -46,30 +47,34 @@ def identity() -> dict:
 
 # ── 占用（一个实例同一时刻只归一个 Agent）─────────────────────────
 _LOCK: dict = {"agent_id": "", "since": "", "note": ""}
+_CLAIM_MUTEX = threading.RLock()
 
 
 def claim(agent_id: str, note: str = "") -> dict:
     agent_id = (agent_id or "").strip()
     if not agent_id:
         raise ValueError("agent_id 不能为空")
-    if _LOCK["agent_id"] and _LOCK["agent_id"] != agent_id:
-        raise PermissionError(f"实例已被 {_LOCK['agent_id']} 占用（{_LOCK['since']}），先让它 release")
-    _LOCK.update({"agent_id": agent_id, "since": time.strftime("%Y-%m-%dT%H:%M:%S"), "note": note})
-    publish_state()
-    return dict(_LOCK)
+    with _CLAIM_MUTEX:
+        if _LOCK["agent_id"] and _LOCK["agent_id"] != agent_id:
+            raise PermissionError(f"实例已被 {_LOCK['agent_id']} 占用（{_LOCK['since']}），先让它 release")
+        _LOCK.update({"agent_id": agent_id, "since": time.strftime("%Y-%m-%dT%H:%M:%S"), "note": note})
+        publish_state()
+        return dict(_LOCK)
 
 
 def release(agent_id: str = "") -> dict:
     agent_id = (agent_id or "").strip()
-    if _LOCK["agent_id"] and agent_id and _LOCK["agent_id"] != agent_id:
-        raise PermissionError(f"实例归 {_LOCK['agent_id']}，{agent_id} 无权释放")
-    _LOCK.update({"agent_id": "", "since": "", "note": ""})
-    publish_state()
-    return dict(_LOCK)
+    with _CLAIM_MUTEX:
+        if _LOCK["agent_id"] and _LOCK["agent_id"] != agent_id:
+            raise PermissionError(f"实例归 {_LOCK['agent_id']}，{agent_id or '空身份'} 无权释放")
+        _LOCK.update({"agent_id": "", "since": "", "note": ""})
+        publish_state()
+        return dict(_LOCK)
 
 
 def owner() -> dict:
-    return dict(_LOCK)
+    with _CLAIM_MUTEX:
+        return dict(_LOCK)
 
 
 def publish_state() -> None:

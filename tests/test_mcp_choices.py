@@ -28,3 +28,46 @@ def test_agent_key_never_sent_to_remote_host(monkeypatch):
         pass
     else:
         raise AssertionError('remote Agent URL must be rejected')
+
+
+def test_agent_key_is_not_forwarded_by_redirect(monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    received = []
+
+    class Destination(BaseHTTPRequestHandler):
+        def do_GET(self):
+            received.append(self.headers.get('X-Agent-Token'))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    destination = ThreadingHTTPServer(('127.0.0.1', 0), Destination)
+
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header('Location', f'http://127.0.0.1:{destination.server_port}/')
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    source = ThreadingHTTPServer(('127.0.0.1', 0), Redirect)
+    threads = [Thread(target=server.serve_forever, daemon=True) for server in (source, destination)]
+    for thread in threads:
+        thread.start()
+    try:
+        monkeypatch.setattr(mcp, 'BASE', f'http://127.0.0.1:{source.server_port}')
+        monkeypatch.setenv('FORGEFORM_AGENT_TOKEN', 'test-secret')
+        assert mcp._http('/agent/state')['status'] == 302
+        assert received == []
+    finally:
+        for server in (source, destination):
+            server.shutdown()
+            server.server_close()
+        for thread in threads:
+            thread.join()

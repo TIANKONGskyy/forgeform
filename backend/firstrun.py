@@ -417,14 +417,6 @@ def auto() -> dict:
 # ══════════════════════════════════════════════════════════════════
 # 三条链各自的就绪度
 # ══════════════════════════════════════════════════════════════════
-def _comfy_models_dir() -> Path | None:
-    try:
-        c = _probe()["comfyui"]
-        return (Path(c) / "models") if c else None
-    except Exception:
-        return None
-
-
 def model_ready(kind: str, key: str) -> tuple[bool, str]:
     """某个模型现在到底能不能跑。按 backend 分别判，不搞"一刀切"。"""
     return _model_ready(kind, key, _cfg(), _probe())

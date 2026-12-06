@@ -11,7 +11,8 @@ description: 铸想 ForgeForm 的「创作对话」区域能力：提交需求, 
 
 ## 先看状态
 ```
-GET /agent/choices
+GET /agent/sessions
+GET /agent/choices?session_id=<会话>&project_id=<作品>
 ```
 - 以当前实例返回的选项和可用状态为准；没有可用回执时不要执行。
 
@@ -27,13 +28,11 @@ GET /agent/choices
 ## 调用
 ```
 POST /agent/choose
-{"choice": "<当前可用选项 id>", "payload": {...}}
+{"session_id": "<会话>", "project_id": "<作品>", "choice": "<当前可用选项 id>", "payload": {...}}
 ```
-成功返回 `{"ok": true, "result": {"output": ...}}`；
-`409 menu_closed` → 先选择并确认展开相应菜单，再读取选项；
-`403` → 当前阶段这个按钮不可用，先完成前置步骤（看 `project.phase`）。
+返回排队状态和命令编号时，通过 `GET /agent/commands/<编号>` 等待实际完成；排队不代表成功。
+选项未启用时读取其 `reason`，先完成界面前置步骤；尚未接入的操作不要调用。
 
 ## 验证
-- 动作返回的 `output` 里有产物路径（`selected` / `glb` / `stl`）；
-- 界面会高亮对应按钮（`elem_id`），人能看到 Agent 在做什么；
-- 每次调用写入 `logs/agent-ops.jsonl`，可用 `GET /agent/events` 实时看。
+- 查询命令状态，确认显示完成或失败；再读取界面状态核对结果。
+- 通过 `GET /agent/activity` 查看记录；界面活动区显示 Agent 的操作。

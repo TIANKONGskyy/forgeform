@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import copy
 import threading
 import time
 from pathlib import Path
@@ -92,13 +93,17 @@ def opened_menus() -> list[str]:
 
 # ── 可见性：和 UI 完全一致（同一份 _buttons_for_phase）─────────────
 def set_ui_snapshot(elem_ids: list[str], *, session_id: str = '',
-                    project_id: str = '', open_menus: list[str] | None = None) -> dict:
+                    project_id: str = '', open_menus: list[str] | None = None,
+                    state: dict | None = None) -> dict:
     """Record local UI observations scoped to a Gradio session and project.
 
     The unscoped legacy HTTP endpoint cannot establish a trusted UI context.
     """
     if not session_id:
         raise ValueError('缺少界面会话标识')
+    if not isinstance(state, dict) or state.get('folder', '') != project_id:
+        raise ValueError('缺少匹配的服务端会话状态')
+    session_state = copy.deepcopy(state)
     ids = [str(x) for x in (elem_ids or [])][:4096]
     menus = [x for x in (open_menus or []) if x == 'library' and 'asset_drawer' in ids]
     now = time.time()
@@ -109,7 +114,8 @@ def set_ui_snapshot(elem_ids: list[str], *, session_id: str = '',
         if session_id not in _UI_SESSIONS and len(_UI_SESSIONS) >= 64:
             raise OverflowError('界面会话数超过限制')
         _UI_SESSIONS[session_id] = {'elem_ids': ids, 'ts': now,
-                                    'project_id': project_id or '', 'open_menus': menus}
+                                    'project_id': project_id or '', 'open_menus': menus,
+                                    '_state': session_state}
     return {'count': len(ids), 'ts': now}
 
 
@@ -121,7 +127,20 @@ def ui_snapshot(session_id: str = '', project_id: str | None = None) -> dict:
     age = time.time() - snap['ts']
     if age > _SNAPSHOT_MAX_AGE:
         return {'elem_ids': [], 'open_menus': [], 'ts': snap['ts'], 'age_s': age}
+    snap.pop('_state', None)
     return {**snap, 'elem_ids': list(snap['elem_ids']), 'open_menus': list(snap['open_menus']), 'age_s': age}
+
+
+def scoped_context(session_id: str, project_id: str):
+    """Read only the state registered by that live Gradio session."""
+    with _SNAPSHOT_LOCK:
+        data = _UI_SESSIONS.get(session_id)
+        if (not data or data['project_id'] != project_id
+                or time.time() - data['ts'] > _SNAPSHOT_MAX_AGE):
+            raise PermissionError('界面会话或项目不存在，或已过期')
+        state = copy.deepcopy(data['_state'])
+    conv, _ = _ctx()
+    return conv, state
 
 
 def active_ui_sessions() -> list[dict]:
@@ -247,7 +266,10 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
     a = _ACTIONS.get(action_id)
     if a is None:
         raise UnknownAction(f"未知动作：{action_id}（只能调用 /agent/state 里列出的动作）")
-    conv, state = ctx if ctx is not None else _ctx()
+    if actor == 'human':
+        conv, state = ctx if ctx is not None else _ctx()
+    else:
+        conv, state = scoped_context(session_id, project_id)
     args = _check_args(a, dict(args or {}))
     if actor == 'tutorial':
         raise PermissionError('教程动作尚未接入同会话界面回调')
@@ -255,7 +277,7 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
     if actor not in ("human", "tutorial"):
         if not session_id or project_id is None or state.get('folder', '') != project_id:
             raise PermissionError('需要与当前界面及项目匹配的会话')
-        if action_id not in ('library.list', 'viewer.outputs', 'settings.set_quality'):
+        if action_id not in ('library.list', 'viewer.outputs', 'settings.set_quality', 'menu.open', 'library.select', 'chat.new'):
             raise PermissionError('该操作尚未接入同会话界面回调')
 
     with _LOCK:
@@ -274,8 +296,12 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
         if a.needs_state and not state.get("folder"):
             raise RuntimeError("还没有当前项目，先发送一条需求")
 
-        if actor != 'human' and action_id == 'settings.set_quality':
+        if actor != 'human' and action_id in ('settings.set_quality', 'menu.open', 'library.select', 'chat.new'):
             from . import ui_queue
+            if action_id == 'library.select':
+                from .visible_assets import visible_assets
+                if args.get('option_id') not in {item['option_id'] for item in visible_assets(session_id, project_id)}:
+                    raise PermissionError('作品选项已失效或不属于当前界面')
             command = ui_queue.enqueue(session_id, project_id, action_id, args,
                                        expected_quality=state.get('quality'), actor=actor)
             _events.publish('action', phase='queued', actor=actor, region=a.region,
@@ -318,8 +344,12 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
 
 # ── 状态快照（Agent 看到的 = 人看到的）────────────────────────────
 def state_snapshot(session_id: str = '', project_id: str | None = None) -> dict:
-    conv, state = _ctx()
-    scoped = ui_snapshot(session_id, state.get('folder', '')) if (project_id is None or project_id == state.get('folder', '')) else ui_snapshot()
+    if not session_id or project_id is None:
+        raise PermissionError('需要界面会话和项目')
+    conv, state = scoped_context(session_id, project_id)
+    scoped = ui_snapshot(session_id, project_id)
+    if scoped.get('age_s') is None or scoped['age_s'] > _SNAPSHOT_MAX_AGE:
+        raise PermissionError('界面会话不存在或已过期')
     menus = scoped.get('open_menus', [])
     from ui.pure import _buttons_for_phase
     btns = _buttons_for_phase(state.get("phase", "empty"), state)

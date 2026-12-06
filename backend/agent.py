@@ -750,8 +750,12 @@ def _stream_model(prompt: str, timeout: int = 600, status: dict = None,
         if _prov == "remote" and not describer.remote_ready():
             print("[agent] provider=remote 但没配 models.llm.remote，改走本地", flush=True)
     if _provider() != "tuned":
-        p = describer._profile()
-        for acc in describer._stream_once(prompt, describer.OLLAMA_MODEL, p["think"],
+        model = describer.resolve_model()
+        if not model:
+            yield describer.NO_MODEL_MSG
+            return
+        p = describer._profile(model)
+        for acc in describer._stream_once(prompt, model, p["think"],
                                           p["num_predict"], p["temperature"], timeout,
                                           status if status is not None else {}, p.get("num_ctx"),
                                           json_mode=True,

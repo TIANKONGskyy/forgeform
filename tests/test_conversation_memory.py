@@ -57,3 +57,20 @@ def test_reply_always_returned(conv):
     """无论走 agent 还是关键词路径，都必须给用户一句话。"""
     r = conv.handle_user_input("做个笔筒")
     assert isinstance(r.get("reply"), str) and r["reply"].strip()
+
+
+def test_persisted_project_switch_keeps_prompts_and_history_separate(tmp_path, monkeypatch):
+    from backend import agent, project_manager as pm
+    from backend.conversation import ConversationManager
+    monkeypatch.setattr(pm, 'PROJECTS_DIR', tmp_path / 'projects')
+    first = pm.create_project()
+    first['user_prompt'] = first['base_prompt'] = '紫色月兔摆件'
+    ConversationManager(project=first)._append_conversation(first, 'user', '紫色月兔摆件', '已记住紫色月兔')
+    pm.save_project(first)
+    second = pm.create_project()
+    second['user_prompt'] = second['base_prompt'] = '橙色鲸鱼水壶'
+    ConversationManager(project=second)._append_conversation(second, 'user', '橙色鲸鱼水壶', '已记住橙色鲸鱼')
+    pm.save_project(second)
+    first_reload, second_reload = pm.load_project(first['folder']), pm.load_project(second['folder'])
+    assert '紫色月兔' in agent._build_req(first_reload) and '鲸鱼' not in agent.recent_turns(first_reload)
+    assert '橙色鲸鱼' in agent._build_req(second_reload) and '月兔' not in agent.recent_turns(second_reload)

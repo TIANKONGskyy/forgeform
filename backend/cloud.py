@@ -182,11 +182,6 @@ def _check_mesh(path: Path) -> None:
     raise CloudError(f"建模产物不是网格（开头 {raw[:12]!r}），多半是错误页或 JSON 错误体")
 
 
-def _looks_like_error_page(path: Path) -> bool:
-    head = path.read_bytes()[:200].lstrip().lower()
-    return head.startswith((b"<!doctype", b"<html", b"{", b"["))
-
-
 # ══════════════════════════════════════════════════════════════════
 # 扩写（文本）
 # ══════════════════════════════════════════════════════════════════

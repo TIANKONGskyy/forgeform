@@ -163,7 +163,7 @@ from ui.handlers_buttons import (
     on_btn_new as _btn_new, on_btn_refine as _btn_refine,
 )  # noqa: E402
 from ui.handlers_chat import submit as _chat_submit  # noqa: E402
-from ui.pure import HERO_HTML, _buttons_for_phase, _chat_value, ring_html  # noqa: E402  # 2026-11-29 拆出
+from ui.pure import _buttons_for_phase, _chat_value, ring_html  # noqa: E402
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -912,7 +912,39 @@ def build():
 
     def _wire(C):
         state = C["state"]
-        def _ui_observation(raw, current, request: gr.Request):
+        from functools import lru_cache
+        @lru_cache(maxsize=512)
+        def _gallery_digest(path, size, mtime_ns):
+            import hashlib
+            h = hashlib.sha256()
+            with Path(path).open('rb') as f:
+                for block in iter(lambda: f.read(1024 * 1024), b''):
+                    h.update(block)
+            return h.digest()
+
+        def _gallery_entries(gallery, indices):
+            # Gradio may serve a cached copy. Compare content, not client-supplied paths.
+            images, _ = asset_ui.visual_assets()
+            entries = []
+            for index in indices[:100]:
+                if type(index) is not int or index < 0 or index >= len(images) or index >= len(gallery or []):
+                    continue
+                try:
+                    shown = Path(gallery[index][0]).resolve()
+                    source = Path(images[index][0]).resolve()
+                    if not shown.is_file() or not source.is_file() or shown.stat().st_size != source.stat().st_size:
+                        continue
+                    if shown != source:
+                        a, b = shown.stat(), source.stat()
+                        if (_gallery_digest(str(shown), a.st_size, a.st_mtime_ns) !=
+                                _gallery_digest(str(source), b.st_size, b.st_mtime_ns)):
+                            continue
+                    entries.append({'index': index, 'path': str(source), 'label': str(images[index][1] or '图片')})
+                except (OSError, TypeError, IndexError):
+                    continue
+            return entries
+
+        def _ui_observation(raw, current, gallery, request: gr.Request):
             from backend.agent_ui import set_ui_snapshot
             try:
                 if not request or not request.session_hash or not (current or {}).get('folder'):
@@ -928,7 +960,11 @@ def build():
                 ids = [x for x in ids[:100] if isinstance(x, str) and x in allowed]
                 menus = ['library'] if obj.get('library_open') is True and 'asset_drawer' in ids else []
                 set_ui_snapshot(ids, session_id=request.session_hash,
-                                project_id=current['folder'], open_menus=menus)
+                                project_id=current['folder'], open_menus=menus, state=current)
+                from backend.agent_ui.visible_assets import set_visible_assets
+                indices = obj.get('gallery_indices') if isinstance(obj.get('gallery_indices'), list) else []
+                set_visible_assets(request.session_hash, current['folder'],
+                                   _gallery_entries(gallery, indices) if menus else [])
                 ack = obj.get('quality_ack')
                 if isinstance(ack, dict):
                     from backend.agent_ui import ui_queue
@@ -940,6 +976,39 @@ def build():
                             and current.get('quality') == command['args']['quality']):
                         ui_queue.complete(command['id'], request.session_hash, current['folder'],
                                           success=True, detail='界面已显示所选画质')
+                menu_ack = obj.get('menu_ack')
+                if isinstance(menu_ack, dict) and menus == ['library']:
+                    from backend.agent_ui import ui_queue
+                    command = ui_queue.status(str(menu_ack.get('id') or ''))
+                    if (command and command['session_id'] == request.session_hash
+                            and command['project_id'] == current['folder']
+                            and command['action'] == 'menu.open'
+                            and command['args'].get('region') == 'library'):
+                        ui_queue.complete(command['id'], request.session_hash, current['folder'],
+                                          success=True, detail='界面已展开作品库')
+                asset_ack = obj.get('asset_ack')
+                if isinstance(asset_ack, dict) and menus == ['library']:
+                    from backend.agent_ui import ui_queue
+                    from backend.agent_ui.visible_assets import resolve_visible_asset
+                    command = ui_queue.status(str(asset_ack.get('id') or ''))
+                    if (command and command['session_id'] == request.session_hash
+                            and command['project_id'] == current['folder']
+                            and command['action'] == 'library.select'):
+                        asset = resolve_visible_asset(request.session_hash, current['folder'],
+                            command['args']['option_id'], _gallery_entries(gallery, indices))
+                        if asset and asset_ack.get('index') == asset['index']:
+                            ui_queue.complete(command['id'], request.session_hash, current['folder'],
+                                              success=True, detail='作品预览已显示')
+                new_ack = obj.get('new_project_ack')
+                if isinstance(new_ack, dict):
+                    from backend.agent_ui import ui_queue
+                    command = ui_queue.status(str(new_ack.get('id') or ''))
+                    if (command and command['session_id'] == request.session_hash
+                            and command['action'] == 'chat.new'
+                            and command.get('result_project') == current['folder']
+                            and new_ack.get('project') == current['folder']):
+                        ui_queue.complete_transition(command['id'], request.session_hash, current['folder'],
+                                                     success=True, detail='界面已显示新对话')
             except (ValueError, TypeError, KeyError, OverflowError):
                 return
 
@@ -959,7 +1028,7 @@ def build():
             data = html.escape(json.dumps(clean, ensure_ascii=True), quote=True)
             return '<span data-ff-events="' + data + '"></span>', latest
 
-        C['agent_ui_snapshot'].input(_ui_observation, inputs=[C['agent_ui_snapshot'], state],
+        C['agent_ui_snapshot'].input(_ui_observation, inputs=[C['agent_ui_snapshot'], state, C['asset_gallery']],
                                      outputs=[], show_progress='hidden', queue=False, api_name=False)
         C['agent_ui_timer'].tick(_ui_agent_events, inputs=[state, C['agent_ui_cursor']],
                                  outputs=[C['agent_ui_events'], C['agent_ui_cursor']],
@@ -1025,32 +1094,74 @@ def build():
                          outputs=[state, sidebar], concurrency_id='ff_quality_change',
                          concurrency_limit=1)
 
-        def _ui_quality_command(current, draft, request: gr.Request):
+        def _ui_quality_command(current, draft, gallery, request: gr.Request):
             from backend.agent_ui import ui_queue
             import html
             if not request or not request.session_hash or not (current or {}).get('folder') or draft:
-                return gr.update(), gr.update(), gr.update(), gr.update()
+                return (gr.update(),) * 22
             project = current['folder']
             command = ui_queue.claim(request.session_hash, project)
             if not command:
-                return gr.update(), gr.update(), gr.update(), gr.update()
+                return (gr.update(),) * 22
             try:
+                if command['action'] == 'menu.open' and command['args'].get('region') == 'library':
+                    data = html.escape(json.dumps({'id': command['id'], 'action': 'menu.open'},
+                                                  ensure_ascii=True), quote=True)
+                    return (gr.update(), gr.update(), gr.update(), gr.update(open=True),
+                            '<span data-ff-command="' + data + '"></span>', *(gr.update(),) * 17)
+                if command['action'] == 'chat.new':
+                    from backend.agent_ui.dispatch import ui_snapshot
+                    snapshot = ui_snapshot(request.session_hash, project)
+                    if (snapshot.get('age_s') is None or snapshot['age_s'] > 5
+                            or 'new_project_top' not in snapshot.get('elem_ids', [])):
+                        raise ValueError('新建对话按钮当前不可见')
+                    if current.get('phase') == 'generating':
+                        raise ValueError('当前任务正在生成，请稍后新建对话')
+                    result = next(on_btn_new(dict(current)))
+                    new_state, ui = result[0], result[1:]
+                    new_project = new_state.get('folder')
+                    if not new_project or new_project == project:
+                        raise ValueError('未创建新的对话')
+                    if not ui_queue.bind_result_project(command['id'], request.session_hash, project, new_project):
+                        raise ValueError('新对话命令已失效，无法确认界面')
+                    history_update = ui[11]
+                    labels = dict((value, label) for label, value in history_update.get('choices', []))
+                    data = html.escape(json.dumps({'id': command['id'], 'action': 'chat.new',
+                                                  'project': new_project, 'label': labels.get(new_project, '')},
+                                                 ensure_ascii=True), quote=True)
+                    return (new_state, ui[10], gr.update(), gr.update(),
+                            '<span data-ff-command="' + data + '"></span>', *(gr.update(),) * 4,
+                            *ui[:10], *ui[11:])
+                if command['action'] == 'library.select':
+                    from backend.agent_ui.visible_assets import visible_assets, resolve_visible_asset
+                    indices = [x['index'] for x in visible_assets(request.session_hash, project)]
+                    asset = resolve_visible_asset(request.session_hash, project, command['args']['option_id'],
+                                                  _gallery_entries(gallery, indices))
+                    if not asset:
+                        raise ValueError('作品列表已变化或当前不可见')
+                    selected = _choose_picture_index(asset['index'], expected_path=asset['path'])
+                    data = html.escape(json.dumps({'id': command['id'], 'action': 'library.select',
+                                                   'index': asset['index']}, ensure_ascii=True), quote=True)
+                    return (gr.update(), gr.update(), gr.update(), gr.update(),
+                            '<span data-ff-command="' + data + '"></span>', *selected, *(gr.update(),) * 13)
                 if current.get('quality') != command.get('expected_quality'):
                     ui_queue.complete(command['id'], request.session_hash, project,
                                       success=False, detail='用户已更改质量')
-                    return gr.update(), gr.update(), gr.update(), gr.update()
+                    return (gr.update(),) * 22
                 quality = command['args']['quality']
                 updated, side = on_quality_change(quality, current)
                 data = html.escape(json.dumps({'id': command['id'], 'quality': quality},
                                               ensure_ascii=True), quote=True)
-                return updated, side, quality, '<span data-ff-command="' + data + '"></span>'
+                return updated, side, quality, gr.update(), '<span data-ff-command="' + data + '"></span>', *(gr.update(),) * 17
             except Exception as exc:
                 ui_queue.complete(command['id'], request.session_hash, project,
                                   success=False, detail=str(exc))
-                return gr.update(), gr.update(), gr.update(), gr.update()
+                return (gr.update(),) * 22
 
-        C['agent_ui_timer'].tick(_ui_quality_command, inputs=[state, msg],
-                                 outputs=[state, sidebar, quality_radio, C['agent_ui_command']],
+        C['agent_ui_timer'].tick(_ui_quality_command, inputs=[state, msg, C['asset_gallery']],
+                                 outputs=[state, sidebar, quality_radio, C['asset_drawer'], C['agent_ui_command'],
+                                          asset_pick, asset_preview, asset_model_preview, asset_msg] +
+                                         [x for x in ui_outputs if x is not sidebar],
                                  show_progress='hidden', concurrency_id='ff_quality_change',
                                  concurrency_limit=1, api_name=False)
 
@@ -1157,12 +1268,17 @@ def build():
         library_outputs = [C["asset_gallery"], C["model_paths"], C["model_page"], C["model_page_info"]] + C["model_previews"] + C["model_selects"]
         C["model_prev"].click(lambda p: _library_page(p, -1), inputs=[C["model_page"]], outputs=library_outputs)
         C["model_next"].click(lambda p: _library_page(p, 1), inputs=[C["model_page"]], outputs=library_outputs)
-        def _choose_picture(evt: gr.SelectData):
+        def _choose_picture_index(index, expected_path=None):
             images, _ = asset_ui.visual_assets()
-            index = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
             path = images[index][0] if isinstance(index, int) and 0 <= index < len(images) else ""
+            if expected_path is not None and (not path or Path(path).resolve() != Path(expected_path).resolve()):
+                raise ValueError('作品已变化')
             return gr.update(value=path or None), *_asset_open(path)
-        C["asset_gallery"].select(_choose_picture, outputs=[asset_pick, asset_preview, asset_model_preview, asset_msg])
+        def _choose_picture(evt: gr.SelectData):
+            index = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
+            return _choose_picture_index(index)
+        C["asset_gallery"].select(_choose_picture, outputs=[asset_pick, asset_preview, asset_model_preview, asset_msg],
+                                  concurrency_id='ff_quality_change', concurrency_limit=1)
         def _choose_model(paths, page, index):
             pos = int(page or 0) * 4 + index
             path = paths[pos] if paths and 0 <= pos < len(paths) else ""
@@ -1173,8 +1289,9 @@ def build():
                          outputs=[asset_pick, asset_preview, asset_model_preview, asset_msg])
 
         asset_refresh.click(_asset_refresh, outputs=[asset_side, asset_pick],
-                            api_name="asset_refresh").then(
-                                lambda page: _library_page(page, 0), inputs=[C["model_page"]], outputs=library_outputs)
+                            api_name="asset_refresh", concurrency_id='ff_quality_change', concurrency_limit=1).then(
+                                lambda page: _library_page(page, 0), inputs=[C["model_page"]], outputs=library_outputs,
+                                concurrency_id='ff_quality_change', concurrency_limit=1)
         asset_open.click(_asset_open, inputs=[asset_pick], outputs=[asset_preview, asset_model_preview, asset_msg],
                          api_name="asset_open")
         asset_pick.change(lambda path: path or "", inputs=[asset_pick], outputs=[asset_path], api_name=False)
@@ -1245,8 +1362,10 @@ def build():
         C["asset_delete_no"].click(lambda: gr.update(visible=False), outputs=[C["asset_delete_panel"]])
         confirmed_asset = gr.State(True)
         C["asset_delete_yes"].click(_delete_asset, inputs=[asset_pick, confirmed_asset],
-                        outputs=[asset_msg, asset_side, asset_pick, asset_confirm]).then(
-                            lambda page: _library_page(page, 0), inputs=[C["model_page"]], outputs=library_outputs).then(
+                        outputs=[asset_msg, asset_side, asset_pick, asset_confirm],
+                        concurrency_id='ff_quality_change', concurrency_limit=1).then(
+                            lambda page: _library_page(page, 0), inputs=[C["model_page"]], outputs=library_outputs,
+                            concurrency_id='ff_quality_change', concurrency_limit=1).then(
                             lambda: gr.update(visible=False), outputs=[C["asset_delete_panel"]])
         asset_ref.click(_reference_asset, inputs=[asset_pick, state],
                         outputs=[state, asset_msg] + ui_outputs)
@@ -1861,39 +1980,20 @@ if __name__ == "__main__":
     @_sa.get("/agent/state")
     def _agent_state(request: Request, session_id: str = '', project_id: str = ''):
         _agent_auth.require(request)
-        return _JSON(_agui.state_snapshot(session_id=session_id, project_id=project_id))
+        try:
+            return _JSON(_agui.state_snapshot(session_id=session_id, project_id=project_id))
+        except PermissionError as exc:
+            return _JSON({'ok': False, 'error': str(exc)}, status_code=403)
 
     @_sa.post("/agent/act")
     def _agent_act(request: Request, payload: dict | None = None):
         _agent_auth.require(request)
         return _JSON({'ok': False, 'error': '请使用同会话的 /agent/choose'}, status_code=403)
-        payload = payload or {}
-        action_id = str(payload.get("action") or "")
-        args = payload.get("args") or {}
-        actor = str(payload.get("actor") or (_agui.instance.owner().get("agent_id") or "agent"))
-        try:
-            result = _agui.dispatch(action_id, args, actor=actor)
-            return _JSON({"ok": True, "action": action_id, "result": result})
-        except _agui.MenuClosed as exc:
-            return _JSON({"ok": False, "error": "menu_closed", "need": exc.need}, status_code=409)
-        except _agui.UnknownAction as exc:
-            return _JSON({"ok": False, "error": str(exc)}, status_code=404)
-        except _agui.InvalidArgs as exc:
-            return _JSON({"ok": False, "error": str(exc)}, status_code=422)
-        except PermissionError as exc:
-            return _JSON({"ok": False, "error": str(exc)}, status_code=403)
-        except Exception as exc:
-            return _JSON({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status_code=500)
 
     @_sa.post("/agent/menu")
     def _agent_menu(request: Request, payload: dict | None = None):
         _agent_auth.require(request)
         return _JSON({'ok': False, 'error': '菜单展开暂不支持远程操作'}, status_code=403)
-        payload = payload or {}
-        rid = str(payload.get("region") or "")
-        if payload.get("open", True):
-            return _JSON(_agui.open_menu(rid))
-        return _JSON(_agui.close_menu(rid))
 
     @_sa.get("/agent/actions")
     def _agent_actions(request: Request):
@@ -1909,51 +2009,15 @@ if __name__ == "__main__":
     @_sa.post("/agent/tutorial")
     def _agent_tutorial(request: Request, payload: dict | None = None):
         _agent_auth.require(request)
-        """按注册表回放一个动作的完整步骤：先展开前置菜单，再执行。
-
-        每步都发事件（界面会高亮），并写 logs/agent-tutorial.jsonl。
-        """
         return _JSON({'ok': False, 'error': '教程操作尚未接入同会话界面'}, status_code=403)
-        payload = payload or {}
-        action_id = str(payload.get("action") or payload.get("capability") or "")
-        args = payload.get("args") or {}
-        steps = []
-        t0 = time.time()
-        try:
-            acts = _agui.list_actions()
-            if action_id not in acts:
-                return _JSON({"ok": False, "error": f"未知动作：{action_id}"}, status_code=404)
-            a = acts[action_id]
-            for need in a.requires_open:
-                _agui.set_focus(need, "", "")
-                r = _agui.open_menu(need)
-                steps.append({"step": len(steps) + 1, "kind": "open_menu", "region": need, "ok": True})
-            _agui.set_focus(a.region, action_id, "")
-            r = _agui.dispatch(action_id, args, actor="tutorial")
-            steps.append({"step": len(steps) + 1, "kind": "action", "action": action_id,
-                          "ok": True, "output": r.get("output")})
-            ok = True
-        except Exception as exc:
-            steps.append({"step": len(steps) + 1, "kind": "error",
-                          "error": f"{type(exc).__name__}: {exc}"})
-            ok = False
-        trace = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "action": action_id,
-                 "ok": ok, "steps": steps, "duration_s": round(time.time() - t0, 2)}
-        try:
-            from pathlib import Path as _P
-            _p = _P("logs") / "agent-tutorial.jsonl"
-            _p.parent.mkdir(parents=True, exist_ok=True)
-            with _p.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(trace, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
-        return _JSON(trace, status_code=200 if ok else 500)
 
     @_sa.get("/agent/choices")
     def _agent_choices(request: Request, session_id: str = '', project_id: str = ''):
         _agent_auth.require(request)
-        """Agent 只能从这里选（选项 = 屏幕上真实可点的按钮）。"""
-        return _JSON(_agui.choices(session_id=session_id, project_id=project_id))
+        try:
+            return _JSON(_agui.choices(session_id=session_id, project_id=project_id))
+        except PermissionError as exc:
+            return _JSON({'ok': False, 'error': str(exc)}, status_code=403)
 
     @_sa.post("/agent/choose")
     def _agent_choose(request: Request, payload: dict | None = None):
@@ -1982,9 +2046,6 @@ if __name__ == "__main__":
         # 屏幕快照只能由同会话回调写入（session_id + project_id），
         # HTTP 直接上报会被伪造，一律拒绝。
         return _JSON({'ok': False, 'error': '界面状态仅通过同会话回调上报'}, status_code=403)
-        payload = payload or {}
-        ids = payload.get("elem_ids") or []
-        return _JSON(_agui.set_ui_snapshot(ids))
 
     @_sa.post("/agent/claim")
     def _agent_claim(request: Request, payload: dict | None = None):
@@ -2002,7 +2063,8 @@ if __name__ == "__main__":
             return _JSON({"ok": False, "error": str(exc)}, status_code=422)
 
     @_sa.get('/agent/commands/{command_id}')
-    def _agent_command_status(command_id: str):
+    def _agent_command_status(command_id: str, request: Request):
+        _agent_auth.require(request)
         from backend.agent_ui import ui_queue
         command = ui_queue.status(command_id)
         if command is None:
@@ -2010,7 +2072,8 @@ if __name__ == "__main__":
         return _JSON({'ok': True, 'command': command})
 
     @_sa.get('/agent/sessions')
-    def _agent_sessions():
+    def _agent_sessions(request: Request):
+        _agent_auth.require(request)
         from backend.agent_ui.dispatch import active_ui_sessions
         return _JSON({'ok': True, 'sessions': active_ui_sessions()})
 

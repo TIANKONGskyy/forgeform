@@ -34,6 +34,11 @@ AGENT_ID = os.environ.get("FORGEFORM_AGENT_ID", f"mcp-{os.getpid()}")
 UA = {"User-Agent": "ForgeForm-MCP/1.0", "Content-Type": "application/json"}
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _http(path: str, payload: dict | None = None, timeout: float = 900) -> dict:
     parsed = urlsplit(BASE)
     if parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost', '::1'):
@@ -49,7 +54,7 @@ def _http(path: str, payload: dict | None = None, timeout: float = 900) -> dict:
     req = urllib.request.Request(BASE + path, data=data, headers={**UA, 'X-Agent-Token': token},
                                  method="POST" if data is not None else "GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout) as r:
             return json.loads(r.read().decode())
     except urllib.error.HTTPError as exc:
         body = exc.read().decode(errors="replace")

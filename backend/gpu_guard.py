@@ -40,19 +40,6 @@ def register_releaser(name: str, fn) -> None:
             _RELEASERS.append((name, fn))
 
 
-def _release_all(keep: str = "") -> list[str]:
-    freed = []
-    for name, fn in list(_RELEASERS):
-        if name == keep:
-            continue
-        try:
-            fn()
-            freed.append(name)
-        except Exception:
-            pass
-    return freed
-
-
 @dataclass
 class Guard:
     """重活占用器。用 with gpu_guard.hold("image") 包住生成逻辑。"""

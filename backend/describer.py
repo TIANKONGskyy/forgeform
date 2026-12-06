@@ -62,6 +62,9 @@ def set_model(model: str) -> str:
     """切换对话模型（档位自动从 config 取）"""
     global OLLAMA_MODEL
     OLLAMA_MODEL = model
+    # A previously resolved model must not override an explicit new choice.
+    _MODEL_CACHE.update({"resolved": "", "resolved_at": 0.0,
+                         "negative": "", "negative_at": 0.0})
     return OLLAMA_MODEL
 
 
@@ -292,7 +295,9 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
         # 冷启动重试一次（模型加载中）。
         # 也可能是配置的模型被删/换了名字（Ollama 回 404 model not found）——
         # 先按本机实装重新解析一次，再拿新名字重试，别把 404 直接甩给用户。
-        resolve_model(force=True)
+        if not resolve_model(force=True):
+            return NO_MODEL_MSG
+        p = _profile()
         try:
             out = _generate_once(prompt, OLLAMA_MODEL, p["think"], p["num_predict"],
                                  p["temperature"], timeout * 2, p.get("num_ctx"),

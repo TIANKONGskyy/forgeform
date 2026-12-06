@@ -112,18 +112,47 @@
     const trigger = drawer && drawer.querySelector(':scope > button.label-wrap');
     const content = trigger && trigger.nextElementSibling;
     const libraryOpen = ids.includes('asset_drawer') && visible(content);
+    const gallery = document.getElementById('asset_gallery');
+    const cards = gallery ? Array.from(gallery.querySelectorAll('.gallery-item > button.thumbnail-item')) : [];
+    const galleryRect = gallery && gallery.getBoundingClientRect();
+    const galleryIndices = libraryOpen && ids.includes('asset_gallery') ? cards.flatMap((card, index) => {
+      const rect = card.getBoundingClientRect();
+      const img = card.querySelector('img');
+      return visible(card, true) && img && img.complete && img.naturalWidth > 0 && galleryRect &&
+        rect.bottom > galleryRect.top && rect.top < galleryRect.bottom ? [index] : [];
+    }) : [];
     let qualityAck = null;
+    let menuAck = null;
+    let assetAck = null;
+    let newProjectAck = null;
     const marker = document.querySelector('#ff_ui_command [data-ff-command]');
     const radioRoot = document.getElementById('quality_radio');
-    if (marker && ids.includes('quality_radio') && radioRoot) {
+    if (marker) {
       try {
         const command = JSON.parse(marker.dataset.ffCommand);
-        const selected = radioRoot.querySelector('input[type="radio"]:checked');
+        const selected = ids.includes('quality_radio') && radioRoot && radioRoot.querySelector('input[type="radio"]:checked');
         if (selected && selected.value === command.quality && typeof command.id === 'string')
           qualityAck = {id:command.id,quality:command.quality};
+        if (command.action === 'menu.open' && libraryOpen && typeof command.id === 'string')
+          menuAck = {id:command.id};
+        if (command.action === 'library.select' && galleryIndices.includes(command.index)) {
+          const selected = cards[command.index] && cards[command.index].querySelector('img');
+          const preview = document.querySelector('#asset_preview .image-frame img');
+          if (selected && preview && visible(preview) && preview.complete && preview.naturalWidth > 0 &&
+              selected.currentSrc && selected.currentSrc === preview.currentSrc && typeof command.id === 'string')
+            assetAck = {id:command.id,index:command.index};
+        }
+        if (command.action === 'chat.new' && typeof command.id === 'string' && command.label) {
+          const history = document.querySelector('#history_dd input');
+          const chat = document.getElementById('chatbox');
+          if (history && history.value === command.label && visible(history) && visible(chat) &&
+              chat.textContent.includes('新对话组已创建'))
+            newProjectAck = {id:command.id,project:command.project};
+        }
       } catch (_) { /* wait for a valid command */ }
     }
-    setSnapshot(JSON.stringify({elem_ids:ids,library_open:libraryOpen,quality_ack:qualityAck,nonce:Date.now()}));
+    setSnapshot(JSON.stringify({elem_ids:ids,library_open:libraryOpen,gallery_indices:galleryIndices,
+      quality_ack:qualityAck,menu_ack:menuAck,asset_ack:assetAck,new_project_ack:newProjectAck,nonce:Date.now()}));
   }
   const observer = new MutationObserver(consumeEvents);
   observer.observe(document.body,{childList:true,subtree:true});

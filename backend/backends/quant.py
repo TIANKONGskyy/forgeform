@@ -140,10 +140,6 @@ def _fp8_available() -> bool:
         return False
 
 
-def _gguf_ref(ref: str) -> bool:
-    return str(ref).lower().endswith(".gguf")
-
-
 def choose_quant(prefer: str, est_gb: float, free_gb: float,
                  allow_bnb: bool = True, allow_fp8: bool = True) -> dict:
     """挑一种加载方式。返回 dict(quant=..., offload=..., why=...)。

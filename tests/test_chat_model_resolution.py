@@ -60,6 +60,14 @@ def test_pick_model_prefers_same_family_then_qwen():
     assert describer._pick_model("ghost:1b", ["nomic-embed-text", "llama3:8b"]) == "llama3:8b"
 
 
+def test_explicit_model_switch_invalidates_previous_resolution(monkeypatch):
+    _reset(monkeypatch, ['qwen3.5:2b-q4_K_M', 'qwen3.5:4b-q4_K_M'],
+           configured='qwen3.5:2b-q4_K_M')
+    assert describer.resolve_model() == 'qwen3.5:2b-q4_K_M'
+    describer.set_model('qwen3.5:4b-q4_K_M')
+    assert describer.resolve_model() == 'qwen3.5:4b-q4_K_M'
+
+
 def test_no_installed_model_returns_clear_message_without_http(monkeypatch):
     _reset(monkeypatch, [])
     calls = []
@@ -89,6 +97,37 @@ def test_call_ollama_retries_with_resolved_model_after_404(monkeypatch):
     monkeypatch.setattr(describer, "_generate_once", fake_generate)
     assert describer._call_ollama("hi") == '{"reply": "ok"}'
     assert seen == ["qwen3.5:2b-q4_K_M", "qwen3.5:2b-q4_K_M"]
+
+
+def test_retry_uses_profile_for_newly_resolved_model(monkeypatch):
+    installed = ['model_a:latest']
+    _reset(monkeypatch, installed, configured='model_a:latest')
+    monkeypatch.setattr(describer, 'LLM_CFG', {'models': {
+        'model_a:latest': {'num_ctx': 4096}, 'model_b:latest': {'num_ctx': 8192}}})
+    seen = []
+    def fake_generate(prompt, model, think, num_predict, temp, timeout, num_ctx, **kwargs):
+        seen.append((model, num_ctx))
+        if len(seen) == 1:
+            installed[:] = ['model_b:latest']
+            raise urllib.error.HTTPError('http://x', 404, 'missing', {}, None)
+        return 'ok'
+    monkeypatch.setattr(describer, '_generate_once', fake_generate)
+    assert describer._call_ollama('hello') == 'ok'
+    assert seen == [('model_a:latest', 4096), ('model_b:latest', 8192)]
+
+
+def test_stream_uses_profile_for_actual_resolved_model(monkeypatch):
+    _reset(monkeypatch, ['model_b:latest'], configured='model_a:latest')
+    monkeypatch.setattr(agent, '_provider', lambda: 'ollama')
+    monkeypatch.setattr(describer, 'LLM_CFG', {'models': {
+        'model_a:latest': {'num_ctx': 4096}, 'model_b:latest': {'num_ctx': 8192}}})
+    seen = []
+    def fake_stream(prompt, model, think, num_predict, temp, timeout, status, num_ctx, **kwargs):
+        seen.append((model, num_ctx))
+        yield 'ok'
+    monkeypatch.setattr(describer, '_stream_once', fake_stream)
+    assert list(agent._stream_model('hello')) == ['ok']
+    assert seen == [('model_b:latest', 8192)]
 
 
 def test_stream_remote_without_config_yields_nothing(monkeypatch):

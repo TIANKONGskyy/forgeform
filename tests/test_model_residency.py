@@ -11,6 +11,51 @@ import pytest
 from backend.backends import direct
 
 
+def test_chat_model_is_released_again_after_it_can_reload(monkeypatch):
+    from backend import describer, gpu_state, pipeline
+    calls = []
+    monkeypatch.setattr(pipeline, '_shared_release_allowed', lambda: True)
+    monkeypatch.setattr(describer, '_agent_cfg_light', lambda: {'provider': 'ollama'})
+    monkeypatch.setattr(gpu_state, 'is_chatting', lambda: False)
+    monkeypatch.setattr(describer, 'ollama_stop', lambda: calls.append('release') or True)
+    pipeline._release_chat_gpu()  # image generation
+    pipeline._release_chat_gpu()  # another chat could have loaded the model before 3D
+    assert calls == ['release', 'release']
+
+
+def test_failed_model_release_is_not_reported_as_success(monkeypatch, capsys):
+    from backend import describer, gpu_state, pipeline
+    monkeypatch.setattr(pipeline, '_shared_release_allowed', lambda: True)
+    monkeypatch.setattr(describer, '_agent_cfg_light', lambda: {'provider': 'ollama'})
+    monkeypatch.setattr(gpu_state, 'is_chatting', lambda: False)
+    monkeypatch.setattr(describer, 'ollama_stop', lambda: False)
+    pipeline._release_chat_gpu()
+    output = capsys.readouterr().out
+    assert '未能确认' in output and '已卸载 Ollama' not in output
+
+
+def test_cloud_generation_and_missing_3d_input_do_not_unload_chat(tmp_path, monkeypatch):
+    from PIL import Image
+    from types import SimpleNamespace
+    from backend import pipeline, preprocess
+    pipe = object.__new__(pipeline.Pipeline)
+    pipe.config = {'models': {'image': {'cloud': {'cloud': True}},
+                              '3d': {'cloud': {'cloud': True}}}}
+    pipe.state = SimpleNamespace(selected_image_path='')
+    releases = []
+    monkeypatch.setattr(pipeline, '_release_chat_gpu', lambda: releases.append(True))
+    monkeypatch.setattr(pipe, '_generate_images_cloud', lambda *args: [])
+    assert pipe.generate_images('a cup', model_key='cloud') == []
+    assert not pipe.generate_3d(model_key='cloud', image_path=str(tmp_path / 'missing.png')).success
+    source = tmp_path / 'source.png'
+    Image.new('RGB', (16, 16), 'white').save(source)
+    monkeypatch.setattr(preprocess, 'prepare', lambda *args, **kwargs:
+                        {'ok': True, 'path': str(source), 'steps': []})
+    monkeypatch.setattr(pipe, '_generate_3d_cloud', lambda *args: 'cloud-result')
+    assert pipe.generate_3d(model_key='cloud', image_path=str(source)) == 'cloud-result'
+    assert releases == []
+
+
 def _keeper(monkeypatch, free=20.0, policy="auto", reserve=0.6):
     monkeypatch.setattr(direct, "free_vram_gb", lambda: free)
     return direct._ModelKeeper(log=lambda *a: None, policy=policy, reserve_gb=reserve)
