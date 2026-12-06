@@ -73,3 +73,24 @@ def test_old_reply_is_not_attributed_to_new_turn():
     state = {'folder': 'one', 'conversation': [
         {'role': 'user', 'content': 'hello', 'ai_reply': 'old'}]}
     assert chat._turn_reply(state, 'hello', 1, 'one') is None
+
+
+def test_turn_without_recorded_reply_is_unconfirmed(records, monkeypatch):
+    def no_reply(text, state, deps, outcome):
+        state['conversation'].append({'role': 'user', 'content': text})
+        yield '', state, 'finished'
+    monkeypatch.setattr(chat, '_submit_impl', no_reply)
+    state = {'folder': 'one', 'conversation': []}
+    assert list(chat.submit('hello', state, None))[-1][-1] == 'finished'
+    assert [item['result'] for item in records[0]] == ['started', 'unconfirmed']
+    assert records[0][-1]['output'] == {'reply': None, 'reply_recorded': False}
+    assert records[1][-1][1]['phase'] == 'unconfirmed'
+
+
+def test_later_turn_reply_not_attributed_to_prior_turn():
+    state = {'folder': 'one', 'conversation': [
+        {'role': 'user', 'content': 'first'},
+        {'role': 'user', 'content': 'second'},
+        {'role': 'assistant', 'ai_reply': 'second reply'}]}
+    assert chat._turn_reply(state, 'first', 0, 'one') is None
+    assert chat._turn_reply(state, 'second', 0, 'one') == 'second reply'

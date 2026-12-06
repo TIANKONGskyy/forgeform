@@ -560,7 +560,11 @@ def _remove_unrequested_abstraction(prompt: str, request: str) -> str:
     for part in (x.strip() for x in prompt.split(",")):
         if not part:
             continue
-        if killers.search(part):
+        # Drop only the unwanted style words: the same clause can contain the
+        # requested subject (e.g. "sleek blue cat figurine").
+        part = killers.sub('', part)
+        part = re.sub(r'\s+', ' ', part).strip(' ,.;')
+        if not part:
             continue
         kept.append(part)
     return ", ".join(kept)
@@ -1474,6 +1478,11 @@ def _safe_english_template(zh: str) -> str:
     # 用最长匹配；同长度时按字典倒序（"高达" 字典序大于 "模型" → "高达" 胜出）
     subj_en = None
     candidates = sorted([k for k in _OBJECT_EN if k in zh], key=lambda x: (len(x), x), reverse=True)
+    # Generic formats (摆件/模型/手办) describe the medium, not the subject.
+    # Prefer a concrete noun even when the generic word is longer than 猫.
+    concrete = [key for key in candidates if _OBJECT_EN[key] not in ('figurine', 'object')]
+    if concrete:
+        candidates = concrete
     if candidates:
         subj_en = _OBJECT_EN[candidates[0]]
     if subj_en is None:
@@ -1516,8 +1525,15 @@ def _safe_english_template(zh: str) -> str:
             subj_en = " ".join(stripped.split()).strip()
         subj_en = subj_en or "object"
     mat_phrase = f" made of {mat}" if mat else ""
-    attrs = _ip_specific_attrs(zh)
-    subject = subj_en + mat_phrase
+    # A background colour is not an attribute of the subject itself.
+    subject_zh = re.sub(r'(?:纯|纯色|纯净)?(?:白|黑|灰|蓝|红|绿)(?:色)?(?:的)?背景|背景(?:为|是)?(?:纯)?(?:白|黑|灰|蓝|红|绿)(?:色)?', '', zh)
+    attrs = _ip_specific_attrs(subject_zh)
+    attr_parts = [part.strip() for part in attrs.split(',') if part.strip()]
+    modifiers = [part for part in attr_parts if part in {
+        'brown', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink',
+        'black', 'white', 'grey', 'golden', 'silver', 'wooden', 'metallic', 'ceramic', 'glass', 'leather'}]
+    attrs = ', '.join(part for part in attr_parts if part not in modifiers)
+    subject = ' '.join([*modifiers, subj_en]) + mat_phrase
     from .prompt_enhance import requests_multiple_subjects
     if requests_multiple_subjects(zh):
         if re.search(r"(?:两|二|一对|一双|two|pair)", zh, re.I):

@@ -39,6 +39,36 @@ def test_fallback_retains_subject_color_and_material():
     assert 'mug' in prompt
 
 
+def test_generic_figurine_does_not_replace_cat_subject():
+    prompt = describer._safe_english_template('蓝色站立的猫摆件')
+    assert 'cat' in prompt and 'blue' in prompt
+
+
+def test_background_color_is_not_applied_to_subject():
+    prompt = describer._safe_english_template('一只站立的蓝色陶瓷猫摆件，完整主体，白色背景')
+    assert prompt.startswith('blue ceramic cat')
+    assert 'white' not in prompt.split(',')[0]
+
+
+def test_style_cleanup_preserves_subject_in_same_clause():
+    result = describer._remove_unrequested_abstraction('sleek blue cat figurine, four legs', '蓝猫摆件')
+    assert 'cat' in result and 'sleek' not in result
+
+
+def test_sd15_uses_token_budget_and_reserves_white_background():
+    from backend.backends.direct import _fit_sd15_prompt
+    class Tokenizer:
+        model_max_length = 12
+        def num_special_tokens_to_add(self, pair=False): return 2
+        def encode(self, text, **kwargs): return text.replace(',', '').split()
+        def decode(self, tokens, **kwargs): return ' '.join(tokens)
+    tokenizer = Tokenizer()
+    source = 'blue cat, ' + 'detailed fur ' * 30 + ', white background'
+    result = _fit_sd15_prompt(source, tokenizer)
+    assert 'blue cat' in result and 'white background' in result
+    assert len(tokenizer.encode(result)) <= 10
+
+
 def test_explicit_multiple_subject_prompt_not_forced_single():
     from backend.prompt_enhance import requests_multiple_subjects
     zh = '两只猫'

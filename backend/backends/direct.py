@@ -72,6 +72,39 @@ def _accepts_negative_prompt(pipe) -> bool:
         return False
 
 
+def _fit_sd15_prompt(prompt: str, tokenizer) -> str:
+    """Keep subject and requested white backdrop inside CLIP's actual token window."""
+    import re
+    if not prompt or tokenizer is None:
+        return prompt
+    try:
+        limit = int(tokenizer.model_max_length)
+        if limit < 8 or limit > 512:
+            return prompt
+        def ids(text):
+            return tokenizer.encode(text, add_special_tokens=False, verbose=False)
+        budget = limit - int(tokenizer.num_special_tokens_to_add(pair=False))
+        if len(ids(prompt)) <= budget:
+            return prompt
+        head, _, tail = prompt.partition(',')
+        head_ids = ids(head)
+        if len(head_ids) > budget // 2:
+            head = tokenizer.decode(head_ids[:budget // 2], skip_special_tokens=True).strip(' ,.')
+        white = bool(re.search(r'\bwhite\b[^,.]{0,45}\bbackground\b|\bbackground\b[^,.]{0,45}\bwhite\b', prompt, re.I))
+        prefix = head + (', white background' if white and not re.search(r'\bwhite\b[^,.]*\bbackground\b', head, re.I) else '')
+        combined = prefix + (', ' + tail.strip() if tail.strip() else '')
+        tokens = ids(combined)
+        while len(tokens) > budget:
+            combined = tokenizer.decode(tokens[:budget], skip_special_tokens=True).strip(' ,.')
+            shortened = ids(combined)
+            if len(shortened) >= len(tokens):
+                break
+            tokens = shortened
+        return combined
+    except (AttributeError, TypeError, ValueError):
+        return prompt
+
+
 def _noise_score(img) -> float:
     """拉普拉斯方差：结构越清晰越低，纯噪声极高。用来挡"量化坏了但没报错"。"""
     try:
@@ -640,6 +673,14 @@ class DirectBackend:
             _need = 0.0
         pipe = self._keep(f"image:{pipe_cls_name}:{ref}:{cfg.get('quant', 'auto')}:{cfg.get('offload', '')}",
                           build, need_gb=_need)
+        if pipe_cls_name == 'StableDiffusionPipeline' and not params.get('reference_image'):
+            fitted = _fit_sd15_prompt(prompt, getattr(pipe, 'tokenizer', None))
+            if fitted != prompt:
+                self._log('[direct] SD1.5 提示词已按 CLIP token 限额整理')
+                prompt = fitted
+            negative = _fit_sd15_prompt(negative, getattr(pipe, 'tokenizer', None))
+            self._log(f'[direct] SD1.5 实际正向提示词: {prompt}')
+            self._log(f'[direct] SD1.5 实际负向提示词: {negative}')
         gen = None
         if seed >= 0:
             gen = torch.Generator(device="cuda").manual_seed(seed)

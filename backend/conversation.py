@@ -1550,7 +1550,7 @@ class ConversationManager:
         en_line = ""
         if en_prompt:
             shown = prompt if len(prompt) <= 340 else prompt[:340] + "…"
-            en_line = (f"\n\n🔤 **实际喂给模型的英文提示词**（扩写+英译后 {len(prompt)} 字符）：\n"
+            en_line = (f"\n\n🔤 **扩写后的英文提示词**（{len(prompt)} 字符；模型可能按长度限制整理）：\n"
                        f"> {shown}")
         # ★ 2026-10-15：显示**真实**用的模型/分辨率/步数/质量档。
         #

@@ -475,7 +475,7 @@ class Pipeline:
         except Exception as _e:
             print(f"[prompt] ⚠️ 兜底清理异常（忽略）: {_e!r}")
 
-        print(f"[prompt] 实际提交给模型({len(prompt)}字符): {prompt[:300]}")
+        print(f"[prompt] 提交后端前的提示词({len(prompt)}字符，后端可能按模型长度整理): {prompt[:300]}")
 
         # 负向提示词回退
         if not negative:

@@ -24,7 +24,7 @@ def _audit_chat(phase, turn_id, user_input, state, *, reply=None, error=None):
                  'project': (state or {}).get('folder', ''), 'result': phase}
         if phase == 'started':
             entry['args'] = {'text': user_input}
-        if phase == 'ok':
+        if phase in ('ok', 'unconfirmed'):
             entry['output'] = {'reply': reply, 'reply_recorded': reply is not None}
         if error:
             entry['error'] = str(error)[:500]
@@ -47,9 +47,16 @@ def _turn_reply(state, user_input, initial_count, initial_folder):
                   and e.get('content') == user_input), None)
     if index is None:
         return None
-    replies = [e.get('ai_reply') for e in entries[index:]
-               if isinstance(e, dict) and e.get('ai_reply')]
-    return str(replies[-1]) if replies else None
+    replies = []
+    for offset, entry in enumerate(entries[index:]):
+        if not isinstance(entry, dict):
+            continue
+        if offset and entry.get('role') == 'user':
+            break
+        reply = entry.get('ai_reply')
+        if isinstance(reply, str) and reply.strip():
+            replies.append(reply)
+    return replies[-1] if replies else None
 
 
 def submit(user_input: str, state: dict, D):
@@ -82,7 +89,8 @@ def submit(user_input: str, state: dict, D):
             result = outcome if isinstance(outcome, dict) else {}
             _ = result.get('glb')
             reply = _turn_reply(current, user_input, initial_count, initial_folder)
-            _audit_chat('ok', turn_id, user_input, current, reply=reply)
+            _audit_chat('ok' if reply is not None else 'unconfirmed',
+                        turn_id, user_input, current, reply=reply)
 
 
 def _submit_impl(user_input: str, state: dict, D, outcome: dict):
