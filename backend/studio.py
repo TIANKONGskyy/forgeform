@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import deque
 import json
 import re
 import os
@@ -25,6 +26,14 @@ PIP_IDLE_TIMEOUT = 600  # seconds with no output; ordinary long downloads may co
 # 反复重试看起来就是「一直卡在那里」。给到 15 分钟，并靠 IO 计数+心跳判活。
 PIP_TORCH_IDLE_TIMEOUT = 900
 PIP_IDLE_NOTICE = 30
+
+class CommandFailed(RuntimeError):
+    """A failed child command and its bounded, process-local diagnostic output."""
+    def __init__(self, code, output_tail):
+        super().__init__(f'此步骤失败（退出码 {code}），请查看详细记录并重试')
+        self.returncode = code
+        self.output_tail = output_tail
+
 
 _INSTALL_LOCK_STATE = threading.local()
 
@@ -368,8 +377,10 @@ class Studio:
             raise ValueError('请先开启日志分享')
         return upload(endpoint, token, self.diagnostic_status()['summary'])
 
-    def command(self, argv):
+    def command(self, argv, *, env_overrides=None):
         env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
+        if env_overrides:
+            env.update(env_overrides)
         is_pip = len(argv) >= 4 and argv[1:3] == ['-m', 'pip'] and argv[3] == 'install'
         if is_pip and '--progress-bar' not in argv:
             modes = self.__dict__.setdefault('_pip_progress_modes', {})
@@ -429,8 +440,10 @@ class Studio:
         if is_pip:
             threading.Thread(target=watch_pip, daemon=True).start()
         last_pip_progress_log = 0.0
+        output_tail = deque(maxlen=40)
         try:
             for line in proc.stdout:
+                output_tail.append(line[-2048:])
                 activity[0] = time.monotonic()
                 raw = re.fullmatch(r'Progress\s+(\d+)\s+of\s+(\d+)\s*', line) if is_pip else None
                 if raw:
@@ -452,10 +465,12 @@ class Studio:
                     self.child = None
         if self.cancelled.is_set():
             raise RuntimeError('任务已取消，可重试续传')
+        if self.install_abort.is_set():
+            raise RuntimeError('任务已取消，可重试续传')
         if idle_timeout.is_set():
             raise RuntimeError(f'依赖安装连续 {idle_limit} 秒无输出且无可观察读写，已停止；请检查网络和安装日志后重试')
         if code:
-            raise RuntimeError(f'此步骤失败（退出码 {code}），请查看详细记录并重试')
+            raise CommandFailed(code, ''.join(output_tail))
 
     def start_job(self, label, fn, kind='', install_intent=None):
         with self.lock:
@@ -838,12 +853,6 @@ class Studio:
                     self._pip_install_with_fallback(['transformers==5.14.1'])
                     self._task_detail('environment', '正在验证 CUDA 与建模组件')
                     self._verify_torch_runtime()
-                    self.command([self.python, '-c',
-                        'import torch, torchvision; '
-                        'from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline; '
-                        'assert torch.version.cuda and torch.cuda.is_available(), "CUDA 不可用，请检查 NVIDIA 显卡驱动和 PyTorch 版本"; '
-                        'x=torch.ones(1, device="cuda"); assert x.is_cuda; '
-                        'print("CUDA 运算验证通过：" + torch.cuda.get_device_name(0), flush=True)'])
                 else:
                     raise ValueError('不支持的框架安装步骤：' + item.plugin_id)
             elif item.kind == 'llm':
@@ -852,62 +861,63 @@ class Studio:
 
 
     def _verify_torch_runtime(self) -> None:
-        """验证 torch 能真正 import；遇到 c10.dll / WinError 1114 就尝试修复。
-
-        2026-12-05 现场（截图）：
-          OSError: [WinError 1114] 动态链接库(DLL)初始化例程失败。
-          Error loading "...\\torch\\lib\\c10.dll" or one of its dependencies.
-        常见原因三个：VC++ 运行库缺失、torch 装坏了一半、
-        PATH 上有另一份 torch/mkl 抢先被加载。这里先自动重装一次，
-        仍失败则把三个可能原因写清楚。
-        """
-        code = 'import torch, torchvision; print(torch.__version__, torch.version.cuda)'
+        """Validate the actual CUDA/model imports, repairing recognized DLL failures."""
+        code = ('import torch, torchvision; '
+                'from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline; '
+                'assert torch.version.cuda and torch.cuda.is_available(), "CUDA 不可用，请检查 NVIDIA 显卡驱动和 PyTorch 版本"; '
+                'x=torch.ones(1, device="cuda"); assert x.is_cuda; '
+                'print("CUDA 运算验证通过：" + torch.cuda.get_device_name(0), flush=True)')
+        args = [self.python, '-c', code]
         try:
-            self.command([self.python, '-c', code, '--no-cache-dir'] if False else [self.python, '-c', code])
+            self.command(args)
             return
-        except RuntimeError as exc:
-            text = str(exc)
-            if '1114' not in text and 'c10.dll' not in text and 'DLL' not in text.upper():
+        except CommandFailed as exc:
+            if self.cancelled.is_set() or self.install_abort.is_set():
                 raise
-            self.log('PyTorch 加载失败（c10.dll / WinError 1114），正在自动修复…')
-            from backend import torch_doctor as _doc
-            _info = _doc.diagnose(self.python)
-            self.log('现场：' + _doc.summary(_info))
-            # ① 干净环境再试（排除 PATH 上其它 torch/MKL）
-            if _doc.retry_clean_env(self.python):
-                self.log('PATH 上有其它 torch/MKL 抢先加载；已在干净环境下验证通过。')
-                return
-            # ② VC++ 运行库缺失 → 先补安装，再验证
-            if not (_info['vcruntime'] and _info['msvcp']):
-                if _doc.try_vcruntime_repair(self.log):
-                    if _doc.diagnose(self.python)['import_ok']:
-                        self.log('VC++ 运行库已补齐，PyTorch import 通过。')
-                        return
-            # 诊断信息：Python 版本、torch 目录是否存在、VC++ 运行库
+            detail = (str(exc) + '\n' + exc.output_tail).lower()
+            if '1114' not in detail and 'c10.dll' not in detail:
+                raise
+        self.log('PyTorch 加载失败（c10.dll / WinError 1114），正在诊断…')
+        from backend import torch_doctor as _doc
+        info = _doc.diagnose(self.python)
+        self.log('现场：' + _doc.summary(info))
+        if self.cancelled.is_set() or self.install_abort.is_set():
+            raise RuntimeError('任务已取消，可重试续传')
+        if _doc.retry_clean_env(self.python):
+            # Verify the actual CUDA/model imports in precisely the diagnostic PATH.
+            clean = {'PATH': os.environ.get('SystemRoot', r'C:\Windows') + r'\System32',
+                     'PYTHONPATH': '', 'PYTHONHOME': ''}
             try:
-                self.command([self.python, '-c',
-                              'import sys, os; print("python", sys.version); '
-                              'import site; print("site", site.getsitepackages()[:1]); '
-                              'print("vcruntime", os.path.exists(r"C:\\Windows\\System32\\vcruntime140.dll"), '
-                              'os.path.exists(r"C:\\Windows\\System32\\msvcp140.dll"))'])
-            except Exception:
-                pass
-            try:
-                from backend import torch_install as _torch
-                _torch.install(self.python, self.command,
-                               lambda m: self.log(str(m)), extra_args=['--force-reinstall'],
-                               should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set())
-                self.command([self.python, '-c', code])
-                self.log('PyTorch 已重装并通过 import 验证。')
+                self.command(args, env_overrides=clean)
+            except CommandFailed:
+                if self.cancelled.is_set() or self.install_abort.is_set():
+                    raise
+                self.log('干净环境的完整 CUDA 与建模验证仍失败，继续检查运行库和 PyTorch 安装；详情见上方记录。')
+            else:
+                # The app still inherits the original environment; do not claim repair.
+                raise RuntimeError('干净环境下 CUDA 验证通过，但当前 PATH 可能存在 DLL 冲突；请清理冲突环境后重新启动铸想并重试。')
+        if self.cancelled.is_set() or self.install_abort.is_set():
+            raise RuntimeError('任务已取消，可重试续传')
+        if not (info['vcruntime'] and info['msvcp']):
+            if _doc.try_vcruntime_repair(self.log):
+                self.command(args)
+                self.log('VC++ 运行库已补齐，CUDA 与建模组件验证通过。')
                 return
-            except Exception as exc2:
-                raise RuntimeError(
-                    'PyTorch 加载失败（c10.dll / WinError 1114），重装后仍不行。'
-                    '三个常见原因：'
-                    '① 系统缺 VC++ 2015-2022 运行库（装 vc_redist.x64.exe）；'
-                    '② torch 与当前 Python 版本不匹配（需重装对应 cp 标签的轮子）；'
-                    '③ PATH 或环境里有另一份 torch/MKL 抢先加载。'
-                    f'详情：{exc2}') from exc2
+        try:
+            from backend import torch_install as _torch
+            _torch.install(self.python, self.command, lambda m: self.log(str(m)),
+                           extra_args=['--force-reinstall'],
+                           should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set())
+            if self.cancelled.is_set() or self.install_abort.is_set():
+                raise RuntimeError('任务已取消，可重试续传')
+            self.command(args)
+            self.log('PyTorch 已重装，CUDA 与建模组件验证通过。')
+        except Exception as exc:
+            if self.cancelled.is_set() or self.install_abort.is_set():
+                raise
+            raise RuntimeError('PyTorch 加载失败，重装或完整 CUDA 验证仍未成功。'
+                               '请检查微软 VC++ 运行库、驱动及详细日志。'
+                               f'详情：{exc}') from exc
 
     def _pip_install_with_fallback(self, packages):
         """先镜像、再官方源；**每个源都重试 N 次**（runtime.install_retries）。"""
