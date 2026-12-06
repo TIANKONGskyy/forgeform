@@ -68,6 +68,34 @@ def test_foreground_clipped_at_edge_keeps_original(tmp_path):
     assert path.read_bytes() == before
 
 
+def test_detached_foreground_fragment_preserves_original(tmp_path):
+    from PIL import Image, ImageDraw
+    from backend.white_background import composite_white
+    path = tmp_path / 'detached.png'
+    img = Image.new('RGBA', (200, 200), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((70, 40, 140, 160), fill=(20, 50, 200, 255))
+    draw.rectangle((20, 120, 55, 130), fill=(20, 50, 200, 255))
+    img.save(path)
+    before = path.read_bytes()
+    ok, note = composite_white(str(path))
+    assert not ok and '分离' in note
+    assert path.read_bytes() == before
+
+
+def test_tiny_segmentation_speck_does_not_force_fallback(tmp_path):
+    from PIL import Image, ImageDraw
+    from backend.white_background import composite_white
+    path = tmp_path / 'speck.png'
+    img = Image.new('RGBA', (200, 200), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((70, 40, 140, 160), fill=(20, 50, 200, 255))
+    draw.point((20, 120), fill=(20, 50, 200, 255))
+    img.save(path)
+    ok, _ = composite_white(str(path))
+    assert ok
+
+
 def test_cpu_segmentation_prefers_installed_small_model(tmp_path, monkeypatch):
     import sys
     from types import SimpleNamespace

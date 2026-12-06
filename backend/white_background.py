@@ -64,6 +64,20 @@ def composite_white(path: str) -> tuple[bool, str]:
         edges = (opaque[0, :], opaque[-1, :], opaque[:, 0], opaque[:, -1])
         if any(float(edge.mean()) > 0.01 for edge in edges):
             return False, "主体或附着物碰到画面边缘，可能不完整；保留原图，建议重新生成"
+        # A detached tail/limb can pass the area and edge checks above.  We
+        # cannot know whether separate objects are intentional, so do not
+        # overwrite the source when a substantial second region is present.
+        try:
+            from scipy.ndimage import label
+            labels, count = label(opaque, structure=np.ones((3, 3), dtype=np.uint8))
+            if count > 1:
+                sizes = np.bincount(labels.ravel())[1:]
+                sizes.sort()
+                largest, second = int(sizes[-1]), int(sizes[-2])
+                if second >= max(80, int(largest * 0.015)):
+                    return False, "主体或附着物可能分离，保留原图；建议检查后重新生成"
+        except ImportError:
+            return False, "无法验证主体是否分离，保留原图"
         canvas = Image.new("RGBA", img.size, (255, 255, 255, 255))
         canvas.alpha_composite(img)
         fd, name = tempfile.mkstemp(prefix=".forge-white-", suffix=".png", dir=src.parent)
