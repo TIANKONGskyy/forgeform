@@ -90,6 +90,15 @@ jobs:
       - name: Package single-file setup (double-click, no unzip)
         # 用户要求：下载下来双击就装，不要再解压一次
         run: |
+          # 2026-12-06：如果配了代码签名证书（secrets.WIN_CERT_PFX_BASE64）就签名，
+          #   签名后 Windows 11 智能应用控制不会拦。没配则跳过。
+          if [ -n "${{ secrets.WIN_CERT_PFX_BASE64 }}" ] && command -v osslsigncode >/dev/null 2>&1; then
+            echo "${{ secrets.WIN_CERT_PFX_BASE64 }}" | base64 -d > /tmp/cert.pfx
+            osslsigncode sign -pkcs12 /tmp/cert.pfx -pass "${{ secrets.WIN_CERT_PASSWORD }}" \
+              -n "ForgeForm" -i "https://github.com/TIANKONGskyy/forgeform" -t http://timestamp.digicert.com \
+              -in forgeform-setup.bat -out forgeform-setup.signed.bat || true
+            [ -f forgeform-setup.signed.bat ] && mv forgeform-setup.signed.bat forgeform-setup.bat
+          fi
           python3 tools/make_setup_bat.py --boot boot --out forgeform-setup.bat
           # 2026-12-06：Windows 11 智能应用控制（SAC）会直接拦 .bat，
           #   所以同时发一份 zip（解压后再运行不带 MOTW）。
