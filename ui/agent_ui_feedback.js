@@ -159,4 +159,23 @@
   consumeEvents();
   setTimeout(reportSnapshot, 1000);
   setInterval(reportSnapshot, 3000);
+  // window/session reporting (M8)
+  let lastWin = "";
+  async function reportWindow() {
+    try {
+      const sig = JSON.stringify([innerWidth, innerHeight, !!document.fullscreenElement, document.hidden]);
+      if (sig === lastWin) return;
+      lastWin = sig;
+      await fetch("/agent/window", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ width: innerWidth, height: innerHeight,
+                               fullscreen: !!document.fullscreenElement, minimized: document.hidden }),
+      });
+    } catch (e) {}
+  }
+  setTimeout(() => { reportWindow(); setInterval(reportWindow, 1000); }, 1500);
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("fullscreenchange", reportWindow);
+    document.addEventListener("visibilitychange", reportWindow);
+  }
 })();

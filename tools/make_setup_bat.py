@@ -38,7 +38,18 @@ echo   ----------------------------------------
 echo   正在准备安装文件（不需要你解压）...
 
 if exist "%FF_TMP%" rd /s /q "%FF_TMP%" >nul 2>&1
+if exist "%FF_TMP%" (
+  echo   [FAIL] 旧临时目录删不掉：%FF_TMP%
+  echo          请先关掉打开了该目录的窗口，或重启后再试。
+  set FF_STEP_FAIL=1
+  goto :ff_abort
+)
 mkdir "%FF_TMP%" >nul 2>&1
+if not exist "%FF_TMP%" (
+  echo   [FAIL] 无法创建临时目录：%FF_TMP%
+  set FF_STEP_FAIL=1
+  goto :ff_abort
+)
 
 set "FF_SELF=%~f0"
 set "FF_B64=%FF_TMP%\payload.b64"
@@ -58,6 +69,12 @@ if errorlevel 1 goto :fail
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "Expand-Archive -LiteralPath '%FF_ZIP%' -DestinationPath '%FF_TMP%\boot' -Force"
+if not exist "%FF_TMP%\boot\install.ps1" (
+  echo   [FAIL] 安装包解压失败（没找到 install.ps1）
+  echo          可能是下载/存储被拦；请把这个窗口截图发给宇凯。
+  set FF_STEP_FAIL=1
+  goto :ff_abort
+)
 if errorlevel 1 goto :fail
 
 if defined FF_SETUP_EXTRACT_ONLY (

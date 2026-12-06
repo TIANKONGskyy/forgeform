@@ -870,6 +870,19 @@ class Studio:
             if '1114' not in text and 'c10.dll' not in text and 'DLL' not in text.upper():
                 raise
             self.log('PyTorch 加载失败（c10.dll / WinError 1114），正在自动修复…')
+            from backend import torch_doctor as _doc
+            _info = _doc.diagnose(self.python)
+            self.log('现场：' + _doc.summary(_info))
+            # ① 干净环境再试（排除 PATH 上其它 torch/MKL）
+            if _doc.retry_clean_env(self.python):
+                self.log('PATH 上有其它 torch/MKL 抢先加载；已在干净环境下验证通过。')
+                return
+            # ② VC++ 运行库缺失 → 先补安装，再验证
+            if not (_info['vcruntime'] and _info['msvcp']):
+                if _doc.try_vcruntime_repair(self.log):
+                    if _doc.diagnose(self.python)['import_ok']:
+                        self.log('VC++ 运行库已补齐，PyTorch import 通过。')
+                        return
             # 诊断信息：Python 版本、torch 目录是否存在、VC++ 运行库
             try:
                 self.command([self.python, '-c',

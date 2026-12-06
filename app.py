@@ -2011,6 +2011,38 @@ if __name__ == "__main__":
         _agent_auth.require(request)
         return _JSON({'ok': False, 'error': '教程操作尚未接入同会话界面'}, status_code=403)
 
+    @_sa.get("/agent/screen")
+    def _agent_screen(request: Request):
+        """整屏文字 + 增量（Agent 看的就是这个）。"""
+        _agent_auth.require(request)
+        from backend.agent_ui import screen as _screen
+        conv, state = _agent_ctx()
+        chat = [(m.get("content") or "") for m in (state.get("conversation") or []) if isinstance(m, dict)]
+        return _JSON(_screen.current(chat=chat))
+
+    @_sa.post("/agent/say")
+    def _agent_say(request: Request, payload: dict | None = None):
+        """Agent 只能用文字下命令：一行一个动作，与按钮一一对应。"""
+        _agent_auth.require(request)
+        from backend.agent_ui import screen as _screen
+        payload = payload or {}
+        actor = str(payload.get("actor") or (_agui.instance.owner().get("agent_id") or "agent"))
+        try:
+            return _JSON(_screen.say(str(payload.get("text") or ""), actor=actor))
+        except PermissionError as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=403)
+        except ValueError as exc:
+            return _JSON({"ok": False, "error": str(exc)}, status_code=400)
+
+    @_sa.post("/agent/window")
+    def _agent_window(request: Request, payload: dict | None = None):
+        """UI 上报窗口状态（尺寸/全屏/最小化），影响 Agent 看到的文字。"""
+        _agent_auth.require(request)
+        from backend.agent_ui import screen as _screen
+        payload = payload or {}
+        return _JSON(_screen.set_window(payload.get("width", 0), payload.get("height", 0),
+                                        payload.get("fullscreen", False), payload.get("minimized", False)))
+
     @_sa.get("/agent/choices")
     def _agent_choices(request: Request, session_id: str = '', project_id: str = ''):
         _agent_auth.require(request)

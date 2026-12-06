@@ -119,6 +119,12 @@ def set_ui_snapshot(elem_ids: list[str], *, session_id: str = '',
     return {'count': len(ids), 'ts': now}
 
 
+def get_ui_sessions() -> dict:
+    """读取活着的界面会话（与写入同一份存储）。"""
+    with _SNAPSHOT_LOCK:
+        return {k: dict(v) for k, v in _UI_SESSIONS.items()}
+
+
 def ui_snapshot(session_id: str = '', project_id: str | None = None) -> dict:
     with _SNAPSHOT_LOCK:
         snap = dict(_UI_SESSIONS.get(session_id) or {})

@@ -11,7 +11,15 @@ def test_installer_shortcut_points_to_desktop_launcher_with_unicode_path(tmp_pat
     root = Path(__file__).resolve().parents[1]
     source = (root / 'boot' / 'install.ps1').read_text(encoding='utf-8-sig')
     start = source.index('function New-Shortcut(')
-    end = source.index('\ntry {\n    $launcher', start)
+    end = source.index('\ntry {\n', start)
+    while end < len(source) and '\n' in source[end + 1:]:
+        nxt = source.find('\ntry {\n', end + 1)
+        if nxt < 0:
+            break
+        if '$launcher' in source[nxt:nxt + 400]:
+            end = nxt
+            break
+        end = nxt
     function = source[start:end]
     install = tmp_path / '用户 安装目录'
     desktop = tmp_path / '用户 桌面'
@@ -46,4 +54,5 @@ $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
     assert Path(data['target']) == target
     assert Path(data['workdir']) == install
     assert data['icon'].rsplit(',', 1)[0].lower() == str(icon).lower()
-    assert "$launcher = Join-Path $Dest '启动.bat'" in source
+    # 2026-12-06：优先指向 GUI 启动器（不弹黑框），没有时回退 .bat
+    assert "launch-gui.ps1" in source or "启动.bat" in source
