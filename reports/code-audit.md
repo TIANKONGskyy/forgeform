@@ -1,0 +1,231 @@
+# 铸想代码体检（207 个 .py）
+
+## 顶层函数/类，全仓无引用（53）
+
+- app.py:143 monitor_html
+- backend\agent_ui\actions.py:110 library_list
+- backend\agent_ui\actions.py:126 menu_close
+- backend\agent_ui\actions.py:132 library_select
+- backend\agent_ui\actions.py:138 chat_send
+- backend\agent_ui\actions.py:166 library_upload
+- backend\agent_ui\actions.py:195 chat_new
+- backend\assets.py:176 register_many
+- backend\backends\recommend.py:322 list_mesh_choices
+- backend\bambu_print.py:104 printer_list_html
+- backend\bambu_print.py:123 printer_status
+- backend\bambu_print.py:158 print_file
+- backend\bambu_print.py:178 upload_file
+- backend\bambu_print.py:189 printer_choices
+- backend\bambu_print.py:283 bambu_studio_available
+- backend\bambu_print.py:288 quick_config_printer
+- backend\bambu_print.py:70 save_printer
+- backend\bambu_print.py:94 remove_printer
+- backend\batch_queue.py:16 BatchQueue
+- backend\conversation.py:137 Phase
+- backend\describer.py:1794 strata_switch
+- backend\describer.py:2074 describe_image
+- backend\describer.py:2097 describe_image_with_style
+- backend\describer.py:2115 describe_3d_model
+- backend\describer.py:2150 generate_3d_progress_response
+- backend\describer.py:71 llm_info
+- backend\file_library.py:121 render_file_library
+- backend\file_library.py:236 group_cover_candidates
+- backend\firstrun.py:437 heal_defaults
+- backend\gpu_guard.py:110 busy_message
+- backend\gpu_guard.py:94 exclusive
+- backend\identity_guard.py:177 ask_user_message
+- backend\mirrors.py:117 apply_git_proxy_to_env
+- backend\monitor.py:236 get_monitor
+- backend\plan_schema.py:65 schema_for
+- backend\preprocess.py:190 prepare_inplace
+- backend\prompt_enhance.py:192 enhance_with_fallback
+- backend\prompt_enhance.py:210 extract_size_mm
+- backend\repair.py:133 run_auto_repair
+- backend\secrets.py:201 has_secret
+- backend\shape_brief.py:231 count_check
+- backend\shape_brief.py:351 geometry_report
+- backend\startup.py:731 run_startup_check
+- backend\stl_convert.py:8 glb_to_stl
+- backend\timings.py:102 stage_for_stl
+- backend\timings.py:107 progress_line
+- backend\video_utils.py:36 get_video_info
+- backend\video_utils.py:8 extract_middle_frame
+- backend\view_classifier.py:68 assign_views
+- tools\backends\__init__.py:44 weights_dir
+- tools\backends\motion\bvh_lib.py:226 swing_twist
+- tools\bootstrap.py:165 shortcut_exists
+- tools\make_promo_film.py:289 concat_xfade
+
+## 空实现（pass / 直接 return）（52）
+
+- app.py:729 arm_heartbeat
+- backend\agent.py:433 prompt_style
+- backend\agent.py:694 tuned_url
+- backend\agent_ui\actions.py:120 menu_open
+- backend\agent_ui\dispatch.py:75 actions
+- backend\agent_ui\dispatch.py:90 opened_menus
+- backend\agent_ui\instance.py:36 identity
+- backend\agent_ui\registry.py:31 UnknownAction
+- backend\agent_ui\registry.py:35 InvalidArgs
+- backend\assets.py:193 get
+- backend\backends\quant.py:204 summary
+- backend\backends\recommend.py:239 list_llm_choices
+- backend\cloud.py:58 CloudError
+- backend\cultural_lab.py:15 rounded
+- backend\describer.py:1138 describe_unknown_subject
+- backend\firstrun.py:420 model_ready
+- backend\gpu_guard.py:88 hold
+- backend\gpu_state.py:25 strata_alive
+- backend\gpu_state.py:39 is_generating
+- backend\gpu_state.py:44 is_chatting
+- backend\mesh_optimizer.py:851 preset_fast
+- backend\mesh_optimizer.py:863 preset_standard
+- backend\mesh_optimizer.py:876 preset_high_quality
+- backend\mesh_optimizer.py:890 preset_print_ready
+- backend\mirrors.py:105 git_config_hint
+- backend\model_policy.py:56 available
+- backend\monitor.py:232 get_stats
+- backend\netcheck.py:180 pick_pypi
+- backend\netcheck.py:184 pick_github
+- backend\netcheck.py:188 pick_hf
+- backend\phase_machine.py:51 is_valid
+- backend\phase_machine.py:67 next_after_3d
+- backend\phase_machine.py:71 buttons_visible_phase
+- backend\plugins\spec.py:208 resolve
+- backend\ports.py:51 norm_root
+- backend\progress_tracker.py:213 get_progress_html
+- backend\project_manager.py:9 now_folder_name
+- backend\reproducible.py:31 enabled
+- backend\resource_policy.py:43 allow_shared_stop
+- backend\secrets.py:164 backend_name
+- backend\secrets.py:169 is_weak
+- backend\timings.py:67 samples
+- backend\timings.py:71 is_local
+- backend\timings.py:75 label
+- backend\torch_install.py:38 cuda_tag
+- backend\ui_contract.py:29 ui_count
+- backend\ui_contract.py:33 expected_len
+- backend\viewer_compat.py:10 webgl_bundle
+- tools\backends\motion\11_build.py:24 fpath
+- tools\batch_figurines.py:133 item_dir
+- tools\print_spec.py:58 fmt
+- tools\test_basic.py:101 sh
+
+## 未使用的 import（221）
+
+- app.py:1775 _Middleware
+- app.py:23 bambu_print
+- app.py:4 re
+- backend\agent.py:21 annotations
+- backend\agent_ui\actions.py:10 annotations
+- backend\agent_ui\auth.py:14 annotations
+- backend\agent_ui\auth.py:20 BaseHTTPMiddleware
+- backend\agent_ui\auth.py:21 JSONResponse
+- backend\agent_ui\auth.py:23 _port
+- backend\agent_ui\choices.py:10 annotations
+- backend\agent_ui\choices.py:14 REGIONS
+- backend\agent_ui\dispatch.py:10 annotations
+- backend\agent_ui\dispatch.py:16 Path
+- backend\agent_ui\dispatch.py:21 ROOT
+- backend\agent_ui\events.py:7 annotations
+- backend\agent_ui\instance.py:11 annotations
+- backend\agent_ui\registry.py:10 annotations
+- backend\agent_ui\registry.py:12 json
+- backend\agent_ui\registry.py:13 threading
+- backend\agent_ui\registry.py:14 time
+- backend\agent_ui\ui_queue.py:2 annotations
+- backend\agent_ui\visible_assets.py:2 annotations
+- backend\asset_clipboard.py:2 annotations
+- backend\asset_ops.py:16 annotations
+- backend\asset_ops.py:18 time
+- backend\asset_ui.py:13 annotations
+- backend\assets.py:23 annotations
+- backend\backends\__init__.py:16 annotations
+- backend\backends\detect.py:13 annotations
+- backend\backends\direct.py:28 annotations
+- backend\backends\direct.py:38 MODE_DIRECT
+- backend\backends\hybrid.py:18 annotations
+- backend\backends\hybrid.py:22 MODE_HYBRID
+- backend\backends\mesh_worker.py:2 annotations
+- backend\backends\quant.py:18 annotations
+- backend\backends\quant.py:20 os
+- backend\backends\recommend.py:13 annotations
+- backend\backends\triposr_mc_patch.py:12 numpy
+- backend\bambu_print.py:13 re
+- backend\bambu_print.py:16 time
+- backend\capability_router.py:19 annotations
+- backend\capability_ui.py:17 annotations
+- backend\capability_ui.py:22 traceback
+- backend\capability_ui.py:296 env
+- backend\cloud.py:46 annotations
+- backend\cloud.py:51 os
+- backend\config_heal.py:16 annotations
+- backend\conversation.py:2 base64
+- backend\conversation.py:2 shutil
+- backend\cultural_lab.py:2 annotations
+- backend\cultural_lab.py:3 tempfile
+- backend\describer.py:8 threading
+- backend\diagnostic_client.py:2 annotations
+- backend\diagnostic_summary.py:6 annotations
+- backend\downloader.py:32 annotations
+- backend\downloader.py:39 shutil
+- backend\env.py:24 annotations
+- backend\file_library.py:3 os
+- backend\firstrun.py:28 annotations
+- backend\firstrun.py:31 shutil
+
+## 超长函数（>200 行）（7）
+
+- app.py:881 build (550 行)
+- backend\backends\recommend.py:337 build_profiles (309 行)
+- backend\studio.py:1644 make_server (225 行)
+- tools\selftest_all.py:42 main (239 行)
+- tools\verify.py:374 check_agent_layer (453 行)
+- ui\layout.py:23 build_layout (298 行)
+- ui\sidebar.py:19 build_sidebar (212 行)
+
+## 标记 TODO/FIXME（12）
+
+- backend\conversation.py: 1
+- backend\backends\direct.py: 1
+- tools\audit_code.py: 10
+
+## 超大文件（>1500 行）
+
+- app.py: 2153 行
+- backend\comfy_client.py: 1747 行
+- backend\conversation.py: 2210 行
+- backend\describer.py: 2207 行
+- backend\pipeline.py: 1899 行
+- backend\studio.py: 1869 行
+- tools\backends\rig\auto_rig.py: 1696 行
+
+## 同名定义出现 ≥3 次（疑似复制粘贴）
+
+- build: 3 处
+- plan: 3 处
+- register: 3 处
+- _fmt_size: 3 处
+- describe: 4 处
+- choices: 3 处
+- render: 4 处
+- _cfg: 5 处
+- status: 8 处
+- _port_open: 3 处
+- run: 5 处
+- summary: 3 处
+- main: 69 处
+- apply: 3 处
+- _get: 5 处
+- start: 3 处
+- report: 3 处
+- resolve: 4 处
+- pick: 3 处
+- _run: 3 处
+- install: 5 处
+- check: 5 处
+- say: 3 处
+- run_one: 3 处
+- _sh: 3 处
+- rec: 4 处
+- fetch: 3 处
