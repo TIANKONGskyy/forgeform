@@ -176,7 +176,20 @@ Say ''
 Say '[3/5] 查询最新版本' 'White'
 $enginePath = Join-Path $Root 'ff_boot.py'
 if (-not (Test-Path $enginePath)) { $enginePath = Join-Path $Root 'boot\ff_boot.py' }
-$tag = (& $script:PyExe $enginePath tag 2>$null)
+# 2026-12-06：引擎把 traceback 写到 stderr 时，PS 会当成终止性错误把安装打断。
+$tag = $null
+$ffPrevEAP = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try { $tag = (& $script:PyExe $enginePath tag 2>$null) } catch { $tag = $null }
+$ErrorActionPreference = $ffPrevEAP
+if ($tag) { $tag = ([string]($tag | Select-Object -First 1)).Trim() }
+if (-not $tag) {
+    try {
+        $api = 'https://api.github.com/repos/TIANKONGskyy/forgeform/releases/latest'
+        $rel = Invoke-RestMethod -Uri ($mirrorOk + $api) -UseBasicParsing -TimeoutSec 12 -Headers @{'User-Agent'='ForgeForm-Setup'}
+        if ($rel.tag_name) { $tag = $rel.tag_name }
+    } catch { }
+}
 if (-not $tag) { Bad "无法通过 GitHub 或加速源查询最新版本，请检查网络后重试"; exit 1 } else { Ok "最新版本：$tag" }
 
 # ---------------------------------------------------------------- 4. 下载 + 解压
