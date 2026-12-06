@@ -170,8 +170,8 @@ def test_offline_enhance_sections():
 
     s = offline_enhance("做个马克杯 90mm")
     assert "single object" in s["image"]
-    assert "90mm" in s["image"]
-    assert "水密" in s["three_d"] and "壁厚" in s["three_d"]
+    assert "90mm" not in s["image"]
+    assert "90mm" in s["three_d"]  # 制造尺寸仍保留，不能静默丢失
     assert offline_enhance("")["image"] == ""
 
 

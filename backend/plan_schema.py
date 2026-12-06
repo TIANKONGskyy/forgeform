@@ -26,10 +26,14 @@ ACTION_NAMES: Final[tuple[str, ...]] = (
     "answer",            # 只回话，不动工作流
     "set_param",         # 改参数（尺寸/颜色/材质…）
     "set_requirement",   # 写入/更新需求
+    "generate_image",    # 生成图片
+    "enhance_image",     # 高清重绘
     "modify_image",      # 改图（重绘/调色）
     "generate_3d",       # 建模
     "export_stl",        # 导出 STL
     "open_bambu",        # 打开 Bambu Studio
+    "new_conversation",  # 新建对话
+    "switch_conversation",  # 切换历史对话
 )
 
 PLAN_SCHEMA: Final[dict] = {

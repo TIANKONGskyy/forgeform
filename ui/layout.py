@@ -28,6 +28,12 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
     with gr.Blocks(title="铸想 ForgeForm", css=css,
                    theme=theme, js=js) as app:
         state = gr.State(initial)
+        # Only DOM observations enter this channel; no Agent credential is sent to the page.
+        agent_ui_snapshot = gr.Textbox(value="", elem_id="ff_ui_snapshot", show_label=False, container=False)
+        agent_ui_events = gr.HTML("", elem_id="ff_ui_events")
+        agent_ui_command = gr.HTML("", elem_id="ff_ui_command")
+        agent_ui_cursor = gr.State(0)
+        agent_ui_timer = gr.Timer(value=2, active=True)
 
         # ── 顶部导航条 ──────────────────────────────────
         with gr.Row(elem_classes="navbar"):
@@ -66,10 +72,10 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
             # 左侧作品入口：展开后浏览和管理所有产物。
             with gr.Column(scale=2, min_width=236, elem_classes="asset-col"):
                 with gr.Accordion("作品库", open=False, elem_id="asset_drawer"):
-                    gr.HTML('<div class="library-heading"><h2>你的作品</h2><p>浏览生成的图片和 3D 模型，选择后可以预览或管理。</p></div>')
+                    gr.HTML('<div class="library-heading"><h2>你的作品</h2></div>')
                     _library_images, _library_models = asset_ui.visual_assets()
                     with gr.Tab("图片"):
-                        asset_gallery = gr.Gallery(value=_library_images, label="图片作品", columns=4,
+                        asset_gallery = gr.Gallery(value=_library_images, label="图片作品", show_label=False, columns=4,
                                                    height=280, object_fit="cover", elem_id="asset_gallery")
                     with gr.Tab("3D 模型"):
                         model_page = gr.State(0)
@@ -100,7 +106,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     asset_model_preview = gr.Model3D(label="模型预览", visible=False, height=240,
                                                      elem_id="asset_model_preview")
                     with gr.Group(elem_classes="asset-tools"):
-                        gr.Markdown("选择产物后，可复制文件、引用或修改。", elem_classes="asset-help")
                         asset_path = gr.Textbox(label="产物路径", interactive=False, visible=True,
                                                 elem_id="asset_path", value="")
                         asset_copy_file = gr.Button("复制文件 · Ctrl+Shift+C", size="sm", elem_id="asset_copy_file")
@@ -120,9 +125,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                 asset_delete_no = gr.Button("取消", size="sm")
                     asset_msg = gr.Markdown("", elem_id="asset_msg")
             with gr.Column(scale=7, min_width=300, elem_classes="chat-col"):
-                gr.HTML('<div class="creation-heading slim"><div>'
-                        '<h1>创作空间</h1>'
-                        '<p>需求 → 出图 → 选图 → 建模 → 导出，下面的流程轨会告诉你现在该做什么。</p></div></div>')
                 # 首屏环境提示（缺模型/缺 ComfyUI 时把"该跑哪条命令"直接写在页面上）
                 try:
                     from backend import setup_hint as _setup_hint
@@ -141,7 +143,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 progress = gr.HTML(_rail_init, elem_id="progress_ring")
 
                 hero = gr.HTML("", visible=False, elem_classes="hero-block")
-                gr.HTML('<div class="conversation-heading"><div><span class="live-dot"></span><strong>创作对话</strong><small>说说你想做什么</small></div><span>本地工作区</span></div>')
+                gr.HTML('<div class="conversation-heading"><div><span class="live-dot"></span><strong>创作对话</strong></div></div>')
                 chatbot = gr.Chatbot(
                     label="",
                     # 显式声明元组格式：不写的话 Gradio 每启动一次就警告一遍
@@ -163,12 +165,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                      scale=8, min_width=120, elem_id="chat_input",
                                      show_label=False, container=False)
                     send = gr.Button("发送", variant="primary", scale=0, min_width=76, elem_id="send_btn")
-                # 首屏示例：点一下就把需求填进输入框（不直接发送，用户还能改）
-                with gr.Row(elem_classes="example-chips", elem_id="example_chips"):
-                    gr.HTML('<span class="chips-label">试试</span>')
-                    ex_chip_1 = gr.Button("不锈钢书签 · 镂空花纹", size="sm", elem_classes="chip")
-                    ex_chip_2 = gr.Button("小夜灯 · 摩擦壳", size="sm", elem_classes="chip")
-                    ex_chip_3 = gr.Button("手机支架 · 可折叠", size="sm", elem_classes="chip")
                 # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
                 with gr.Row(elem_classes="action-bar"):
                     btn_gen = gr.Button("生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")

@@ -658,8 +658,8 @@ def check_agent_layer() -> None:
     ck("no_unconditional_lay_down", "if lay_down:" in src_mo
        and "LAY_DOWN_FOR_PRINT" in src_mo,
        "原来无条件绕 X 转 90° 把角色模型放倒（切底部还会切到背）")
-    ck("stl_regrounded_after_slice", "Slice+Reground" in src_mo,
-       "切掉底部 2mm 后要落回 Z=0，否则切片软件里悬空")
+    ck("stl_regrounded_after_slice", "[Reground]" in src_mo and "if config.slice_bottom_mm > 0:" in src_mo,
+       "仅明确要求时裁切，并始终将 STL 底面落到 Z=0")
     ck("glb_preview_rotated", "y_up_to_z_up" in (ROOT / "backend" / "render3d.py").read_text(encoding="utf-8"),
        "GLB 预览也要转，否则 4 视角里躺着")
     from backend.comfy_client import ComfyUIClient

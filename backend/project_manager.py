@@ -160,6 +160,7 @@ def load_project(folder_name: str) -> dict:
         "glb_path": _get_file(folder, "glb") if meta.get("has_glb", True) else "",
         "stl_path": _get_file(folder, "stl") if meta.get("has_stl", True) else "",
         "stl_size": meta.get("stl_size", 120),
+        "stl_add_base": meta.get("stl_add_base") if isinstance(meta.get("stl_add_base"), bool) else None,
         "pending_rotate": bool(meta.get("pending_rotate")),
         "ref_upload_pending": bool(meta.get("ref_upload_pending")),   # 建模完待轮转（见 rotate_if_finished）
         "ref_upload": meta.get("ref_upload") or "",           # 用户上传的参考图（→ 生图走 Qwen-Image-2.1 分支）
@@ -190,6 +191,10 @@ def save_project(state: dict):
     meta["user_prompt"] = state.get("user_prompt", "")
     meta["understood"] = state.get("understood", "")
     meta["stl_size"] = state.get("stl_size", 120)
+    if isinstance(state.get("stl_add_base"), bool):
+        meta["stl_add_base"] = state["stl_add_base"]
+    else:
+        meta.pop("stl_add_base", None)
     for key in ("quality", "image_model", "model_3d", "img_stage"):
         if key in state:
             meta[key] = state[key]

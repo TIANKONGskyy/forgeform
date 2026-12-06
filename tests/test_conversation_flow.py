@@ -927,6 +927,35 @@ class TestAgentLayer(unittest.TestCase):
         self.assertEqual(pr('{"understanding":["x"]'), "", "还没写到 reply 时为空")
         self.assertEqual(pr(""), "")
 
+    def test_partial_reply_decodes_unicode_incrementally(self):
+        pr = self.ag.partial_reply
+        self.assertEqual(pr(r'{"reply":"\u4f60\u597d'), '你好')
+        self.assertEqual(pr(r'{"reply":"\u4f'), '')
+        self.assertEqual(pr(r'{"reply":"\ud83d\ude00'), '😀')
+        self.assertEqual(pr(r'{"reply":"\ud83d'), '')
+
+    def test_plan_schema_includes_all_supported_actions(self):
+        from backend.plan_schema import ACTION_NAMES
+        self.assertEqual(set(ACTION_NAMES), set(self.ag.TOOLS))
+
+    def test_stream_retries_when_json_has_no_reply_or_actions(self):
+        ag = self.ag
+        original_stream, original_plan, original_cold = ag._stream_model, ag.plan, ag._cold_start_timeout
+        received = []
+        try:
+            def empty_stream(prompt, **kwargs):
+                received.append(kwargs.get('json_schema'))
+                yield '{"understanding": ["ok"], "reply": "", "actions": []}'
+            ag._stream_model = empty_stream
+            ag._cold_start_timeout = lambda t: t
+            expected = {'reply': '已记录', 'actions': [{'name': 'answer', 'args': {}}]}
+            ag.plan = lambda *args, **kwargs: expected
+            events = list(ag.plan_stream('你好', {'phase': 'empty'}))
+            self.assertIs(received[0], ag.PLAN_SCHEMA)
+            self.assertEqual(events[-1]['plan'], expected)
+        finally:
+            ag._stream_model, ag.plan, ag._cold_start_timeout = original_stream, original_plan, original_cold
+
     def test_plan_stream_yields_progress_then_plan(self):
         import backend.describer as de
         orig = de._stream_once
@@ -1041,9 +1070,9 @@ class TestAgentLayer(unittest.TestCase):
         # compact 仍是 full 的一半以内（规则部分确实省了）
         self.assertLess(len(compact), len(full) * 0.75,
                         f"compact={len(compact)} 应该明显小于 full={len(full)}")
-        # 知识库必须两种模式都有（否则 agent 会失去站点事实）
-        self.assertIn("ZYKT studio 是什么", compact)
-        self.assertIn("ZYKT studio 是什么", full)
+        # Do not inject another machine's obsolete model/hardware claims.
+        self.assertNotIn("125B MoE", compact)
+        self.assertNotIn("125B MoE", full)
         for mark in ("【工作流状态】", "【最近对话】", "【用户这句话】"):
             self.assertIn(mark, compact)
 
@@ -1232,14 +1261,11 @@ class TestAgentLayer(unittest.TestCase):
         p.update(params)
         return {"auto_params": p, "stl_size": p.get("size_mm")}
 
-    def test_ensure_rich_appends_and_uses_pending_values(self):
+    def test_short_reply_does_not_invent_requirements(self):
         st = self._st()
         acts = [{"name": "set_param", "args": {"color": "哑光黑", "size_mm": 120}}]
         out = self.ag._ensure_rich("收到。", st, acts)
-        self.assertGreaterEqual(len(out), self.ag._RICH_MIN)
-        self.assertIn("哑光黑", out)
-        self.assertIn("120mm", out)
-        self.assertNotIn("蓝色", out, "补的参数行必须用本轮即将生效的新值，不能是旧值")
+        self.assertEqual(out, "收到。")
 
     def test_ensure_rich_keeps_long_reply(self):
         st = self._st()

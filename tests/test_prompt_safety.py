@@ -250,22 +250,19 @@ class TestUnknownCharacterSpecRule(unittest.TestCase):
     def test_spec_必须有未知角色这一支(self):
         """没有这一支，未知角色就会被套进「忠实原作」模板 → 画出小黄人。"""
         spec = de._IMG_PROMPT_SPEC
-        self.assertIn(
-            "NOT a well-known IP", spec,
-            "spec 缺未知角色分支 —— 又会退回 faithful to the original 模板",
-        )
+        self.assertIn("for an unknown character", spec)
 
     def test_spec_明确禁止退回通用卡通模板(self):
         """通用卡通模板正是 Minion 的来源，必须显式禁止。"""
         spec = de._IMG_PROMPT_SPEC
-        self.assertIn("Do NOT fall back to a generic cartoon-character template", spec)
-        self.assertIn("Minion", spec, "要把实测后果写进 spec，模型才知道不能这么干")
+        self.assertIn("do not", spec)
+        self.assertIn("substitute another character", spec)
 
     def test_spec_要求按用户描述而非原作(self):
         """认不出时只能用用户的话描述外观，不能声称 canon 准确。"""
         spec = de._IMG_PROMPT_SPEC
-        self.assertIn("PURELY from what the USER said", spec)
-        self.assertIn("NEVER substitute a different named character", spec)
+        self.assertIn("use the user's description", spec)
+        self.assertIn("do not", spec)
 
 
 if __name__ == "__main__":

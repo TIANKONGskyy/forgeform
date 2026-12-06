@@ -180,6 +180,8 @@ body[data-ff-theme="light"] .pipe-step { color:var(--ff-text-2)!important; opaci
 @media(max-width:1000px){.main-wrap>.asset-col{order:0!important}.main-wrap>.chat-col{order:1!important}.main-wrap>.side-col{order:2!important}}
 
 /* Keep top actions legible even when the history selector grows. */
+.gradio-container .navbar{position:relative!important;z-index:30!important;overflow:visible!important}
+#history_dd{position:relative!important;z-index:31!important;overflow:visible!important}
 #history_delete{min-width:92px!important;flex:0 0 auto!important;white-space:nowrap!important;word-break:keep-all!important}
 #new_project_top{min-width:112px!important;flex:0 0 auto!important;white-space:nowrap!important}
 @media(max-width:700px){#history_delete,#new_project_top{min-width:84px!important;font-size:12px!important}}
@@ -241,6 +243,8 @@ body[data-ff-theme="dark"] .gradio-container #asset_drawer{--body-text-color:#e9
 /* Keep the composer visible on typical laptop screens. */
 body[data-ff-view="workspace"] .gradio-container #chatbox{height:clamp(240px,34vh,420px)!important;min-height:240px!important}
 body[data-ff-view="workspace"] .gradio-container .creation-heading{padding:16px 22px!important;margin-bottom:12px!important}
+body[data-ff-view="workspace"] .gradio-container .main-wrap{max-width:1440px!important;width:100%!important}
+@media(max-height:850px){body[data-ff-view="workspace"] .gradio-container #chatbox{height:clamp(190px,26vh,260px)!important;min-height:190px!important}}
 
 /* Simplify controls while preserving legibility at every menu depth. */
 .gradio-container :is(.workspace-menu,.reference-panel,.generation-settings,.advanced-tools,#workspace_details,#asset_drawer) :is(button,select,input,textarea){transition:background-color .16s ease,border-color .16s ease,color .16s ease!important;box-shadow:none!important}
@@ -249,6 +253,11 @@ body[data-ff-view="workspace"] .gradio-container .creation-heading{padding:16px 
 .gradio-container :is(.workspace-menu,.reference-panel,.generation-settings,.advanced-tools,#workspace_details) :is(.label-wrap,label,.info){opacity:1!important}
 .gradio-container #asset_drawer :is(button,.tab-nav button){border-radius:10px!important;min-height:38px!important}
 .gradio-container #asset_gallery img{object-fit:contain!important}
+/* Keep single thumbnails from stretching to the entire gallery width. */
+body[data-ff-view="assets"] .gradio-container .main-wrap{max-width:none!important;width:100%!important}
+body[data-ff-view="assets"] .gradio-container #asset_gallery{height:auto!important;min-height:320px!important;max-height:none!important}
+body[data-ff-view="assets"] #asset_gallery .grid-container{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))!important;align-content:start!important}
+body[data-ff-view="assets"] #asset_gallery .thumbnail-item{aspect-ratio:1 / 1!important;max-height:240px!important}
 @media(prefers-reduced-motion:reduce){.gradio-container :is(.workspace-menu,.reference-panel,.generation-settings,.advanced-tools,#workspace_details,#asset_drawer) :is(button,select,input,textarea){transition:none!important}}
 
 /* Creative-space model selectors remain native Gradio controls; emphasize the circular opener and contrast. */
@@ -258,3 +267,4 @@ body[data-ff-view="workspace"] .gradio-container .creation-heading{padding:16px 
 .gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) :is(ul.options,[role=listbox]){background:var(--ff-panel)!important;color:var(--ff-text)!important;border:1px solid var(--ff-line)!important;border-radius:16px!important;box-shadow:0 12px 34px #0003!important;padding:6px!important}
 .gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) [role=option]{color:var(--ff-text)!important;background:transparent!important;line-height:1.5!important;min-height:40px!important;border-radius:10px!important}
 .gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) [role=option]:hover{background:var(--ff-panel-2)!important}
+#ff_ui_snapshot,#ff_ui_events,#ff_ui_command{position:fixed!important;width:1px!important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)!important;pointer-events:none!important;opacity:0!important}

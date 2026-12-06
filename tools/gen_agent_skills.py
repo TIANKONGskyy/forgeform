@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 from backend.agent_ui import actions as _actions  # noqa: F401  注册动作
 from backend.agent_ui.dispatch import actions as list_actions
 from backend.agent_ui.registry import REGIONS
+from backend.agent_ui.choices import _CHOICE_OF
 
 OUT = ROOT / "agent"
 
@@ -64,14 +65,15 @@ def tools_payload() -> dict:
                        "required": ["choice"]},
         "ui": {"elem_id": "", "highlight": True},
     })
+    tools = [tools[0]]
     return {"schema_version": 1, "generated_from": "backend/agent_ui/registry.py",
             "protocol": {"mode": "choice",
                          "list": "/agent/choices",
                          "do": "/agent/choose",
                          "state": "/agent/state",
                          "human_actions": "/agent/activity?actor=human"},
-            "endpoint": {"state": "/agent/state", "act": "/agent/act",
-                         "menu": "/agent/menu", "events": "/agent/events",
+            "endpoint": {"state": "/agent/state", "choices": "/agent/choices",
+                         "choose": "/agent/choose", "events": "/agent/events",
                          "tutorial": "/agent/tutorial"},
             "tools": tools}
 
@@ -84,10 +86,11 @@ def skill_markdown(region_id: str) -> str:
     rows_list = []
     for a in acts:
         if a.requires_open:
-            hint = '需先 POST /agent/menu {"region": "' + a.requires_open[0] + '", "open": true}'
+            hint = '先选择展开菜单：' + a.requires_open[0]
         else:
             hint = "\u2014"
-        rows_list.append("| `" + a.id + "` | " + a.label + " | "
+        choice = _CHOICE_OF.get(a.id, ("未接入",))[0]
+        rows_list.append("| `" + choice + "` | " + a.label + " | "
                          + (", ".join(s.name for s in a.args) or "\u2014") + " | " + hint + " |")
     rows = "\n".join(rows_list)
     return f"""---
@@ -103,10 +106,9 @@ description: 铸想 ForgeForm 的「{region.label}」区域能力：{", ".join(a
 
 ## 先看状态
 ```
-GET /agent/state
+GET /agent/choices
 ```
-- `project.phase` 决定哪些按钮可见；`regions.{region_id}` 给出本区域动作与 `visible`。
-- 只有 `visible: true` 的动作才能调；否则会 403。
+- 以当前实例返回的选项和可用状态为准；没有可用回执时不要执行。
 
 ## 动作
 | 动作 | 界面按钮 | 参数 | 前置 |
@@ -115,11 +117,11 @@ GET /agent/state
 
 ## 调用
 ```
-POST /agent/act
-{{"action": "<动作 id>", "args": {{...}}}}
+POST /agent/choose
+{{"choice": "<当前可用选项 id>", "payload": {{...}}}}
 ```
 成功返回 `{{"ok": true, "result": {{"output": ...}}}}`；
-`409 menu_closed` → 先 `POST /agent/menu {{"region": "{region_id}", "open": true}}` 再重试；
+`409 menu_closed` → 先选择并确认展开相应菜单，再读取选项；
 `403` → 当前阶段这个按钮不可用，先完成前置步骤（看 `project.phase`）。
 
 ## 验证
@@ -134,14 +136,14 @@ def tutorial_markdown(action_id: str) -> str:
     steps = []
     n = 1
     for need in a.requires_open:
-        steps.append(f"{n}. 展开菜单：`POST /agent/menu {{\"region\": \"{need}\", \"open\": true}}`"
-                     f"（界面上对应区域会展开/高亮）")
+        steps.append(f"{n}. 从当前选项选择展开菜单 {need}，等待界面确认。")
         n += 1
     arg_hint = ""
     if a.args:
         arg_hint = "，" + "，".join(
             f"`{s.name}`={'/'.join(s.choices) if s.choices else s.type}" for s in a.args)
-    steps.append(f"{n}. 执行：`POST /agent/act {{\"action\": \"{action_id}\", \"args\": {{...}}}}`{arg_hint}")
+    choice = _CHOICE_OF.get(action_id, ("未接入",))[0]
+    steps.append(f"{n}. 读取当前选项，若 `{choice}` 可用则选择它{arg_hint}。")
     n += 1
     steps.append(f"{n}. 看结果：返回的 `output` 里找产物路径；界面上按钮 `{a.elem_id}` 会高亮，"
                  f"顶部浮层显示「{a.label}」进度")
@@ -155,7 +157,7 @@ def tutorial_markdown(action_id: str) -> str:
 ```
 GET /agent/state
 ```
-确认 `regions.{a.region}` 里这个动作 `visible: true`（不同 phase 按钮可见性不同）。
+读取 `/agent/choices`，确认目标选项当前可用。
 
 ## 步骤
 {chr(10).join(steps)}
@@ -164,7 +166,7 @@ GET /agent/state
 | 返回 | 含义 | 处理 |
 |---|---|---|
 | 404 | 动作不在注册表 | 只能调 `/agent/state` 列出的动作 |
-| 409 menu_closed | 二级菜单没展开 | 先 `POST /agent/menu` |
+| 409 menu_closed | 二级菜单没展开 | 先选择展开菜单并等待确认 |
 | 422 | 参数不合 schema | 按 `agent/tools.json` 的类型/枚举改 |
 | 403 | 当前阶段按钮不可见 | 先完成前置步骤（看 phase） |
 | 500 | 执行出错 | 看 `logs/agent-ops.jsonl` 的 error 字段 |

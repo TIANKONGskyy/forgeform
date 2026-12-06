@@ -7,6 +7,18 @@ from unittest.mock import patch
 from backend import project_manager as pm
 
 
+def test_history_labels_keep_stable_project_values():
+    with tempfile.TemporaryDirectory() as temp, patch.object(pm, 'PROJECTS_DIR', Path(temp)), patch('threading.Thread.start'):
+        app = importlib.import_module('app')
+        projects = [{'folder': '2026-12-05_100000', 'user_prompt': '蓝色马克杯', 'phase': 'confirm'},
+                    {'folder': '2026-12-05_100001', 'user_prompt': '', 'phase': 'empty'}]
+        with patch.object(app.pm, 'list_projects', return_value=projects):
+            update = app.refresh_history({'folder': '2026-12-05_100000'})
+        assert update['value'] == '2026-12-05_100000'
+        assert update['choices'][0] == ('蓝色马克杯 · 2026-12-05_100000', '2026-12-05_100000')
+        assert update['choices'][1][0].startswith('新对话')
+
+
 def test_pending_message_is_visible_without_being_persisted():
     with tempfile.TemporaryDirectory() as temp, patch.object(pm, 'PROJECTS_DIR', Path(temp)), patch('threading.Thread.start'):
         app = importlib.import_module('app')
@@ -41,8 +53,7 @@ def test_agent_exception_does_not_replay_through_fallback():
             yield
         with patch.object(app, 'refresh_history', return_value={}), patch.object(app, 'agent_enabled', return_value=True), \
              patch.object(app.agent, 'is_ready', return_value=True), \
-             patch.object(app.conv, 'current_project', state), \
-             patch.object(app.conv, 'handle_agent_turn_stream', side_effect=broken), \
+             patch.object(app.ConversationManager, 'handle_agent_turn_stream', side_effect=broken), \
              patch.object(app.ic, 'classify') as fallback:
             rows = list(app.on_submit('生成笔筒', state))
         fallback.assert_not_called()

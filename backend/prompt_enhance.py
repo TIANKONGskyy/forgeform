@@ -130,16 +130,50 @@ def offline_enhance(prompt: str) -> dict:
     if not p:
         return {"image": "", "three_d": "", "negative": ""}
 
-    size = extract_size_mm(p)
-    size_hint = f"，成品最大尺寸约 {size:.0f}mm" if size else ""
     anat = anatomy_clause(p)
     anat_zh = f"，{anat}" if anat else ""
-
-    image = (f"{p}，single object{anat_zh}，纯白背景，柔和均匀光照，居中构图，"
-             f"无文字无水印，产品摄影风格{size_hint}")
-    three = (f"{p}。建模要求：单一实体、封闭水密、壁厚不小于 2mm、"
-             f"底面平整可直接打印{size_hint}；不要细小镂空和悬空结构")
+    visual = visual_reference_prompt(p)
+    subjects = "完整主体" if requests_multiple_subjects(p) else "single object"
+    image = f"{visual}，{subjects}{anat_zh}，纯白背景，主体居中完整"
+    # Geometry and manufacturing requirements remain available separately;
+    # never assert invented thickness or a base.
+    three = p
     return {"image": image, "three_d": three, "negative": negative_for(p)}
+
+
+def visual_reference_prompt(text: str) -> str:
+    """Remove absolute print settings, without changing the saved requirement.
+
+    Counts, relative proportions, visible colours and explicitly described
+    appearance remain in the prompt. Exact dimensions stay in project state
+    for export; a diffusion model cannot enforce real-world millimetres.
+    """
+    original = str(text or '').strip()
+    if not original:
+        return ''
+    # A dimension explicitly requested as visible lettering is part of the
+    # subject, not a manufacturing setting. Keep the instruction intact.
+    if re.search(r'(?:写着|写上|刻着|刻上|印着|印上|文字|标注|\b(?:text|label|lettering|engrave|write)\b)', original, re.I):
+        return original
+    out = original
+    unit = r'(?:毫米|厘米|mm|cm)(?![A-Za-z])'
+    num = r'\d+(?:\.\d+)?'
+    # Print-process clauses are not visual material instructions.
+    out = re.sub(r'(?:使用|采用|用)\s*(?:PLA|PETG|ABS|ASA|尼龙|树脂)\s*(?:材料)?\s*(?:进行)?(?:3D)?打印', '', out, flags=re.I)
+    out = re.sub(r'(?:打印材料|打印材质)\s*[:：为]?\s*(?:PLA|PETG|ABS|ASA|尼龙|树脂)', '', out, flags=re.I)
+    out = re.sub(r'(?:打印温度|喷嘴温度|热床温度|层高|填充率|填充密度)\s*[:：为]?\s*\d+(?:\.\d+)?\s*(?:毫米|mm|°[CF]?|摄氏度|%|％)?', '', out, flags=re.I)
+    out = re.sub(r'\bprint(?:ing)?\s+material\s*[:=]?\s*(?:PLA|PETG|ABS|ASA|nylon|resin)\b', '', out, flags=re.I)
+    out = re.sub(r'\b(?:print(?:ing)?\s+(?:temperature|speed)|layer\s+height|infill(?:\s+density)?)\s*[:=]?\s*\d+(?:\.\d+)?\s*(?:mm|°[CF]?|%)?', '', out, flags=re.I)
+    # A 3-axis physical size conveys no directly enforceable pixel size. Keep
+    # explicit ratios such as "twice as tall" and structural counts untouched.
+    out = re.sub(rf'{num}\s*(?:[×xX*]\s*{num}\s*){{1,2}}{unit}', '', out, flags=re.I)
+    out = re.sub(rf'(?:成品(?:最大)?尺寸|打印尺寸|总尺寸|整体尺寸|直径|半径|高度|宽度|长度|尺寸)\s*(?:约|为|是|[:：])?\s*{num}\s*{unit}', '', out, flags=re.I)
+    out = re.sub(rf'\b(?:diameter|radius|height|width|length|size)\s*(?:of|is|:)?\s*{num}\s*{unit}', '', out, flags=re.I)
+    out = re.sub(rf'{num}\s*{unit}\s*(?:tall|wide|high|long)\b', '', out, flags=re.I)
+    out = re.sub(rf'(?<![A-Za-z0-9]){num}\s*{unit}', '', out, flags=re.I)
+    out = re.sub(r'\s*([，,。；;])\s*(?:[，,。；;]\s*)+', r'\1 ', out)
+    out = re.sub(r'\s{2,}', ' ', out).strip(' ，,。；;')
+    return out or original
 
 
 def enhance_with_fallback(prompt: str, llm_fn=None) -> tuple[dict, str]:
@@ -283,6 +317,15 @@ def recognizable_structure(text: str) -> str:  # noqa: F811
     t = text or ""
     if re.search(r"\u732b|cat", t, re.I) and "cat ears" not in out:
         out = ("cat ears, " + out).strip(", ")
-    if re.search(r"\u4e0d\u8981\u5c3e\u5df4|\u65e0\u5c3e|no tail", t, re.I):
-        out = ", ".join(x for x in out.split(",") if "tail" not in x.lower())
+    exclusions = (
+        (r'(?:不要|没有|无|去掉|不带)\s*(?:尾巴|尾)|(?:no|without)\s+(?:a\s+)?tail', r'tail'),
+        (r'(?:不要|没有|无|去掉|不带)\s*(?:把手|手柄|杯柄)|(?:no|without)\s+(?:a\s+)?handle', r'handle'),
+        (r'(?:不要|没有|无|去掉|不带)\s*(?:底座|底板)|(?:no|without)\s+(?:a\s+)?base', r'base'),
+        (r'(?:不要|没有|无|去掉|不带)\s*(?:翅膀|翅)|(?:no|without)\s+(?:a\s+)?wings?', r'wing'),
+        (r'(?:不要|没有|无|去掉|不带)\s*(?:腿|四肢|脚)|(?:no|without)\s+(?:any\s+)?legs?', r'legs?|paws?|feet'),
+        (r'(?:不要|没有|无|去掉|不带)\s*(?:耳朵|耳)|(?:no|without)\s+(?:any\s+)?ears?', r'ears?'),
+    )
+    for expression, feature in exclusions:
+        if re.search(expression, t, re.I):
+            out = ', '.join(x.strip() for x in out.split(',') if not re.search(feature, x, re.I))
     return out

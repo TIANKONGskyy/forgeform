@@ -394,6 +394,11 @@ class Pipeline:
 
         from .stages.base import StageResult
 
+        # Physical print sizes/settings stay in project state and export, not
+        # as unverifiable pixel-level conditions for the image model.
+        from .prompt_enhance import visual_reference_prompt
+        prompt = visual_reference_prompt(prompt)
+
         # ★ 2026-11-15：模型配置里写了 cloud 就走云端（本地没装权重也能出图）。
         #   形状与本地 StageResult 保持一致，上层代码不用改。
         img_models = (self.config.get("models") or {}).get("image") or {}
@@ -462,6 +467,7 @@ class Pipeline:
         try:
             from .describer import _ensure_clean_background, _strip_negations
             from .prompt_enhance import requests_multiple_subjects
+            prompt = visual_reference_prompt(prompt)
             _before = prompt
             if not reference_image:
                 prompt = _strip_negations(prompt, force_single=not requests_multiple_subjects(prompt))
@@ -1461,12 +1467,13 @@ class Pipeline:
         
         output_path = str(Path(self.config["paths"]["output"]) / "3d" / f"model_{int(time.time())}.glb")
         
+        from .prompt_enhance import visual_reference_prompt
         params = {
             "model_config": model_cfg,
             "model_key": model_key,   # 后端靠它选模型；缺了会落到 stages.default_model
             "progress_cb": progress_cb,
             "input_image": uploaded_name,
-            "prompt": str(prompt or ""),
+            "prompt": visual_reference_prompt(prompt),
             "image_path": str(input_image),   # 直连后端读这个（ComfyUI 后端读 input_image）
             "output_path": output_path,
             "seed": int(seed) if seed is not None else -1,
@@ -1710,7 +1717,8 @@ class Pipeline:
     # ─── STL 导出 ─────────────────────────────────────────
     
     def export_stl(self, glb_path: str, target_size_mm: float = 120.0,
-                   optimize_preset: str = None) -> object:
+                   optimize_preset: str = None, add_base: bool | None = None,
+                   slice_bottom_mm: float | None = None) -> object:
         """GLB → STL 转换 + 优化"""
         from .stages.base import StageResult
         from .mesh_optimizer import MeshOptimizer, OptConfig, preset_fast, preset_standard, preset_high_quality, preset_print_ready
@@ -1731,8 +1739,16 @@ class Pipeline:
         config = preset_fn()
         config.target_size_mm = target_size_mm
         stl_options = (self.config.get("stages") or {}).get("stl") or {}
-        if isinstance(stl_options.get("add_base"), bool):
-            config.flatten_base = stl_options["add_base"]
+        configured_base = stl_options.get("add_base")
+        config.flatten_base = add_base if isinstance(add_base, bool) else configured_base is True
+        cut = slice_bottom_mm if slice_bottom_mm is not None else stl_options.get("slice_bottom_mm", 0)
+        try:
+            cut = float(cut)
+            if not 0 <= cut <= min(10.0, float(target_size_mm) / 2):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            return StageResult(False, error="底部裁切厚度无效，请设置为 0 到 10 毫米")
+        config.slice_bottom_mm = cut
         
         try:
             output_dir = Path(self.config["paths"]["output"]) / "stl"

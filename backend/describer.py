@@ -1307,6 +1307,10 @@ _SAFE_TEMPLATE = (
 )
 # 物件 → 通用材质（不是产品摄影的塑料感！）
 _DEFAULT_MATERIALS = {
+    "木制": "wood",
+    "木质": "wood",
+    "实木": "solid wood",
+    "古老": "weathered",
     "茶杯垫": "cork",
     "鼠标垫": "fabric",
     "马克杯": "ceramic, glossy",
@@ -1325,6 +1329,35 @@ _DEFAULT_MATERIALS = {
 # 中文物件名 → 英文通用名（用户说"茶杯垫"→模型不知道是 cork 杯垫，
 # 这里给扩散模型一个熟悉的词）
 _OBJECT_EN = {
+    # 2026-12-06：现场“海盗船变成白色橡皮泥”——词表没船，交互文案被拆成了 a single object。
+    "海盗船": "pirate ship with three masts and white sails",
+    "帆船": "sailboat with white sails",
+    "游艇": "motor yacht",
+    "渔船": "fishing boat",
+    "快艇": "speedboat",
+    "潜艇": "submarine",
+    "航母": "aircraft carrier",
+    "战舰": "warship",
+    "木船": "wooden boat",
+    "船": "ship",
+    "桅杆": "masts",
+    "船帆": "sails",
+    "舵": "rudder",
+    "甲板": "deck",
+    "灯塔": "lighthouse",
+    "城堡": "castle",
+    "风车": "windmill",
+    "摩天轮": "ferris wheel",
+    "早桥": "arch bridge",
+    "桥": "bridge",
+    "宝箱": "treasure chest",
+    "锚": "anchor",
+    "望远镜": "telescope",
+    "橱枱": "cabinet",
+    "书架": "bookshelf",
+    "书桌": "desk",
+    "椅子": "chair",
+    "桌子": "table",
     # ── 动物（2026-10-15 补：原来一条都没有）──
     #
     # ★★ 这就是"要浣熊出小男孩、要大象出女战士"的直接原因 ★★

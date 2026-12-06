@@ -79,8 +79,9 @@ class OptConfig:
     # Export
     export_binary_stl: bool = True
     
-    # 底面平整（2026-08-14：加平底座，保证 3D 打印稳定）
-    flatten_base: bool = True
+    # Adding geometry or cutting the user's object requires an explicit choice.
+    flatten_base: bool = False
+    slice_bottom_mm: float = 0.0
 
     # 漂浮碎片（2026-10-20：独立开关，不再只藏在 repair 里）
     remove_floating: bool = True
@@ -155,14 +156,13 @@ class MeshOptimizer:
             result.input_faces = len(mesh.faces)
             result.log.append(f"  → {result.input_vertices} verts, {result.input_faces} faces")
             
-            # Scale to target size + slice bottom 2mm（上轴换算已在 _load_mesh 做完，见那里注释）
+            # Scale and ground the copy. Never cut existing geometry by default.
             mesh = self._scale_to_target(mesh, config.target_size_mm)
-            mesh = self._slice_bottom(mesh, 2.0, result.log)
-            # 切掉底部 2mm 后底面会停在 z=2mm → 模型在切片软件里悬空 2mm。
-            # 这里重新落地，让底面回到 Z=0。
+            if config.slice_bottom_mm > 0:
+                mesh = self._slice_bottom(mesh, config.slice_bottom_mm, result.log)
             if abs(mesh.bounds[0][2]) > 1e-6:
                 mesh.apply_translation([0, 0, -mesh.bounds[0][2]])
-            result.log.append(f"[Slice+Reground] → 底面已对齐 Z=0")
+            result.log.append("[Reground] → 底面已对齐 Z=0")
             
             # 2026-10-20：漂浮碎片先删，再进 repair/flatten（宇凯要求"建模不要有浮空"）
             # ★ 2026-11-26：先做小壳过滤（碎屑），再做"只留主体"。
@@ -266,10 +266,20 @@ class MeshOptimizer:
             output_path = self._export(mesh, input_path, config)
             result.output_path = str(output_path)
             result.log.append(f"[Export] {output_path}")
+            # STL stores triangle coordinates as float32 and does not preserve
+            # vertex identity. Two distinct vertices can collapse on reload,
+            # changing topology even if the in-memory mesh was watertight.
+            exported = trimesh.load(str(output_path), force="mesh")
+            if not isinstance(exported, trimesh.Trimesh) or not len(exported.faces):
+                raise ValueError("导出的 STL 无法读取或没有三角面")
+            result.watertight = bool(exported.is_watertight)
+            result.oriented = bool(exported.is_volume)
+            if not result.watertight:
+                result.log.append("[Warn] 导出后的 STL 非水密，请在切片前修复")
             
             # Stats
-            result.output_vertices = len(mesh.vertices)
-            result.output_faces = len(mesh.faces)
+            result.output_vertices = len(exported.vertices)
+            result.output_faces = len(exported.faces)
             if result.input_faces > 0:
                 result.reduction_ratio = 1.0 - (result.output_faces / result.input_faces)
             

@@ -14,6 +14,44 @@ from . import agent
 from .friendly_errors import friendly as _friendly
 
 
+_BASE_CHOICE = re.compile(
+    r'(?P<keep>(?:不要|别|不能)\s*(?:去掉|删除|移除)\s*(?:这个|那个)?\s*(?:底座|底板))'
+    r'|(?P<no>(?<!要)(?:不要|不需要|无需|不加|不带|去掉|移除|删除|取消|没有|无)\s*'
+    r'(?:加|添加|增加)?\s*(?:这个|那个|一个|额外的)?\s*(?:底座|底板))'
+    r'|(?P<no_reverse>(?:底座|底板)\s*(?:不要|不需要|去掉|移除|删除))'
+    r'|(?P<yes>(?<![不无])(?:添加|增加|加上|加个|加|需要|要|带上|带|保留)\s*'
+    r'(?:这个|那个|一个|个)?\s*(?:底座|底板))'
+    r'|(?P<no_en>\b(?:no|without|remove)\s+(?:a\s+)?(?:base|pedestal)\b)'
+    r'|(?P<yes_en>\b(?:add|include|with)\s+(?:a\s+)?(?:base|pedestal)\b)', re.I)
+
+
+def _base_preference_in_text(text: str) -> bool | None:
+    """Return the last explicit request about a physical base, if any."""
+    matches = list(_BASE_CHOICE.finditer(str(text or '')))
+    if not matches:
+        return None
+    return not matches[-1].lastgroup.startswith('no')
+
+
+def _stl_base_preference(state: dict) -> bool | None:
+    explicit = state.get('stl_add_base')
+    if isinstance(explicit, bool):
+        return explicit
+    # Older projects do not have the explicit field; recover from their user
+    # requirements and messages, never from assistant-suggested text.
+    values = [state.get('base_prompt') or state.get('user_prompt') or '']
+    values.extend(state.get('req_notes') or [])
+    values.extend(state.get('refinements') or [])
+    values.extend(e.get('content', '') for e in (state.get('conversation') or [])
+                  if isinstance(e, dict) and e.get('role') == 'user')
+    result = None
+    for value in values:
+        found = _base_preference_in_text(value)
+        if found is not None:
+            result = found
+    return result
+
+
 def _image_fail_reply(detail: str = "") -> str:
     """生图全军覆没时的回复：把**真实原因**带上，别只说"请重试"。
 
@@ -591,6 +629,9 @@ class ConversationManager:
     def _execute_plan(self, pl: dict, text: str) -> dict:
         """按序执行计划里的动作，并把各步结果拼成一条回复。"""
         st = self.current_project
+        base_preference = _base_preference_in_text(text)
+        if base_preference is not None:
+            st['stl_add_base'] = base_preference
         # 上一组建完了吗？是的话在这一轮决定轮转（用户要求：建模后先能在对话框里看到模型，
         # 下次发送再新建对话组）。若已轮转，去掉计划里的 new_conversation —— 否则会建两个组。
         names0 = [a["name"] for a in pl["actions"]]
@@ -660,7 +701,14 @@ class ConversationManager:
             elif name == "set_param":
                 ch = self._apply_param_values(st, a)
                 if ch:
-                    reply_parts.append("已调整：" + "；".join(ch))
+                    # A small model can contradict its own action (e.g. say
+                    # "改成蓝色，保持红色"). For a simple edit command, report
+                    # the values actually committed rather than the draft.
+                    only_params = all(x.get("name") in ("set_param", "answer") for x in pl["actions"])
+                    if only_params and not agent.looks_like_question(text):
+                        reply_parts = ["已调整：" + "；".join(ch)]
+                    else:
+                        reply_parts.append("已调整：" + "；".join(ch))
                 pm.save_project(st)
 
             elif name == "generate_image":
@@ -841,6 +889,9 @@ class ConversationManager:
         st0 = self.current_project
         if st0:
             self.cancel_autopilot(st0, "用户发言")
+            base_preference = _base_preference_in_text(text)
+            if base_preference is not None:
+                st0['stl_add_base'] = base_preference
 
         # ══════════════════════════════════════════════════════════════
         # ★ 识别特征冲突的 A/B 应答（2026-10-17）
@@ -1134,6 +1185,9 @@ class ConversationManager:
         返回 (state, resolved, params)，params 里带 notes/requirement 供 LLM 总结。
         """
         state = self.current_project
+        base_preference = _base_preference_in_text(text)
+        if base_preference is not None:
+            state['stl_add_base'] = base_preference
         resolved = ic.resolve_entity(text)
         followup = _is_requirement_followup(state)
 
@@ -1740,8 +1794,10 @@ class ConversationManager:
                 size = state.get("stl_size", 120)
                 stl_note = ""
                 try:
+                    _base_pref = _stl_base_preference(state)
                     stl_result = pipe.export_stl(glb_path, target_size_mm=float(size),
-                                                 optimize_preset="print_ready")
+                                                 optimize_preset="print_ready",
+                                                 **({'add_base': _base_pref} if _base_pref is not None else {}))
                     if stl_result and stl_result.success and stl_result.output_path:
                         stl_bytes = Path(stl_result.output_path).read_bytes()
                         stl_path = pm.save_stl(Path(state["path"]), stl_bytes)
@@ -1749,6 +1805,8 @@ class ConversationManager:
                         stl_note = f"✅ STL 已自动导出（{size}mm，{len(stl_bytes)/1024/1024:.1f}MB）"
                         if (getattr(stl_result, "metadata", None) or {}).get("base_added"):
                             stl_note += "；已添加平底座，形状与 GLB 有差异"
+                        if (getattr(stl_result, "metadata", None) or {}).get("watertight") is False:
+                            stl_note += "；⚠️ 导出的 STL 非水密，请在切片前修复"
                     else:
                         stl_note = "⚠️ STL 自动导出失败，可在侧边栏手动导出"
                 except Exception as e:
@@ -1867,8 +1925,10 @@ class ConversationManager:
         size = state.get("stl_size", 120)
 
         try:
+            _base_pref = _stl_base_preference(state)
             result = pipe.export_stl(glb_path, target_size_mm=float(size),
-                                     optimize_preset="print_ready")
+                                     optimize_preset="print_ready",
+                                     **({'add_base': _base_pref} if _base_pref is not None else {}))
             if result and result.success and result.output_path:
                 stl_bytes = Path(result.output_path).read_bytes()
                 stl_path = pm.save_stl(Path(state["path"]), stl_bytes)

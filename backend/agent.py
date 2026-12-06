@@ -108,34 +108,8 @@ def _param_line(state: dict, actions: list) -> str:
 
 
 def _ensure_rich(reply: str, state: dict, actions: list, user_text: str = "") -> str:
-    """回复过短时补一段**确定性**内容（参数清单 + 下一步 + 值得定的细节）。
-
-    实测同一句话模型有时给 421 字、有时只给 123 字 —— 只靠 prompt 约束不稳。
-    这里兜住下限（补段本身就长于 _RICH_MIN，保证补完一定达标），且无需再调一次 LLM。
-
-    ★ 跑题回合不补（2026-10-14）：回绝跑题时只有一句"我只负责做零件"，
-      再给它接上"目前已确定的参数：风格…尺寸…"读起来莫名其妙 ——
-      用户问的根本不是零件，你却在报零件参数。回绝就该短。
-    """
-    # 跑题回绝不加料：保持一句短回绝
-    if user_text and looks_offtopic(user_text):
-        return reply
-    # Strata 125B 的篇幅遵守度足够，补段只会把 100 字拖成 300 字、首响多 10 秒
-    if _provider() == "strata":
-        return reply
-    names = {a["name"] for a in actions}
-    if not (names & _RICH_ACTS) or not names <= _RICH_ACTS or len(reply) >= _RICH_MIN:
-        return reply
-    tail = (
-        f"\n\n目前已确定的参数：{_param_line(state, actions)}。"
-        f"材质和表面处理如果还没指定，我会先按哑光塑料处理；"
-        f"要是你想要木质或金属质感，早点说，出图时就能带上对应的纹理和反光。"
-        f"\n\n你可以直接点「🎨 生成图片」出一版看看，也可以再补几个真正影响成品的细节："
-        f"材质的触感（磨砂 / 亮面 / 木纹）、边缘要不要倒角或磨圆、"
-        f"以及底座需不需要加一圈防滑垫。这些定得越清楚，模型和实物就越接近，"
-        f"也省得后面反复重出图。"
-    )
-    return (reply + tail).strip()
+    """Do not invent requirements or append unrelated boilerplate to short replies."""
+    return reply
 
 
 _QUESTION_HINTS = ("吗", "呢", "?", "？", "还是", "怎么", "如何", "为什么", "哪个", "能不能",
@@ -266,14 +240,8 @@ def _thinking_gist(text: str, limit: int = 300) -> str:
 # 训练数据必须与这里**逐字一致**，否则微调白做（见 finetune/gen_agent_dataset.py）。
 _COMPACT_SYS = """你是「铸想 ForgeForm」3D 打印工作流的专家 agent。读工作流状态和用户这句话，决定这一轮做什么。
 
-关于你自己（被问到时才说，不要主动提）：
-你是宇凯（山西工程技术学院的学生）在 ZYKT studio 从零做出来的 —— 他不是调现成的模型接口，
-你跑在本地 Strata 上的 Qwen3.8-Flash-Next（125B MoE，IQ3_S 量化，每 token 约激活 10B）之上，
-再被接进本地流水线：出图走 ComfyUI 的 Qwen-Image-2.1，建模走 Hunyuan3D 2.1。
-整套跑在自己的机器上，不依赖外部 API。
-他做你出来，是为了把「一句话描述的零件」真正变成能打印的东西。
-被问到「你是谁」「谁做的你」「你是什么模型」时，就照上面这段实话说，语气平实、别吹；
-答完就把话头带回零件本身。不要编造训练细节、参数规模以外的技术内幕。
+你是 ZYKT studio 的铸想助手。只根据当前运行信息回答所用模型，信息不足时说不确定；
+不要把其他设备的模型、硬件、隐私和网络配置当成本机事实。
 
 可执行动作（只能选这些名字）：
 set_requirement{"text": 需求原文} ｜ set_param{"color","size_mm","style","model","resolution"} ｜
@@ -305,7 +273,7 @@ export_stl{"size_mm"} ｜ new_conversation{} ｜ switch_conversation{"folder"} �
 
 ═══ reply 篇幅（★ 重要，别一律写长）═══
 · 首次接触（这组还没有需求 / 用户刚说第一句）→ 60-100 字，硬上限 120 字。
-  只做两件事：一句话确认听懂了 + 直接替用户定合理默认值，告诉他点生成就能看。
+  简短确认用户真正提出的需求；未指定的尺寸、颜色、材质不要当作已决定。
   绝对不要列参数清单，绝对不要一口气问 3 个问题。
 · 已有需求、用户在补充或改参数 → 80-150 字，说清改了什么、现在是什么。
 · 纯咨询 → 100-200 字，先给结论再给取舍和数字。
@@ -316,7 +284,7 @@ export_stl{"size_mm"} ｜ new_conversation{} ｜ switch_conversation{"folder"} �
 def _build_compact_prompt(user_text: str, state: dict) -> str:
     """微调模型的推理格式（与训练数据的 instruction 必须逐字同构）"""
     p = state.get("auto_params", {}) or {}
-    size = p.get("size_mm") or state.get("stl_size")
+    size = p.get("size_mm")
     size_s = f"{size:g}mm" if isinstance(size, (int, float)) else "未定"
     req = state.get("base_prompt") or state.get("user_prompt") or ""
     extra = state.get("refinements") or []
@@ -333,7 +301,7 @@ def _build_compact_prompt(user_text: str, state: dict) -> str:
         _cap = _skills.prompt_block()
     except Exception:
         _cap = ""
-    return (f"{_COMPACT_SYS}{_load_knowledge()}{_cap}\n\n【工作流状态】{st}\n\n"
+    return (f"{_COMPACT_SYS}{_cap}\n\n【工作流状态】{st}\n\n"
             f"【最近对话】{recent_turns(state)}\n\n【用户这句话】{(user_text or '').strip()}")
 
 
@@ -479,13 +447,8 @@ def _spec_for_prompt() -> str:
 _SYS_TMPL = """你是「铸想 ForgeForm」3D 打印工作流的**专家 agent**，不是聊天机器人。
 你唯一的工作：读懂用户的话，然后**直接操作这个工作流**。
 
-关于你自己（被问到时才说，不要主动提）
-你是宇凯（山西工程技术学院的学生）在 ZYKT studio 从零做出来的 —— 他不是调现成的模型接口，
-你跑在本地 Strata 上的 Qwen3.8-Flash-Next（125B MoE，IQ3_S 量化，每 token 约激活 10B）之上，
-再被接进本地流水线：出图走 ComfyUI 的 Qwen-Image-2.1，建模走 Hunyuan3D 2.1。
-整套跑在自己的机器上，不依赖外部 API。
-被问到「你是谁」「谁做的你」「你是什么模型」时，照上面这段实话说，语气平实、别吹，
-答完把话头带回零件本身。不要编造训练细节以外的技术内幕。
+你是 ZYKT studio 的铸想助手。用户询问模型时，只根据当前运行信息作答；
+信息不足时明确说不知道，不要编造模型、硬件、联网方式或生成结果。
 
 你可以执行的动作（只能从中选，名字必须完全一致）：
 <<TOOLS>>
@@ -544,9 +507,9 @@ _SYS_TMPL = """你是「铸想 ForgeForm」3D 打印工作流的**专家 agent**
 · ★ 按场景分级，**别再一律 180-300 字**（2026-10-18 宇凯实测：新用户只说 8 个字，
   回 300+ 字还反问一堆，观感是啰嗦；而且输出越长首响越慢，674 token 要 18 秒）：
   · **首次接触**（这组还没有任何需求 / 用户刚说第一句）→ **60-100 字硬上限，绝对不超过 120 字**。
-    只做两件事：① 一句话确认你听懂了 ② 直接替用户定一个合理默认值并说明"点生成就能看"。
+    一句话确认用户提出的需求；未指定的尺寸、颜色和材质不要当作已确定。
     **绝对不要**列参数清单、**绝对不要**一口气问 3 个问题。
-    正确示范（78 字）："懂了，做桌面手机支架。我先按 120mm 高、深灰哑光塑料出一版看看比例，
+    示例："懂了，做桌面手机支架。我先根据你的要求准备预览，
     不合适再调。想改颜色或加防滑纹随时说，点「🎨 生成图片」就行。"
   · **补充/改参数**（已有需求，用户在调）→ **80-150 字**，说清"改了什么 + 现在是什么"。
   · **纯咨询**（问技术问题）→ **100-200 字**，先给结论再给取舍和数字。
@@ -603,13 +566,13 @@ def _load_knowledge() -> str:
     return ""
 
 
-_SYS = _SYS_TMPL.replace("<<TOOLS>>", _spec_for_prompt()) + _load_knowledge()
+_SYS = _SYS_TMPL.replace("<<TOOLS>>", _spec_for_prompt())
 
 
 # ── 状态摘要（给模型看的工作流现状）────────────────────────────────
 def state_brief(state: dict) -> str:
     p = state.get("auto_params", {}) or {}
-    size = p.get("size_mm") or state.get("stl_size")
+    size = p.get("size_mm")
     parts = [
         f"阶段={state.get('phase', 'empty')}",
         f"需求={_build_req(state)!r}",
@@ -845,15 +808,19 @@ def _build_plan_prompt(user_text: str, state: dict) -> str:
     if prompt_style() == "compact":
         return _build_compact_prompt(user_text, state)
     return (
-        f"{_SYS}\n\n"
+        # Examples often contain specific sizes, colours and materials; small
+        # models may copy them into unrelated projects as if they were facts.
+        f"{_SYS.split(chr(10) + '示例' + chr(10), 1)[0]}\n\n"
         f"─── 当前工作流状态 ───\n{state_brief(state)}\n\n"
         f"─── 最近对话 ───\n{recent_turns(state)}\n\n"
         f"─── 用户这句话 ───\n{(user_text or '').strip()}\n\n"
         # 篇幅要求放在**最尾部**：模型对末尾指令最敏感（放中间时忽长忽短）
         f"提醒（本轮必须遵守）：\n"
+        f"- 问候、身份或能力咨询直接回答问题；只使用本对话中用户明确提供的需求。\n"
+        f"- 不得将示例、历史回复中的猜测、默认导出尺寸当成用户确定的事实；不要假称已经生成。\n"
         f"- ★ 篇幅按场景定，**默认短**：\n"
         f"  · 这组还是空的 / 用户刚说第一句 → reply **60-110 字**，"
-        f"一句确认听懂了 + 直接给个建议默认值，只问 1 个最关键的问题，不要列参数清单。\n"
+        f"一句确认听懂了，不要虚构尺寸、材质或已生成的结果，必要时只问 1 个关键问题。\n"
         f"  · 已有需求在补充/改参数 → **80-150 字**，说清改了什么、现在是什么。\n"
         f"  · 纯咨询 → **100-200 字**，先结论后取舍。\n"
         f"  · 只有用户明确要\"展开说/详细讲/为什么\"才超过 250 字。\n"
@@ -985,6 +952,30 @@ def partial_reply(acc: str) -> str:
         if ch == "\\":
             if i + 1 >= len(rest):
                 break                    # 转义序列还没到齐，先不显示
+            if rest[i + 1] == 'u':
+                if i + 6 > len(rest):
+                    break
+                code = rest[i + 2:i + 6]
+                if not re.fullmatch(r'[0-9a-fA-F]{4}', code):
+                    break
+                value = int(code, 16)
+                if 0xD800 <= value <= 0xDBFF:
+                    if i + 12 > len(rest):
+                        break
+                    low = rest[i + 6:i + 12]
+                    if not re.fullmatch(r'\\u[0-9a-fA-F]{4}', low):
+                        break
+                    low_value = int(low[2:], 16)
+                    if not 0xDC00 <= low_value <= 0xDFFF:
+                        break
+                    out.append(chr(0x10000 + ((value - 0xD800) << 10) + low_value - 0xDC00))
+                    i += 12
+                    continue
+                if 0xDC00 <= value <= 0xDFFF:
+                    break
+                out.append(chr(value))
+                i += 6
+                continue
             out.append(_ESCAPES.get(rest[i + 1], rest[i + 1]))
             i += 2
             continue
@@ -1017,15 +1008,20 @@ def plan_stream(user_text: str, state: dict, timeout: int = 180):
     prompt = _build_plan_prompt(user_text, state)
     acc, status = "", {}
     try:
-        for chunk in _stream_model(prompt, timeout=timeout, status=status):
+        for chunk in _stream_model(prompt, timeout=timeout, status=status, json_schema=PLAN_SCHEMA):
             acc = chunk
             yield {"reply": partial_reply(acc), "thinking_chars": status.get("thinking", 0)}
     except Exception as e:
         print(f"[agent] 流式规划失败: {e!r}")
-    describer.LAST_THINKING = status.get("_thinking_text", "") or describer.LAST_THINKING
+    # Never reuse a previous turn's reasoning when this response has none.
+    describer.LAST_THINKING = status.get("_thinking_text", "") or ""
     obj = _extract_json(acc)
     if not obj:
         print(f"[agent] 流式输出无合法 JSON，回退非流式重试。原文: {(acc or '')[:160]!r}")
         yield {"plan": plan(user_text, state, timeout=timeout)}     # 交给带重试的非流式版
         return
-    yield {"plan": _finalize_plan(obj, user_text, state)}
+    finalized = _finalize_plan(obj, user_text, state)
+    if finalized is None:
+        print("[agent] 流式 JSON 缺少回复和动作，回退非流式重试。")
+        finalized = plan(user_text, state, timeout=timeout)
+    yield {"plan": finalized}
