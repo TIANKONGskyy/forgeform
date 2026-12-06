@@ -11,7 +11,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from backend import asset_ui, model_ui, setup_hint
+from backend import asset_ui, model_ui, setup_hint, gallery
 from backend import capability_ui
 
 from .pure import _buttons_for_phase, _chat_value, ring_html
@@ -311,6 +311,8 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
             render_capabilities()
 
 
+        # 2026-12-06：原生作品库（直接读 projects/）
+        gallery_panel = gr.HTML(gallery.gallery_html(), elem_id='gallery_panel')
         components = {
             name: val for name, val in locals().items()
             if not name.startswith("_") and name not in ("app", "components")
@@ -318,4 +320,5 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
         _hw.wire(components)
         if callable(wire):
             wire(components)   # 必须在 with 块内绑定事件
+
     return app, components
