@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""卸载收尾：等铸想的所有进程退出后，把安装目录彻底删掉（2026-12-07）。
+"""卸载收尾：杀掉本安装目录下的所有铸想进程，再彻底删目录（2026-12-07）。
 
-单独成文件、不依赖 backend 包里的其它东西：它会在安装目录被删的过程中运行。
+用法：python uninstall_finisher.py <install_root> <studio_pid>
+独立运行：不能 import backend 里的任何东西（目录正在被删）。
 """
 from __future__ import annotations
 
@@ -11,37 +12,87 @@ import subprocess
 import sys
 import time
 
+PS_KILL = r"""
+$root = $env:FF_ROOT
+# 2026-12-07 修「自噬」：原来只排除这个 powershell 自己的 PID，于是会杀掉
+# 启动它的那个 python（收尾进程本身）—— 因为收尾进程的命令行里就带着安装路径
+# （python <root>\backend\uninstall_finisher.py <root> ...）。实测 rc=-1、目录没删。
+# 现在把「自己 + 父 python + 祖先进程链」全部排除，只杀真正占用本目录的进程。
+$me      = $PID
+$parent  = $env:FF_PARENT
+$exclude = @($me)
+if ($parent) { $exclude += [int]$parent }
 
-def _pids_using(root: str) -> int:
+# 把父进程的祖先进程也加进排除表（最多上溯 6 层），避免误杀调用链
+$walk = [int]$parent
+for ($i = 0; $i -lt 6 -and $walk -gt 0; $i++) {
+    try {
+        $pp = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $walk) -ErrorAction Stop
+        if (-not $pp) { break }
+        $walk = [int]$pp.ParentProcessId
+        if ($walk -gt 0) { $exclude += $walk }
+    } catch { break }
+}
+
+Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='pythonw.exe' or Name='powershell.exe' or Name='cmd.exe'" |
+  Where-Object {
+      $_.ProcessId -and
+      ($exclude -notcontains [int]$_.ProcessId) -and
+      $_.CommandLine -and
+      ($_.CommandLine -like ('*' + $root + '*')) -and
+      # 不杀正在删目录的「收尾脚本」这类一次性进程
+      ($_.CommandLine -notlike '*uninstall_finisher*')
+  } |
+  ForEach-Object {
+      try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch { }
+  }
+"""
+
+
+def kill_tree(root: str) -> None:
+    env = dict(os.environ, FF_ROOT=root, FF_PARENT=str(os.getpid()))
     try:
-        cmd = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='pythonw.exe'\" | "
-               "Where-Object { $_.CommandLine -like '*" + root.replace('\\', '\\\\') + "*' } | "
-               "Measure-Object | Select-Object -ExpandProperty Count")
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
-                             capture_output=True, text=True, errors="replace", timeout=20)
-        return int((out.stdout or "0").strip() or 0)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return 0
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-Command", PS_KILL], env=env, capture_output=True,
+                       text=True, errors="replace", timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _alive(pid: int) -> bool:
+    """Windows 下 os.kill(pid, 0) 不保证：用 tasklist 判。"""
+    if pid <= 0:
+        return False
+    try:
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                             capture_output=True, text=True, errors="replace", timeout=15)
+        return str(pid) in (out.stdout or "")
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def main(root: str, pid: int) -> int:
-    deadline = time.time() + 180
-    while time.time() < deadline:
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            break
+    # 1) 等开发那个 Studio 进程退出（最多 30 秒）
+    deadline = time.time() + 30
+    while time.time() < deadline and _alive(pid):
         time.sleep(0.5)
-    for _ in range(60):
-        if _pids_using(root) == 0:
-            break
-        time.sleep(1.0)
-    for _ in range(30):
+    # 2) 不管它还在不在，直接把本安装目录下的进程全杀掉
+    for attempt in range(30):
+        kill_tree(root)
         shutil.rmtree(root, ignore_errors=True)
         if not os.path.exists(root):
             return 0
         time.sleep(1.0)
-    return 1
+    # last resort: rename then delete on next boot
+    try:
+        dead = root + ".deleted"
+        if os.path.exists(dead):
+            shutil.rmtree(dead, ignore_errors=True)
+        os.rename(root, dead)
+        shutil.rmtree(dead, ignore_errors=True)
+    except OSError:
+        pass
+    return 0 if not os.path.exists(root) else 1
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-﻿"""Graphical local control service. Standard library only: starts before pip installs."""
+"""Graphical local control service. Standard library only: starts before pip installs."""
 from __future__ import annotations
 import copy
 import hashlib
@@ -1780,16 +1780,25 @@ class Studio:
             self.log('删安装目录时有文件被占用：' + str(exc))
         # 交给独立的收尾进程：等我们退出后，再把安装目录彻底删掉。
         finisher = self.root / 'backend' / 'uninstall_finisher.py'
-        if finisher.is_file():
+        # 把收尾脚本先复制到安装目录之外，否则目录被删时它自己也会没掉 → 只能删一半。
+        runner = None
+        try:
+            import tempfile
+            if finisher.is_file():
+                runner = Path(tempfile.gettempdir()) / f'forgeform-uninstall-{os.getpid()}.py'
+                shutil.copyfile(str(finisher), str(runner))
+        except OSError as exc:
+            self.log('卸载收尾脚本复制失败：' + str(exc))
+        if runner and runner.is_file():
             try:
                 flags = 0
                 if os.name == 'nt':
                     flags = (getattr(subprocess, 'DETACHED_PROCESS', 0)
                              | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
-                subprocess.Popen([sys.executable, str(finisher), str(root_path), str(os.getpid())],
+                subprocess.Popen([sys.executable, str(runner), str(root_path), str(os.getpid())],
                                  close_fds=True, creationflags=flags,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self.log('卸载收尾已安排：窗口会自动关闭，随后清理剩余文件。')
+                self.log('卸载收尾已安排：将先结束所有铸想进程，再删 ' + str(root_path))
             except OSError as exc:
                 self.log('卸载收尾进程启动失败：' + str(exc))
         if False:
@@ -1926,6 +1935,10 @@ def make_server(studio, port=7861):
                 if self.path == '/api/memory-cleanup': return self.send(studio.memory_cleanup_status())
                 if self.path == '/api/hardware': return self.send(studio.hardware())
                 if self.path == '/api/purge-plan': return self.send(studio.purge_plan())
+                # 2026-12-07 (v4.6.9): 卸载前先告诉用户「哪一份被卸载」。
+                # 开发副本 D:\ForgeForm-oss 与安装副本 D:\ForgeForm 可能同时存在，
+                # 从前端猜不到自己在哪个 Studio 里点按钮，误卸过（点安装版、实际是开发版）。
+                if self.path == '/api/uninstall-plan': return self.send(studio.uninstall_plan())
                 if self.path == '/api/firstrun':
                     # 三条链就绪度 + 候选路径（给"一键开始"用）
                     from backend import firstrun

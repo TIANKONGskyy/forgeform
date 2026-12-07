@@ -190,18 +190,40 @@ if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;
 
 // 2026-12-07: one-click uninstall (ForgeForm + its venv/models + the Ollama/ComfyUI
 // pieces it installed). Confirmation is required because it deletes data.
+//
+// 2026-12-07 (v4.6.9): show WHICH install directory is about to be removed.
+// Two copies can be present at once -- D:\ForgeForm (the installed one) and
+// D:\ForgeForm-oss (the dev tree used to build the next version). Uninstalling
+// from the wrong Studio silently "deletes the other one" and the user sees
+// "删除失败" because the tree they were looking at is untouched. Asking the
+// server for the real root first removes the guesswork.
 document.querySelector('#version-uninstall')?.addEventListener('click', async () => {
-  const ok = confirm('确定要卸载铸想吗？\n\n会删除：铸想本体、它装的 Python 环境与模型、它拉取的 Ollama/ComfyUI 组件。\n不会动：你自己指定的外部 ComfyUI 目录、其它工具在用的模型。');
+  const btn = document.querySelector('#version-uninstall');
+  const msg = document.querySelector('#version-message');
+  let root = '';
+  let total = '';
+  try {
+    const plan = await (await fetch('/api/uninstall-plan')).json();
+    if (plan && plan.root) root = String(plan.root);
+    if (plan && typeof plan.total_gb === 'number') total = plan.total_gb.toFixed(2);
+  } catch (e) {
+    // 拿不到清单不影响继续卸载，但要明说：用户至少知道自己点的是哪个界面
+    if (msg) msg.textContent = '（未能读取卸载清单，仍将继续）';
+  }
+  const sizeLine = total ? `\n占用：约 ${total} GB` : '';
+  const ok = confirm(
+    `确定要卸载铸想吗？\n\n` +
+    `将卸载：${root || '（本界面所在的安装目录）'}${sizeLine}\n\n` +
+    `会删除：铸想本体、它装的 Python 环境与模型、它拉取的 Ollama/ComfyUI 组件。\n` +
+    `不会动：你自己指定的外部 ComfyUI 目录、其它工具在用的模型。`
+  );
   if (!ok) return;
   const removeOllama = confirm('是否一并删除铸想拉取的 Ollama 模型？（点“取消”则保留模型）');
-  const btn = document.querySelector('#version-uninstall');
   btn.disabled = true; btn.textContent = '正在卸载…';
   try {
     const res = await post('/api/uninstall', { remove_ollama_models: removeOllama });
-    const msg = document.querySelector('#version-message');
     if (msg) msg.textContent = (res && res.message) || '卸载任务已开始，请稍候。';
   } catch (e) {
-    const msg = document.querySelector('#version-message');
     if (msg) msg.textContent = '卸载失败：' + e;
   } finally {
     btn.disabled = false; btn.textContent = '一键卸载';
