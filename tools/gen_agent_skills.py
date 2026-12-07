@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -20,11 +21,31 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from backend.agent_ui import actions as _actions  # noqa: F401  注册动作
-from backend.agent_ui.dispatch import actions as list_actions
+from backend.agent_ui.dispatch import public_actions as list_actions
 from backend.agent_ui.registry import REGIONS
 from backend.agent_ui.choices import _CHOICE_OF
 
 OUT = ROOT / "agent"
+
+# Remove only exact, known generated placeholders; preserve edited user files.
+OBSOLETE_GENERATED = {
+    'tutorials/chat-set_requirement.md': 'e67618eeb09c5c83f40ec43f1f713e328dc083a0e76c35618ae15cc8541369a8',
+    'tutorials/settings-set_model.md': '20c67d8f8ceabf94f0b437e614e5610b83411a81463c55a1d17fd76a8ba4b6fa',
+    'tutorials/actions-generate_image.md': '37b9ad5427b0aea06613df528d7cb7f1bae1df66f54cb5d867af78cc07917ccd',
+    'tutorials/actions-build_3d.md': '80205e5870ff4bcd3eeca7fe54ef785fea74e84d01a96a27f7b53fe5d154686a',
+    'tutorials/actions-export_stl.md': '6161b13a61901710e509f77fb5265c2bd025239658aff15059b52c5ad33e3d26',
+    'tutorials/menu-close.md': '8324855d494607e22b7013a21a18f131c51bf0161f723d917547098ee310e280',
+    'tutorials/chat-send.md': '01bd263d656bcfc6dba215dcfcfe26843d1df248244f1728524a5844ec5c25b7',
+    'tutorials/library-upload.md': 'afff3a49fcd6b9752960b3f34f5801a483a2b3c43da0c57f0fe1f8979f06b54b',
+    'skills/actions/SKILL.md': '070e4e89c8aba52c47b09a6ce6010a5b03648ff5808ecba59dd3b1afbc389075',
+}
+
+
+def _obsolete_generated_files():
+    for rel, expected in OBSOLETE_GENERATED.items():
+        path = OUT / rel
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == expected:
+            yield rel
 
 
 def tools_payload() -> dict:
@@ -165,6 +186,8 @@ def write_all(force: bool = True) -> list[str]:
         if force or not path.exists() or path.read_text(encoding="utf-8") != content:
             path.write_text(content, encoding="utf-8")
             written.append(rel)
+    for rel in _obsolete_generated_files():
+        (OUT / rel).unlink()
     return written
 
 
@@ -175,6 +198,7 @@ def check() -> list[str]:
         path = OUT / rel
         if not path.exists() or path.read_text(encoding="utf-8") != content:
             drift.append(rel)
+    drift.extend(_obsolete_generated_files())
     return drift
 
 

@@ -198,6 +198,8 @@ def self_active(kind: str) -> str:
 
 def switch(kind: str, key: str) -> dict:
     """把默认模型切成 key。只写配置，不动权重。"""
+    if kind == '3d' and str(key).lower().startswith('trellis'):
+        raise RuntimeError('TRELLIS 运行时尚未接入，暂不能设为默认模型')
     cfg = _cfg()
     if not isinstance((((cfg.get("models") or {}).get(kind)) or {}).get(key), dict):
         raise KeyError(f"没有这个模型：{kind}/{key}")

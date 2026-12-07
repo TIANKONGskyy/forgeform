@@ -1633,8 +1633,12 @@ def _start_maintenance() -> None:
             print(f"[maint] 启动清理跳过: {type(exc).__name__}", flush=True)
 
         def _note() -> str:
+            # 2026-12-06 修（P1）：这个作用域里没有 state，原来是 NameError 被吞掉，
+            # 于是 logs/metrics-*.jsonl 的"当时在干什么"一栏永远是空。
+            # 改用进程级的当前项目（conv.current_project）。
             try:
-                return (state.latest or {}).get("phase", "") if state else ""
+                proj = getattr(conv, "current_project", None) or {}
+                return str(proj.get("phase", "") or "")
             except Exception:
                 return ""
 
@@ -1998,7 +2002,7 @@ if __name__ == "__main__":
     @_sa.get("/agent/actions")
     def _agent_actions(request: Request):
         _agent_auth.require(request)
-        acts = _agui.list_actions()
+        acts = _agui.public_actions()
         return _JSON({"actions": [{"id": a.id, "region": a.region, "label": a.label,
                                    "requires_open": list(a.requires_open),
                                    "args": [{"name": s.name, "type": s.type,
@@ -2010,46 +2014,6 @@ if __name__ == "__main__":
     def _agent_tutorial(request: Request, payload: dict | None = None):
         _agent_auth.require(request)
         return _JSON({'ok': False, 'error': '教程操作尚未接入同会话界面'}, status_code=403)
-
-    @_sa.get("/agent/screen")
-    def _agent_screen(request: Request, session_id: str = '', project_id: str = ''):
-        """整屏文字 + 增量（Agent 看的就是这个）。"""
-        _agent_auth.require(request)
-        from backend.agent_ui import screen as _screen
-        from backend.agent_ui.dispatch import scoped_context
-        try:
-            conv, state = scoped_context(session_id, project_id)
-            chat = [(m.get("content") or "") for m in (state.get("conversation") or []) if isinstance(m, dict)]
-            return _JSON(_screen.current(chat=chat, session_id=session_id, project_id=project_id))
-        except PermissionError as exc:
-            return _JSON({'ok': False, 'error': str(exc)}, status_code=403)
-
-    @_sa.post("/agent/say")
-    def _agent_say(request: Request, payload: dict | None = None):
-        """Agent 只能用文字下命令：一行一个动作，与按钮一一对应。"""
-        _agent_auth.require(request)
-        from backend.agent_ui import screen as _screen
-        payload = payload or {}
-        actor = str(_agui.instance.owner().get("agent_id") or "")
-        try:
-            if not actor or actor.casefold() in ('human', 'tutorial'):
-                raise PermissionError('请先以 Agent 身份取得实例使用权')
-            return _JSON(_screen.say(str(payload.get("text") or ""), actor=actor,
-                                     session_id=str(payload.get('session_id') or ''),
-                                     project_id=str(payload.get('project_id') or '')))
-        except PermissionError as exc:
-            return _JSON({"ok": False, "error": str(exc)}, status_code=403)
-        except ValueError as exc:
-            return _JSON({"ok": False, "error": str(exc)}, status_code=400)
-
-    @_sa.post("/agent/window")
-    def _agent_window(request: Request, payload: dict | None = None):
-        """UI 上报窗口状态（尺寸/全屏/最小化），影响 Agent 看到的文字。"""
-        _agent_auth.require(request)
-        from backend.agent_ui import screen as _screen
-        payload = payload or {}
-        return _JSON(_screen.set_window(payload.get("width", 0), payload.get("height", 0),
-                                        payload.get("fullscreen", False), payload.get("minimized", False)))
 
     @_sa.get("/agent/choices")
     def _agent_choices(request: Request, session_id: str = '', project_id: str = ''):

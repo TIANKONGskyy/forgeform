@@ -108,8 +108,8 @@ def test_state_snapshot_mirrors_ui_visibility(wired):
     D.set_ui_snapshot(['btn_gen'], session_id='ui', project_id='proj')
     snap = agent_ui.state_snapshot(session_id='ui', project_id='proj')
     assert snap["project"]["phase"] == "confirm"
-    assert "gen" in snap["buttons_visible"]      # 与 _buttons_for_phase 一致
-    assert snap["regions"]["actions"]["actions"][0]["visible"] in (True, False)
+    assert "gen" not in snap["buttons_visible"]
+    assert snap["regions"]["actions"]["actions"] == []
     assert snap["data"]["quality"] == ""
 
 
@@ -192,7 +192,7 @@ def test_settings_menu_is_open_by_default(wired):
 def test_tutorial_file_exists_for_each_action():
     from pathlib import Path
     base = Path(__file__).resolve().parent.parent / "agent" / "tutorials"
-    for action_id in agent_ui.list_actions():
+    for action_id in agent_ui.public_actions():
         assert (base / (action_id.replace(".", "-") + ".md")).is_file(), action_id
 
 

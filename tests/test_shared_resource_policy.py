@@ -6,6 +6,11 @@ def test_default_paths_do_not_unload_shared_services(monkeypatch):
     import urllib.request
     from backend import agent, capability_ui, conversation, describer, idle_watchdog, prompt_enhancer
 
+    # 2026-12-06：本机 config.json 有 runtime.keep_models=false（低显存机器刻意让共享
+    # 服务可释放），而这条测试断言的是"默认配置"。所以把配置读值隔离掉，
+    # 否则同一份代码在这台机器上必挂、换台机器又通过。
+    from backend import resource_policy
+    monkeypatch.setattr(resource_policy, "_config_keep_models", lambda: None)
     monkeypatch.delenv("FORGEFORM_ALLOW_SHARED_RELEASE", raising=False)
     monkeypatch.delenv("FORGEFORM_ALLOW_SHARED_STOP", raising=False)
     post = Mock()

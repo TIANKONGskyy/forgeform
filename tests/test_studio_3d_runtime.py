@@ -33,7 +33,7 @@ def test_install_checks_downloaded_weights_with_target_runtime(tmp_path, monkeyp
         Download('mesh', 'hunyuan_mini', 'repo', str(root / 'models')),
     ], config_patch={'backend': {'mode': 'direct'}})
     commands = []
-    def fake_command(argv):
+    def fake_command(argv, **kwargs):
         commands.append(argv)
         if len(argv) > 2 and argv[1] == '-c' and 'legacy_dinov2_mismatch' in argv[2]:
             env = dict(os.environ, PYTHONUTF8='1', PYTHONPATH=os.pathsep.join((str(packages), str(Path(__file__).resolve().parents[1]))))

@@ -891,15 +891,15 @@ if __name__ == "__main__":
 
 # === 端到端 bug A 守门：ast 扫描确认联网找图不自动设 ref_upload（不算注释）===
 def _func_auto_sets_ref_upload(src_app: str, fn_name: str) -> bool:
-    tree = _ast.parse(src_app)
-    for n in _ast.walk(tree):
-        if isinstance(n, _ast.FunctionDef) and n.name == fn_name:
-            for sub in _ast.walk(n):
-                if isinstance(sub, _ast.Assign):
+    tree = ast.parse(src_app)
+    for n in ast.walk(tree):
+        if isinstance(n, ast.FunctionDef) and n.name == fn_name:
+            for sub in ast.walk(n):
+                if isinstance(sub, ast.Assign):
                     for t in sub.targets:
-                        if (isinstance(t, _ast.Subscript) and
-                            isinstance(t.value, _ast.Name) and t.value.id == "state" and
-                            isinstance(t.slice, _ast.Constant) and t.slice.value == "ref_upload"):
+                        if (isinstance(t, ast.Subscript) and
+                            isinstance(t.value, ast.Name) and t.value.id == "state" and
+                            isinstance(t.slice, ast.Constant) and t.slice.value == "ref_upload"):
                             return True
             return False
     return False

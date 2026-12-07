@@ -122,29 +122,6 @@ def check_update(timeout: int = 3) -> dict:
             "latest": cur, "newer": False, "error": last}
 
 
-def _old_check_update_removed():
-    """占位：原顺序探测逻辑已替换成并行版。"""
-    cur = local_version()
-    for url in (API, API_CN):
-        try:
-            req = urllib.request.Request(url, headers={
-                "User-Agent": "ForgeForm-launcher", "Accept": "application/vnd.github+json"})
-            with _route_open(req, timeout=timeout) as r:
-                d = json.loads(r.read().decode())
-            latest = (d.get("tag_name") or "").lstrip("v")
-            return {
-                "ok": True, "has_network": True,
-                "current": cur, "latest": latest,
-                "newer": _version_tuple(latest) > _version_tuple(cur),
-                "url": d.get("html_url") or "",
-                "size_mb": round(sum(a.get("size", 0) for a in d.get("assets", [])) / 1024 / 1024, 2),
-            }
-        except Exception as exc:
-            last = f"{type(exc).__name__}: {str(exc)[:80]}"
-    return {"ok": False, "has_network": False, "current": cur,
-            "latest": cur, "newer": False, "error": last}
-
-
 # ── 桌面快捷方式 ────────────────────────────────────────────
 SHORTCUT_NAME = "铸想 ForgeForm.lnk"
 
@@ -205,13 +182,19 @@ $sc.Save()
 
 
 # ── 自动更新 ────────────────────────────────────────────────
-def auto_update(quiet: bool = False) -> dict:
+def auto_update(quiet: bool = False, *, ignore_pin: bool = False) -> dict:
     """发现新版就下载并合并。用户数据（config/outputs/models/.venv）保留。
 
     2026-11-13：用户要求"双击就自动更新到最新版"。所以这里不再只是提示，
     而是真的装 —— 但**保留用户数据**（updater.py 的白名单控制），
     并且失败不阻断启动（更新失败照样用旧版跑）。
     """
+    # 2026-12-06 本机：锁定版本时不做自动更新。
+    # 原因：启动即更新会把本机修复全部覆盖（实测 4.4.1→4.6.0→4.6.1 各覆盖一次）。
+    _pin = ROOT / "runtime" / "pin-version"
+    if _pin.is_file() and not ignore_pin:
+        return {"ok": True, "skipped": "pinned",
+                "version": _pin.read_text(encoding="utf-8").strip()}
     upd = check_update()
     if not upd.get("ok"):
         return {"ok": False, "skipped": "no-network"}

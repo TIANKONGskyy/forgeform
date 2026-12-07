@@ -560,8 +560,7 @@ def _remove_unrequested_abstraction(prompt: str, request: str) -> str:
     for part in (x.strip() for x in prompt.split(",")):
         if not part:
             continue
-        # Drop only the unwanted style words: the same clause can contain the
-        # requested subject (e.g. "sleek blue cat figurine").
+        # Keep the requested subject if it shares a clause with an unwanted style.
         part = killers.sub('', part)
         part = re.sub(r'\s+', ' ', part).strip(' ,.;')
         if not part:
@@ -1478,8 +1477,6 @@ def _safe_english_template(zh: str) -> str:
     # 用最长匹配；同长度时按字典倒序（"高达" 字典序大于 "模型" → "高达" 胜出）
     subj_en = None
     candidates = sorted([k for k in _OBJECT_EN if k in zh], key=lambda x: (len(x), x), reverse=True)
-    # Generic formats (摆件/模型/手办) describe the medium, not the subject.
-    # Prefer a concrete noun even when the generic word is longer than 猫.
     concrete = [key for key in candidates if _OBJECT_EN[key] not in ('figurine', 'object')]
     if concrete:
         candidates = concrete
@@ -1525,7 +1522,6 @@ def _safe_english_template(zh: str) -> str:
             subj_en = " ".join(stripped.split()).strip()
         subj_en = subj_en or "object"
     mat_phrase = f" made of {mat}" if mat else ""
-    # A background colour is not an attribute of the subject itself.
     subject_zh = re.sub(r'(?:纯|纯色|纯净)?(?:白|黑|灰|蓝|红|绿)(?:色)?(?:的)?背景|背景(?:为|是)?(?:纯)?(?:白|黑|灰|蓝|红|绿)(?:色)?', '', zh)
     attrs = _ip_specific_attrs(subject_zh)
     attr_parts = [part.strip() for part in attrs.split(',') if part.strip()]
@@ -1563,7 +1559,10 @@ def _strata_cfg() -> tuple[str, str]:
 
 
 def _strata_request(prompt: str, timeout: int, stream: bool,
-                    json_mode: bool, max_tokens: int = 1800):
+                    json_mode: bool, max_tokens: int = 1800,
+                    json_schema: dict | None = None):
+    # 2026-12-06 修（P0）：原来这里用了未传入的 json_schema → NameError，
+    # 一旦 provider=strata 且开结构化输出，所有请求都进 except，表现为"铸想突然变哑"。
     import urllib.request
     base, model = _strata_cfg()
     body = {
@@ -1589,7 +1588,8 @@ def _call_strata(prompt: str, timeout: int = 180, json_mode: bool = False,
                  json_schema: dict | None = None) -> str:
     global LAST_THINKING
     try:
-        with _strata_request(prompt, timeout, False, json_mode) as resp:
+        with _strata_request(prompt, timeout, False, json_mode,
+                             json_schema=json_schema) as resp:
             d = json.loads(resp.read().decode("utf-8", "ignore"))
         msg = ((d.get("choices") or [{}])[0].get("message") or {})
         LAST_THINKING = (msg.get("reasoning_content") or "").strip()
@@ -1607,7 +1607,10 @@ def _call_strata(prompt: str, timeout: int = 180, json_mode: bool = False,
         return f"[描述生成失败: {e}]"
 
 
-def _stream_strata(prompt: str, timeout: int, status: dict, json_mode: bool = False):
+def _stream_strata(prompt: str, timeout: int, status: dict, json_mode: bool = False,
+                   json_schema: dict | None = None):
+    # 2026-12-06 修（P0）：agent.py 会传 json_schema，而这里原本没有这个形参 →
+    # TypeError: unexpected keyword argument，provider=strata 时聊天流必挂。
     import urllib.request
     import time as _t
     acc = ""
@@ -1615,7 +1618,8 @@ def _stream_strata(prompt: str, timeout: int, status: dict, json_mode: bool = Fa
     _ttft = 0.0
     _tails: dict = {}
     try:
-        with _strata_request(prompt, timeout, True, json_mode) as resp:
+        with _strata_request(prompt, timeout, True, json_mode,
+                             json_schema=json_schema) as resp:
             for raw in resp:
                 line = raw.decode("utf-8", "ignore").strip()
                 if not line.startswith("data:"):

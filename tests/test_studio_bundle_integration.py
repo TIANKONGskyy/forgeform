@@ -24,7 +24,7 @@ def test_studio_downloads_models_during_dependency_install_and_commits_on_succes
     app = _studio(tmp_path)
     commands = []; manifests = []
     dependency_started = threading.Event(); bundle_started = threading.Event()
-    def command(argv):
+    def command(argv, **kwargs):
         commands.append(argv)
         if any(str(x).endswith('fetch_bundle.py') for x in argv):
             path = argv[argv.index('--manifest') + 1]

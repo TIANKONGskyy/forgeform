@@ -1,13 +1,13 @@
 ---
 name: forgeform-library
-description: 铸想 ForgeForm 的「作品库」区域能力：列出作品库, 选中候选图, 上传参考图。
+description: 铸想 ForgeForm 的「作品库」区域能力：列出作品库, 选中候选图。
   当需要作品库相关操作时使用；只允许调用本区域列出的动作，不能跨级。
 ---
 
 # 作品库（library）
 
 ## 何时使用
-用户要作品库相关的操作（列出作品库, 选中候选图, 上传参考图）时。
+用户要作品库相关的操作（列出作品库, 选中候选图）时。
 
 ## 先看状态
 ```
@@ -21,7 +21,6 @@ GET /agent/choices?session_id=<会话>&project_id=<作品>
 |---|---|---|---|
 | `library` | 列出作品库 | — | 先选择展开菜单：library |
 | `pick_image` | 选中候选图 | option_id | 先选择展开菜单：library |
-| `upload_image` | 上传参考图 | name, content_b64 | 先选择展开菜单：library |
 
 ## 调用
 ```

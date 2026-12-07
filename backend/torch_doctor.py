@@ -11,32 +11,59 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 
-def _run(python: str, code: str, env: dict | None = None, timeout: int = 120):
+def _run(python: str, code: str, env: dict | None = None, timeout: int = 120, should_abort=None):
     e = dict(os.environ)
     e.pop("PYTHONPATH", None)
     e.update(env or {})
-    return subprocess.run([python, "-c", code], capture_output=True, text=True,
-                          errors="replace", timeout=timeout, env=e)
+    if should_abort is None:
+        return subprocess.run([python, "-c", code], capture_output=True, text=True,
+                              errors="replace", timeout=timeout, env=e)
+    proc = subprocess.Popen([python, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, errors="replace", env=e,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            if should_abort():
+                raise RuntimeError('任务已取消，可重试续传')
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f'PyTorch 诊断超时（{timeout} 秒）')
+            try:
+                stdout, stderr = proc.communicate(timeout=min(.25, remaining))
+                return SimpleNamespace(returncode=proc.returncode, stdout=stdout, stderr=stderr)
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
 
 
-def _safe_run(python: str, code: str, env: dict | None = None, timeout: int = 120):
+def _safe_run(python: str, code: str, env: dict | None = None, timeout: int = 120, should_abort=None):
     """Keep diagnostics usable when the interpreter is absent or hangs."""
     try:
+        if should_abort is not None:
+            return _run(python, code, env=env, timeout=timeout, should_abort=should_abort)
         return _run(python, code, env=env, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
+        if should_abort is not None and isinstance(exc, TimeoutError):
+            raise
         return SimpleNamespace(returncode=-1, stdout='', stderr=f'{type(exc).__name__}: {exc}')
 
 
-def diagnose(python: str) -> dict:
+def diagnose(python: str, should_abort=None) -> dict:
     out = {"python": python, "version": "", "torch_dir": "", "has_c10": False,
            "vcruntime": False, "msvcp": False, "import_ok": False, "error": ""}
-    r = _safe_run(python, "import sys; print(sys.version.split()[0])")
+    run = lambda code: _safe_run(python, code, timeout=30, should_abort=should_abort) if should_abort is not None else _safe_run(python, code)
+    r = run("import sys; print(sys.version.split()[0])")
     out["version"] = (r.stdout or "").strip()
-    r = _safe_run(python, "import importlib.util; s=importlib.util.find_spec('torch'); "
+    r = run("import importlib.util; s=importlib.util.find_spec('torch'); "
                           "print(next(iter(s.submodule_search_locations), '') if s and s.submodule_search_locations else '')")
     location = (r.stdout or "").strip()
     torch_dir = Path(location) if location else None
@@ -46,18 +73,19 @@ def diagnose(python: str) -> dict:
     system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     out["vcruntime"] = (system32 / "vcruntime140.dll").is_file()
     out["msvcp"] = (system32 / "msvcp140.dll").is_file()
-    r = _safe_run(python, "import torch; print(torch.__version__)")
+    r = run("import torch; print(torch.__version__)")
     out["import_ok"] = r.returncode == 0
     lines = (r.stderr or "").strip().splitlines()
     out["error"] = (lines[-1] if lines else f"进程退出码 {r.returncode}，无错误输出") if not out["import_ok"] else ""
     return out
 
 
-def retry_clean_env(python: str) -> bool:
+def retry_clean_env(python: str, should_abort=None) -> bool:
     """① 干净环境再 import 一次：排除 PATH 上另一份 torch/MKL 抢先加载。"""
     clean = {"PATH": os.environ.get("SystemRoot", r"C:\Windows") + r"\System32",
              "PYTHONPATH": "", "PYTHONHOME": ""}
-    r = _safe_run(python, "import torch; print(torch.__version__)", env=clean)
+    r = _safe_run(python, "import torch; print(torch.__version__)", env=clean,
+                  **({"timeout": 30, "should_abort": should_abort} if should_abort is not None else {}))
     return r.returncode == 0
 
 

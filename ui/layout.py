@@ -240,6 +240,8 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         for _k, _v in ((_c.get("models") or {}).get("image") or {}).items():
                             _img_choices.append((display_name(_k, _v), _k))
                         for _k, _v in ((_c.get("models") or {}).get("3d") or {}).items():
+                            if str(_k).lower().startswith('trellis'):
+                                continue  # Runtime adapter is not implemented yet.
                             _3d_choices.append((display_name(_k, _v), _k))
                         _img_def = ((_c.get("stages") or {}).get("image") or {}).get("default_model", "")
                         _3d_def = ((_c.get("stages") or {}).get("3d") or {}).get("default_model", "")
@@ -265,8 +267,11 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                             choices=_img_choices, value=initial.get("image_model") or _img_def or None,
                             label="出图模型", show_label=True, container=True,
                             elem_id="img_model_dd", scale=1)
+                        _selected_3d = initial.get("model_3d") or _3d_def or None
+                        if _selected_3d not in {value for _, value in _3d_choices}:
+                            _selected_3d = None
                         model_3d_dd = gr.Dropdown(
-                            choices=_3d_choices, value=initial.get("model_3d") or _3d_def or None,
+                            choices=_3d_choices, value=_selected_3d,
                             label="建模模型", show_label=True, container=True,
                             elem_id="model_3d_dd", scale=1)
 

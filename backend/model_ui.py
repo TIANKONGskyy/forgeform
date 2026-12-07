@@ -22,8 +22,12 @@ def choices() -> list[str]:
     """下拉选项：'类型/键 · 名字'（值里带类型，避免 image/3d 撞名）。"""
     out = []
     for r in mm.list_models():
+        unavailable = r['kind'] == '3d' and str(r['key']).lower().startswith('trellis')
+        if unavailable and not r['installed']:
+            continue
         flag = "✓" if r["installed"] else "·"
-        out.append(f"{flag} {r['kind']}/{r['key']} · {r['name'][:20]}")
+        note = '（运行时未接入，可删除）' if unavailable else ''
+        out.append(f"{flag} {r['kind']}/{r['key']} · {r['name'][:20]}{note}")
     return out
 
 

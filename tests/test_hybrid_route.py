@@ -203,6 +203,7 @@ class SharedQueueSafetyTest(unittest.TestCase):
         pipe.config = {"comfyui_ports": {"image": 8188}}
         pipe._log = Mock()
         with patch.dict('os.environ', {}, clear=True), \
+             patch('backend.resource_policy._config_keep_models', return_value=None), \
              patch('backend.pipeline.requests.post') as post, \
              patch('backend.describer._agent_cfg_light', return_value={'provider': 'strata'}), \
              patch('backend.describer.strata_stop') as stop:

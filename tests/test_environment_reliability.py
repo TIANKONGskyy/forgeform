@@ -18,7 +18,7 @@ def test_existing_torch_build_selects_gpu_repair(tmp_path, monkeypatch, version,
     commands = []
     monkeypatch.setattr(studio.subprocess, 'run', lambda *a, **k: SimpleNamespace(
         returncode=0, stdout='CUDA_BUILD=' + version + '\nVISION_BUILD=' + vision + '\n'))
-    monkeypatch.setattr(app, 'command', commands.append)
+    monkeypatch.setattr(app, 'command', lambda argv, **kwargs: commands.append(argv))
     app._install_prerequisites([Download('framework', 'pydeps', 'deps')])
     # torch 装了两次也可能（镜像失败→官方），取第一条装 torch 的命令即可
     install = next(c for c in commands if any('torch' in str(x) for x in c))
@@ -106,7 +106,8 @@ def test_torch_download_active_io_is_not_killed_by_shorter_idle_limit(tmp_path, 
     assert not stopped.is_set()
 
 
-def test_silent_torch_download_stops_after_shorter_idle_limit(tmp_path, monkeypatch):
+@pytest.mark.parametrize('package', ['torchvision==0.21', r'C:\cache\torch-2.6.0+cu126-cp312-cp312-win_amd64.whl'])
+def test_silent_torch_download_stops_after_shorter_idle_limit(tmp_path, monkeypatch, package):
     app = Studio(tmp_path)
     stopped = threading.Event()
     class Output:
@@ -122,7 +123,7 @@ def test_silent_torch_download_stops_after_shorter_idle_limit(tmp_path, monkeypa
     monkeypatch.setattr(studio.subprocess, 'Popen', lambda *a, **kw: Child())
     monkeypatch.setattr(app, '_stop_children', lambda children: stopped.set())
     with pytest.raises(RuntimeError, match='无输出且无可观察读写'):
-        app.command([sys.executable, '-m', 'pip', 'install', 'torchvision==0.21'])
+        app.command([sys.executable, '-m', 'pip', 'install', package])
     assert stopped.is_set()
 
 

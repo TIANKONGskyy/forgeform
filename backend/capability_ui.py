@@ -421,7 +421,9 @@ def render():
                 with gr.Row():
                     mo_bvh = gr.Dropdown(bvh_choices, value=bvh_choices[0] if bvh_choices else None,
                                          label="动作（BVH）")
-                    mo_adv = gr.Checkbox(value=False, label="高级：保留更多帧（默认 24 帧循环）")
+                    # Kept hidden for existing API callers: the backend does not
+                    # implement a longer-frame mode yet.
+                    mo_adv = gr.Checkbox(value=False, visible=False, elem_id="motion_more_frames")
                     mo_btn = gr.Button("开始重定向", variant="primary")
                 mo_dl = gr.File(label="动画工程（.blend，含具名 Action）")
                 mo_log = gr.Markdown("等待开始")

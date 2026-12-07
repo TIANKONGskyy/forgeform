@@ -1,4 +1,4 @@
-"""Graphical local control service. Standard library only: starts before pip installs."""
+﻿"""Graphical local control service. Standard library only: starts before pip installs."""
 from __future__ import annotations
 import copy
 import hashlib
@@ -26,6 +26,7 @@ PIP_IDLE_TIMEOUT = 600  # seconds with no output; ordinary long downloads may co
 # 反复重试看起来就是「一直卡在那里」。给到 15 分钟，并靠 IO 计数+心跳判活。
 PIP_TORCH_IDLE_TIMEOUT = 900
 PIP_IDLE_NOTICE = 30
+CUDA_VERIFY_TIMEOUT = 180
 
 class CommandFailed(RuntimeError):
     """A failed child command and its bounded, process-local diagnostic output."""
@@ -377,7 +378,7 @@ class Studio:
             raise ValueError('请先开启日志分享')
         return upload(endpoint, token, self.diagnostic_status()['summary'])
 
-    def command(self, argv, *, env_overrides=None):
+    def command(self, argv, *, env_overrides=None, timeout=None):
         env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
         if env_overrides:
             env.update(env_overrides)
@@ -405,7 +406,9 @@ class Studio:
         idle_timeout = threading.Event()
         activity = [time.monotonic()]
         idle_limit = (PIP_TORCH_IDLE_TIMEOUT if is_pip and
-                      any(re.match(r'^torch(?:vision)?(?:[=<>!~]|$)', str(x)) for x in argv[4:])
+                      any(re.match(r'^torch(?:vision)?(?:[=<>!~]|$)', str(x), re.I) or
+                          re.match(r'^torch(?:vision)?-[^/\\]+\.whl$', Path(str(x)).name, re.I)
+                          for x in argv[4:])
                       else PIP_IDLE_TIMEOUT)
         pip_stage = next((t.get('detail', '') for t in self.job.get('install_tasks', [])
                           if t.get('key') == 'environment'), '')
@@ -439,6 +442,23 @@ class Studio:
                     last_notice = idle
         if is_pip:
             threading.Thread(target=watch_pip, daemon=True).start()
+        wall_timeout = threading.Event()
+        if timeout is not None:
+            def watch_validation():
+                started = time.monotonic()
+                last_notice = started
+                while not finished.wait(min(1, max(.05, timeout / 4))):
+                    now = time.monotonic()
+                    elapsed = now - started
+                    if elapsed >= timeout:
+                        wall_timeout.set()
+                        self.log(f'CUDA 与建模组件验证超过 {timeout:g} 秒，正在停止；请查看日志并检查显卡驱动和 PyTorch。')
+                        self._stop_children([proc])
+                        return
+                    if now - last_notice >= 15:
+                        self._task_detail('environment', f'正在验证 CUDA 与建模组件 · 已运行 {int(elapsed)} 秒')
+                        last_notice = now
+            threading.Thread(target=watch_validation, daemon=True).start()
         last_pip_progress_log = 0.0
         output_tail = deque(maxlen=40)
         try:
@@ -467,6 +487,8 @@ class Studio:
             raise RuntimeError('任务已取消，可重试续传')
         if self.install_abort.is_set():
             raise RuntimeError('任务已取消，可重试续传')
+        if wall_timeout.is_set():
+            raise RuntimeError(f'CUDA 与建模组件验证超时（{timeout:g} 秒），请检查详细日志后重试')
         if idle_timeout.is_set():
             raise RuntimeError(f'依赖安装连续 {idle_limit} 秒无输出且无可观察读写，已停止；请检查网络和安装日志后重试')
         if code:
@@ -700,16 +722,51 @@ class Studio:
         return {'ok': True, 'enabled': enabled,
                 'message': '设置已保存，重新打开铸想后生效。'}
 
+    def _stop_app_for_update(self) -> bool:
+        """更新前自动关掉创作空间（先 terminate 后 kill），返回它本来是否在跑。"""
+        proc = getattr(self, 'app', None)
+        if not (proc and proc.poll() is None):
+            return False
+        self.log('正在关闭创作空间以便更新…')
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        for _ in range(20):
+            if proc.poll() is not None:
+                break
+            time.sleep(0.25)
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        self.app = None
+        return True
+
     @_exclusive_install
     def version_update(self):
-        if self.app and self.app.poll() is None:
-            raise RuntimeError('请先关闭铸想并重新打开，再进入版本与更新（暂不打开创作空间）')
-        self.log('正在下载并安装更新；完成后请关闭并重新打开铸想。')
+        was_running = self._stop_app_for_update()
+        self.log('正在下载并安装更新…')
         code = ('import json,sys; from tools.bootstrap import auto_update; '
-                'r=auto_update(quiet=True); print(json.dumps(r,ensure_ascii=False),flush=True); '
+                'r=auto_update(quiet=True,ignore_pin=True); print(json.dumps(r,ensure_ascii=False),flush=True); '
                 'sys.exit(0 if r.get("ok") else 1)')
-        self.command([sys.executable, '-u', '-c', code])
-        self.log('更新完成，请关闭并重新打开铸想。')
+        try:
+            self.command([sys.executable, '-u', '-c', code])
+        except Exception:
+            if was_running:
+                self.log('更新失败，正在把创作空间重新打开…')
+                try:
+                    self.launch()
+                except Exception as exc:
+                    self.log('重开创作空间失败：' + str(exc))
+            raise
+        self.log('更新完成，正在用新版本重新打开创作空间…')
+        try:
+            self.launch()
+            self.log('创作空间已重新打开。')
+        except Exception as exc:
+            self.log('重开创作空间失败：' + str(exc))
 
     @_exclusive_install
     def runtime_install(self):
@@ -869,7 +926,7 @@ class Studio:
                 'print("CUDA 运算验证通过：" + torch.cuda.get_device_name(0), flush=True)')
         args = [self.python, '-c', code]
         try:
-            self.command(args)
+            self.command(args, timeout=CUDA_VERIFY_TIMEOUT)
             return
         except CommandFailed as exc:
             if self.cancelled.is_set() or self.install_abort.is_set():
@@ -879,16 +936,17 @@ class Studio:
                 raise
         self.log('PyTorch 加载失败（c10.dll / WinError 1114），正在诊断…')
         from backend import torch_doctor as _doc
-        info = _doc.diagnose(self.python)
+        self._task_detail('environment', '正在诊断 PyTorch 与系统运行库')
+        info = _doc.diagnose(self.python, should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set())
         self.log('现场：' + _doc.summary(info))
         if self.cancelled.is_set() or self.install_abort.is_set():
             raise RuntimeError('任务已取消，可重试续传')
-        if _doc.retry_clean_env(self.python):
+        if _doc.retry_clean_env(self.python, should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set()):
             # Verify the actual CUDA/model imports in precisely the diagnostic PATH.
             clean = {'PATH': os.environ.get('SystemRoot', r'C:\Windows') + r'\System32',
                      'PYTHONPATH': '', 'PYTHONHOME': ''}
             try:
-                self.command(args, env_overrides=clean)
+                self.command(args, env_overrides=clean, timeout=CUDA_VERIFY_TIMEOUT)
             except CommandFailed:
                 if self.cancelled.is_set() or self.install_abort.is_set():
                     raise
@@ -900,17 +958,19 @@ class Studio:
             raise RuntimeError('任务已取消，可重试续传')
         if not (info['vcruntime'] and info['msvcp']):
             if _doc.try_vcruntime_repair(self.log):
-                self.command(args)
+                self.command(args, timeout=CUDA_VERIFY_TIMEOUT)
                 self.log('VC++ 运行库已补齐，CUDA 与建模组件验证通过。')
                 return
         try:
             from backend import torch_install as _torch
+            self._task_detail('environment', 'CUDA 验证失败，正在重新安装 PyTorch')
             _torch.install(self.python, self.command, lambda m: self.log(str(m)),
                            extra_args=['--force-reinstall'],
                            should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set())
             if self.cancelled.is_set() or self.install_abort.is_set():
                 raise RuntimeError('任务已取消，可重试续传')
-            self.command(args)
+            self._task_detail('environment', '正在重新验证 CUDA 与建模组件')
+            self.command(args, timeout=CUDA_VERIFY_TIMEOUT)
             self.log('PyTorch 已重装，CUDA 与建模组件验证通过。')
         except Exception as exc:
             if self.cancelled.is_set() or self.install_abort.is_set():

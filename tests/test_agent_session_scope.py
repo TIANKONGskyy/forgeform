@@ -51,7 +51,7 @@ def test_menus_require_real_scoped_observation(scoped):
                              project_id='project-a', open_menus=['library'])
     options = choices.choices(scoped, session_id='one')['choices']
     assert next(c for c in options if c['id'] == 'library')['enabled']
-    assert not next(c for c in options if c['id'] == 'say')['enabled']
+    assert 'say' not in {c['id'] for c in options}
 
 
 def test_external_mutation_is_not_reported_as_executed(scoped):
@@ -217,3 +217,58 @@ def test_claim_is_atomic_and_empty_release_rejected(monkeypatch):
     with pytest.raises(PermissionError):
         instance.release('')
     instance.release(instance.owner()['agent_id'])
+
+
+def test_session_observation_compatibility_hides_private_state(scoped):
+    from backend.agent_ui import screen
+    dispatch.set_ui_snapshot(['send_btn'], session_id='one', project_id='project-a')
+    sessions = dispatch.get_ui_sessions()
+    assert sessions['one']['project_id'] == 'project-a'
+    assert '_state' not in sessions['one']
+    sessions['one']['elem_ids'].append('mutated')
+    assert 'mutated' not in dispatch.ui_snapshot('one', 'project-a')['elem_ids']
+    assert any(item['session_id'] == 'one' for item in screen.live_sessions())
+
+
+def test_unwired_visible_choices_stay_disabled(scoped):
+    dispatch.set_ui_snapshot(['send_btn', 'chat_input', 'img_model_dd'],
+                             session_id='one', project_id='project-a')
+    items = {item['action']: item for item in choices.choices(scoped, session_id='one')['choices']}
+    for action in ('chat.send', 'chat.set_requirement', 'settings.set_model'):
+        assert action not in items
+
+
+def test_no_global_project_polling_overwrites_sessions():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / 'app.py').read_text(encoding='utf-8')
+    assert "getattr(conv, \"current_project\", None) or {}\n                folder = live" not in source
+    assert "tick(_ui_sync" not in source
+
+
+def test_public_choices_and_state_hide_unwired_actions(scoped):
+    dispatch.set_ui_snapshot(['send_btn', 'btn_gen', 'quality_radio'], session_id='one', project_id='project-a')
+    public = choices.choices(scoped, session_id='one')['choices']
+    assert not {'say', 'gen_image'} & {item['id'] for item in public}
+    assert 'quality' in {item['id'] for item in public}
+    assert 'chat.send' in dispatch.actions() and 'actions.generate_image' in dispatch.actions()
+    with pytest.raises(ValueError):
+        choices.choose('say', {'text': 'hello'}, actor='tester', session_id='one', project_id='project-a')
+    snap = dispatch.state_snapshot('one', 'project-a')
+    exposed = {a['id'] for region in snap['regions'].values() for a in region['actions']}
+    assert exposed == set(dispatch.public_actions())
+
+
+def test_generator_does_not_prune_edited_or_unlisted_files(tmp_path, monkeypatch):
+    import hashlib
+    import tools.gen_agent_skills as gen
+    monkeypatch.setattr(gen, 'OUT', tmp_path)
+    obsolete = tmp_path / 'tutorials' / 'chat-send.md'
+    obsolete.parent.mkdir(parents=True)
+    obsolete.write_text('custom changes', encoding='utf-8')
+    unrelated = tmp_path / 'keep.md'
+    unrelated.write_text('personal', encoding='utf-8')
+    monkeypatch.setattr(gen, 'OBSOLETE_GENERATED', {
+        'tutorials/chat-send.md': hashlib.sha256(b'original generated text').hexdigest()})
+    gen.write_all()
+    assert obsolete.read_text(encoding='utf-8') == 'custom changes'
+    assert unrelated.read_text(encoding='utf-8') == 'personal'

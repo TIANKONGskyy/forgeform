@@ -81,7 +81,11 @@ def main(argv=None) -> int:
                 body = node.body
                 stmts = [n for n in body if not isinstance(n, ast.Expr) or not isinstance(getattr(n, "value", None), ast.Constant)]
                 empty = len(stmts) <= 1 and (not stmts or isinstance(stmts[0], (ast.Pass, ast.Return)))
-                if refs <= 1:
+                # 2026-12-06：带装饰器的函数按"已注册"算引用。
+                # @action("chat.new") 这类注册用的是**字符串 id**，函数名在代码里
+                # 永远不会再出现 —— 原来一律算"无引用"，57 条里大半是这种误报。
+                has_deco = bool(getattr(node, "decorator_list", []))
+                if refs <= 1 and not has_deco:
                     defs.setdefault("unused", []).append(f"{rel}:{node.lineno} {name}")
                 elif empty:
                     defs.setdefault("empty", []).append(f"{rel}:{node.lineno} {name}")

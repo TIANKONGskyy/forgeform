@@ -1,13 +1,13 @@
 ---
 name: forgeform-settings
-description: 铸想 ForgeForm 的「画质与模型」区域能力：设置画质, 设置出图/建模模型。
+description: 铸想 ForgeForm 的「画质与模型」区域能力：设置画质。
   当需要画质与模型相关操作时使用；只允许调用本区域列出的动作，不能跨级。
 ---
 
 # 画质与模型（settings）
 
 ## 何时使用
-用户要画质与模型相关的操作（设置画质, 设置出图/建模模型）时。
+用户要画质与模型相关的操作（设置画质）时。
 
 ## 先看状态
 ```
@@ -20,7 +20,6 @@ GET /agent/choices?session_id=<会话>&project_id=<作品>
 | 动作 | 界面按钮 | 参数 | 前置 |
 |---|---|---|---|
 | `quality` | 设置画质 | quality | — |
-| `model` | 设置出图/建模模型 | kind, key | — |
 
 ## 调用
 ```

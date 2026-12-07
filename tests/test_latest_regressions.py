@@ -128,7 +128,7 @@ class InstallFallbackTest(unittest.TestCase):
         self.studio.plans['deps'] = Profile('deps', 'deps', '', 'direct',
             downloads=[Download('framework', 'pydeps', 'dependencies')])
         calls = []
-        def command(argv):
+        def command(argv, **kwargs):
             calls.append(argv)
             # 2026-12-05：优先 PyPI；这里把 PyPI / gh-proxy / ghfast / codeload 都打断，
             #   验证最后一个兜底是 github.com 直连。

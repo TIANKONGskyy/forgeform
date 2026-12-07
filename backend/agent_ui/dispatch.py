@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import copy
+import os
 import threading
 import time
 from pathlib import Path
@@ -32,6 +33,9 @@ _BUTTON_BY_ACTION = {
 }
 
 _ACTIONS: dict[str, Action] = {}
+# Visibility alone does not mean an Agent action has a matching UI callback.
+UI_WIRED_ACTIONS = frozenset({'library.list', 'viewer.outputs', 'settings.set_quality',
+                              'menu.open', 'library.select', 'chat.new'})
 _OPEN_MENUS: set[str] = set()
 _LOCK = threading.Lock()
 _context: Callable[[], tuple[Any, dict]] | None = None
@@ -74,6 +78,10 @@ def action(action_id: str, *, region: str, label: str, args: tuple[ArgSpec, ...]
 
 def actions() -> dict[str, Action]:
     return dict(_ACTIONS)
+
+
+def public_actions() -> dict[str, Action]:
+    return {key: action for key, action in _ACTIONS.items() if key in UI_WIRED_ACTIONS}
 
 
 # ── 菜单状态（二级菜单必须先展开）───────────────────────────────
@@ -120,9 +128,10 @@ def set_ui_snapshot(elem_ids: list[str], *, session_id: str = '',
 
 
 def get_ui_sessions() -> dict:
-    """读取活着的界面会话（与写入同一份存储）。"""
+    """Compatibility view of session observations, without private state."""
     with _SNAPSHOT_LOCK:
-        return {k: dict(v) for k, v in _UI_SESSIONS.items()}
+        return {key: {k: copy.deepcopy(v) for k, v in value.items() if k != '_state'}
+                for key, value in _UI_SESSIONS.items()}
 
 
 def ui_snapshot(session_id: str = '', project_id: str | None = None) -> dict:
@@ -266,6 +275,31 @@ def _choice_gate(action_id: str, state: dict, session_id: str) -> None:
         raise PermissionError(f"当前没有这个选项：{cid}（{'' if cur is None else cur['reason']}）")
 
 
+_STEP_DELAY: dict = {"v": None}
+
+
+def _step_delay() -> float:
+    """每步之间停多久（秒）。默认 1 秒，让人跟得上 Agent 的操作。
+
+    配置：config.json → runtime.agent_step_delay；环境变量可临时覆盖。
+    """
+    if _STEP_DELAY["v"] is not None:
+        return _STEP_DELAY["v"]
+    val = 1.0
+    try:
+        env = os.environ.get("FORGEFORM_AGENT_STEP_DELAY")
+        if env is not None:
+            val = float(env)
+        else:
+            cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+            val = float(((cfg.get("runtime") or {}).get("agent_step_delay", 1.0)))
+    except Exception:
+        val = 1.0
+    val = max(0.0, min(val, 10.0))
+    _STEP_DELAY["v"] = val
+    return val
+
+
 def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
              progress=None, ctx=None, session_id: str = '', project_id: str | None = None) -> dict:
     """执行一个注册表动作。返回结构化结果（含 effects）。"""
@@ -283,7 +317,7 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
     if actor not in ("human", "tutorial"):
         if not session_id or project_id is None or state.get('folder', '') != project_id:
             raise PermissionError('需要与当前界面及项目匹配的会话')
-        if action_id not in ('library.list', 'viewer.outputs', 'settings.set_quality', 'menu.open', 'library.select', 'chat.new'):
+        if action_id not in UI_WIRED_ACTIONS:
             raise PermissionError('该操作尚未接入同会话界面回调')
 
     with _LOCK:
@@ -322,6 +356,11 @@ def dispatch(action_id: str, args: dict | None = None, *, actor: str = "agent",
                         action=action_id, elem=a.elem_id, label=a.label,
                         session_id=session_id, project_id=state.get('folder', ''),
                         instance=_instance.INSTANCE_ID, agent=_instance.owner().get("agent_id", ""))
+        # 2026-12-06：停顿只为「让 Agent 操作时人跟得上」。
+        # 人/教程本来就是自己点的，不能再等一秒（实测每点一次多等 1 秒）。
+        _delay = _step_delay() if actor not in ("human", "tutorial") else 0.0
+        if _delay > 0:
+            time.sleep(_delay)
         try:
             import inspect
             kwargs = dict(args)
@@ -359,11 +398,14 @@ def state_snapshot(session_id: str = '', project_id: str | None = None) -> dict:
     menus = scoped.get('open_menus', [])
     from ui.pure import _buttons_for_phase
     btns = _buttons_for_phase(state.get("phase", "empty"), state)
-    visible_buttons = [k for k, v in btns.items() if _vis(v)]
+    public_button_keys = {_BUTTON_BY_ACTION[aid] for aid in UI_WIRED_ACTIONS if aid in _BUTTON_BY_ACTION}
+    visible_buttons = [k for k, v in btns.items() if k in public_button_keys and _vis(v)]
     regions = {}
     for rid, region in REGIONS.items():
         acts = []
         for aid, a in _ACTIONS.items():
+            if aid not in UI_WIRED_ACTIONS:
+                continue
             if a.region != rid:
                 continue
             acts.append({"id": aid, "label": a.label, "visible": action_visible(aid, state, session_id),

@@ -16,24 +16,86 @@ from .prompt_enhancer import enhance_local as llm_enhance, split_sections, is_ol
 logger = get_logger("pipeline")
 
 
+_VRAM_GB_CACHE: dict = {"v": None}
+
+
+def _vram_gb() -> float:
+    """总显存（GB）。拿不到返回 0（当作"未知"，调用方按配置走，不乱降档）。"""
+    if _VRAM_GB_CACHE["v"] is not None:
+        return _VRAM_GB_CACHE["v"]
+    gb = 0.0
+    try:
+        import subprocess
+        r = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        gb = round(float(r.stdout.strip().splitlines()[0].strip()) / 1024, 1)
+    except Exception:
+        try:
+            import torch
+            if torch.cuda.is_available():
+                _free, total = torch.cuda.mem_get_info()
+                gb = round(total / 1024 ** 3, 1)
+        except Exception:
+            gb = 0.0
+    _VRAM_GB_CACHE["v"] = gb
+    return gb
+
+
+def _octree_cap_by_vram(vram_gb: float) -> int | None:
+    """按显存给建模八叉树封顶（2026-12-06，数据来自笔记本 #87 实测）。
+
+    实测（RTX 3060 Laptop 6 GB / hunyuan_mini）：
+      128 → 31 s /  6.7 万面      192 → 51 s / 14.9 万面
+      256 → 79 s / 26.6 万面      320 → 158 s / 41.2 万面
+    显存占用几乎不随八叉树涨（4.3→4.7 GB），所以按显存分档是安全的：
+      < 8 GB → 256（79 s 可接受，细节翻倍）
+      8–12 GB → 320
+      ≥ 12 GB → 不额外封顶（交给 config）
+    拿不到显存（0）时返回 None，不擅自降档。
+    """
+    if vram_gb <= 0:
+        return None
+    if vram_gb < 8:
+        return 256
+    if vram_gb < 12:
+        return 320
+    return None
+
+
 def _limit_3d_octree(requested: int, config: dict) -> tuple[int, int | None]:
     """Apply a chosen runtime limit, including to explicit quality overrides."""
     raw = (config.get("runtime") or {}).get("max_3d_octree")
+    caps = []
     try:
         cap = int(raw)
+        if 64 <= cap <= 1024:
+            caps.append(cap)
     except (TypeError, ValueError):
+        pass
+    by_vram = _octree_cap_by_vram(_vram_gb())
+    if by_vram:
+        caps.append(by_vram)
+    if not caps:
         return requested, None
-    if not 64 <= cap <= 1024:
-        return requested, None
-    return min(requested, cap), cap
+    effective = min(caps)
+    return min(requested, effective), effective
 
 
 def _limit_image_dimensions(width: int, height: int, config: dict) -> tuple[int, int]:
-    """Scale down to a chosen resource cap while preserving the aspect ratio."""
+    """Scale down to a chosen resource cap while preserving the aspect ratio.
+
+    2026-12-06：分辨率只在显存 ≥12 GB 时才值得放宽。
+    实测（#87）：标准档 512→768 耗时 30→51 s、显存 3.1→4.6 GB，
+    而归一化清晰度反而从 257 降到 107（步数没跟着加）。6 GB 机器上不要放开。
+    """
     try:
         cap = int((config.get("runtime") or {}).get("max_image_dimension"))
     except (TypeError, ValueError):
         return width, height
+    if _vram_gb() and _vram_gb() < 12:
+        cap = min(cap, 512)
     if cap < 64 or cap > 4096 or max(width, height) <= cap:
         return width, height
     factor = cap / max(width, height)
@@ -475,7 +537,7 @@ class Pipeline:
         except Exception as _e:
             print(f"[prompt] ⚠️ 兜底清理异常（忽略）: {_e!r}")
 
-        print(f"[prompt] 提交后端前的提示词({len(prompt)}字符，后端可能按模型长度整理): {prompt[:300]}")
+        print(f"[prompt] 实际提交给模型({len(prompt)}字符): {prompt[:300]}")
 
         # 负向提示词回退
         if not negative:
@@ -1390,6 +1452,22 @@ class Pipeline:
         input_image = image_path or self.state.selected_image_path
         if not input_image or not Path(input_image).exists():
             return StageResult(False, error="未选择图片或图片不存在")
+
+        # ★ 2026-12-06（本机）：建模前先把**出图模型彻底卸掉再回收**。
+        #   实测：连续出几张图后进程私有内存涨到 8.5 GB，提交内存只剩 3 GB，
+        #   建模需要 7.6 GB → 直接被内存守卫挡住（用户看到的就是"卡在建模"）。
+        #   出图模型对建模毫无用处，先卸掉再 squeeze，能救回多少算多少。
+        try:
+            # self.comfy is either a direct backend, a hybrid router or a
+            # shared ComfyUI client. Only the locally owned direct backend may
+            # release its models; never unload a shared service here.
+            _bk = self.comfy
+            _direct = getattr(_bk, '_direct', None) if getattr(_bk, 'name', '') == 'hybrid' else _bk
+            release = getattr(_direct, 'release_image_models', None)
+            if callable(release):
+                release()
+        except Exception as _e:
+            print(f"[DSH] 建模前释放内存跳过：{_e!r}", flush=True)
 
         # ★ 2026-11-13：建模前先处理参考图（Meshy / Tripo / 混元都这么做）
         #   ① rembg 去背景 —— 背景会被当成几何重建，实测模型底下会多一块平板

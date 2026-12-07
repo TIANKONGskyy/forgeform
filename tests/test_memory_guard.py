@@ -38,12 +38,20 @@ def test_unknown_limit_is_not_a_blocker(monkeypatch):
     assert mg.ensure_commit(999.0) is None
 
 
-def test_ensure_commit_raises_with_actionable_text():
+def test_ensure_commit_blocks_when_close():
+    """系统页面文件未必能够增长，不能把不足的提交空间当作可用。"""
     info = mg.CommitInfo(limit_gb=12.0, available_gb=6.0, used_gb=6.0)
+    with pytest.raises(RuntimeError):
+        mg.ensure_commit(7.6, what="3D 模型", info=info)
+
+
+def test_ensure_commit_raises_when_far_short():
+    """差太多（< 50%）才拒绝，并给出能照做的提示。"""
+    info = mg.CommitInfo(limit_gb=12.0, available_gb=2.0, used_gb=10.0)
     with pytest.raises(RuntimeError) as exc:
         mg.ensure_commit(7.6, what="3D 模型", info=info)
     msg = str(exc.value)
-    assert "7.6" in msg and "6.0" in msg and "12.0" in msg
+    assert "7.6" in msg and "2.0" in msg and "12.0" in msg
     assert "快速" in msg
 
 

@@ -414,6 +414,20 @@ class DirectBackend:
 
     name = "direct"
 
+    def release_image_models(self) -> bool:
+        """Release only owned image models when no direct inference is active."""
+        if not _INFERENCE_LOCK.acquire(blocking=False):
+            return False
+        try:
+            keeper = self._keeper
+            keys = keeper.keys
+            if any(key.startswith('image:') for key in keys):
+                keeper.unload(keep=[key for key in keys if not key.startswith('image:')])
+                purge('（建模前释放出图模型）')
+            return True
+        finally:
+            _INFERENCE_LOCK.release()
+
     def __init__(self, config: dict):
         self.config = config or {}
         self._paths = self.config.get("paths") or {}

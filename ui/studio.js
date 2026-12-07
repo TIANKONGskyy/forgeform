@@ -179,7 +179,12 @@ async function poll(){try{const s=await api('status'),j=s.job;window.connectionE
   jobBusy=jobIsBusy(j.status);
   const showJob=$('show-job'); if(showJob) showJob.hidden=j.status==='idle';
   try{if(launchPending&&!s.ready){const el=document.querySelector('#create-empty p');if(el)el.textContent='创作空间正在启动（约 10-20 秒，首次加载更久）…'}}catch(_){}
-  await syncWorkspace(s);renderScan(s.snapshot);$('top-status').textContent=jobBusy?(j.status==='cancelling'?'正在取消，等待任务退出':j.label):s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle'&&!s.install_session;$('pause').hidden=j.status!=='running'||j.kind!=='install';$('resume').hidden=jobBusy||!s.install_session;if(j.status==='idle'&&s.install_session){j.label='上次安装中断，可继续安装';}$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',cancelling:'正在取消，等待任务退出',pausing:'正在暂停，等待任务退出',paused:'已暂停',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=!jobBusy;$('cancel').disabled=j.status!=='running';$('cancel').textContent=j.status==='cancelling'?'正在取消…':'取消任务';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=jobBusy?'正在处理，详细记录会持续更新。':''}
+  await syncWorkspace(s);
+      if (s.ready && !window.__ffAutoWorkspace) {
+        const ov = document.getElementById('overview');
+        if (ov && !ov.hidden) { window.__ffAutoWorkspace = true; page('create'); }
+      }
+      renderScan(s.snapshot);$('top-status').textContent=jobBusy?(j.status==='cancelling'?'正在取消，等待任务退出':j.label):s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle'&&!s.install_session;$('pause').hidden=j.status!=='running'||j.kind!=='install';$('resume').hidden=jobBusy||!s.install_session;if(j.status==='idle'&&s.install_session){j.label='上次安装中断，可继续安装';}$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',cancelling:'正在取消，等待任务退出',pausing:'正在暂停，等待任务退出',paused:'已暂停',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=!jobBusy;$('cancel').disabled=j.status!=='running';$('cancel').textContent=j.status==='cancelling'?'正在取消…':'取消任务';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=jobBusy?'正在处理，详细记录会持续更新。':''}
 // 下载中的文件级进度：只显示"第几步"时，30 GB 的模型看着像卡死
 if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;if(lastAction?.name==='update'&&j.status==='done'){versionAvailable=false;versionRestartPending=true;$('update-badge').hidden=true;$('version-update').disabled=true;$('version-message').textContent='更新完成，请关闭并重新打开铸想。';}renderInstallTasks(j);renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
 poll();setInterval(poll,1500);
@@ -657,4 +662,40 @@ ping(); setInterval(ping, 5000);
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&openMenu){const t=openMenu.trigger;close();t.focus()}});
   function scan(){document.querySelectorAll('select').forEach(enhance)}
   scan();new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
+})();
+
+
+/* 2026-12-06：双击快捷方式后自动把创作空间拉起来。
+ * 原来的流程是「打开 Studio → 还得点一次『打开创作空间』」，
+ * 用户以为程序没启动成功。这里在页面加载 1.2 秒后自动请求一次启动；
+ * 已经在跑（s.ready）就什么都不做。
+ */
+(() => {
+  if (window.__ffAutoLaunched) return;
+  window.__ffAutoLaunched = true;
+  let tried = false;
+  async function autoLaunch() {
+    if (tried) return;
+    try {
+      const r = await fetch('/api/status', {cache: 'no-store'});
+      if (!r.ok) throw Error('状态读取失败');
+      const s = await r.json();
+      if (s.ready) { tried = true; return; }
+      if (jobIsBusy(s.job?.status)) { setTimeout(autoLaunch, 10000); return; }
+      if (!s.runtime_ready) return;
+      tried = true;
+      const res = await fetch('/api/launch', {
+        method: 'POST',
+        headers: {'X-Studio-Token': window.STUDIO_TOKEN || '', 'Content-Type': 'application/json'},
+        body: '{}',
+      });
+      if (!res.ok) {
+        const details = await res.json().catch(() => ({}));
+        console.log('[auto] 创作空间启动失败:', details.error || res.status);
+      }
+    } catch (e) {
+      console.log('[auto] 启动请求失败:', e && e.message);
+    }
+  }
+  setTimeout(autoLaunch, 1200);
 })();

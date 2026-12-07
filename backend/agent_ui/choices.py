@@ -55,11 +55,13 @@ def choices(state: dict | None = None, *, session_id: str = '', project_id: str 
     fresh = bool(visible) and (snap.get("age_s") is not None) and (snap["age_s"] <= 20.0)
     items = []
     for action_id, (cid, label) in _CHOICE_OF.items():
+        if action_id not in _d.UI_WIRED_ACTIONS:
+            continue
         a = _d.actions().get(action_id)
         if not a:
             continue
         on_screen = (a.elem_id in visible) if fresh else None
-        wired = action_id in ('library.list', 'viewer.outputs', 'settings.set_quality', 'menu.open', 'library.select', 'chat.new')
+        wired = action_id in _d.UI_WIRED_ACTIONS
         menu_open = all(m in snap.get('open_menus', []) for m in a.requires_open)
         from .visible_assets import visible_assets
         options = visible_assets(session_id, current_project) if action_id == 'library.select' else []
@@ -90,10 +92,10 @@ def choose(choice_id: str, payload: dict | None = None, actor: str = "agent", *,
     """Agent 只会这一个动作：选一个当前可用的选项。"""
     payload = payload or {}
     for action_id, (cid, _label) in _CHOICE_OF.items():
-        if cid != choice_id:
+        if cid != choice_id or action_id not in _d.UI_WIRED_ACTIONS:
             continue
         return {"choice": cid, "action": action_id,
                 "result": _d.dispatch(action_id, payload, actor=actor,
                                       session_id=session_id, project_id=project_id)}
-    available = [cid for cid, _ in _CHOICE_OF.values()]
+    available = [cid for aid, (cid, _) in _CHOICE_OF.items() if aid in _d.UI_WIRED_ACTIONS]
     raise ValueError(f"没有这个选项：{choice_id}（可选：{', '.join(available)}）")

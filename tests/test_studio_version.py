@@ -23,11 +23,31 @@ def test_version_check_endpoint_reports_update(tmp_path, monkeypatch):
         thread.join()
 
 
-def test_version_update_blocks_running_creative_process(tmp_path):
+def test_version_update_stops_and_restarts_creative_process(tmp_path):
+    """4.6.4：更新不再拒绝，而是**自动停掉创作空间 → 更新 → 自动重新打开**。"""
     app = Studio(tmp_path)
-    app.app = type('Running', (), {'poll': lambda self: None})()
-    with pytest.raises(RuntimeError, match='关闭铸想'):
-        app.version_update()
+    actions = []
+    state = {'running': True}
+
+    class Running:
+        def poll(self):
+            return None if state['running'] else 0
+
+        def terminate(self):
+            actions.append('terminate')
+            state['running'] = False
+
+        def kill(self):
+            actions.append('kill')
+            state['running'] = False
+
+    app.app = Running()
+    app.command = lambda argv: actions.append('update')
+    app.launch = lambda: actions.append('launch')
+    app.version_update()
+    assert actions[0] == 'terminate'
+    assert 'update' in actions
+    assert actions[-1] == 'launch', actions
 
 
 def test_version_update_is_tracked_as_cancellable_command(tmp_path):
