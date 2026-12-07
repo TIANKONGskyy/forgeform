@@ -92,6 +92,39 @@ def rank_sources(sources, size, seconds=4):
     return sorted(sources, key=lambda source: -scores.get(source, -1))
 
 
+
+def _codeload_source(repo: str, tag: str, cache) -> Path | None:
+    """回退：从 codeload 拉该 tag 的源码包（资产主机不可达时）。"""
+    cache = Path(cache)
+    cache.mkdir(parents=True, exist_ok=True)
+    dest = cache / f'codeload-{tag}.zip'
+    if dest.is_file() and dest.stat().st_size > 1024:
+        return dest
+    urls = [
+        f'https://codeload.github.com/{repo}/zip/refs/tags/{tag}',
+        f'https://gh-proxy.com/https://codeload.github.com/{repo}/zip/refs/tags/{tag}',
+        f'https://ghfast.top/https://codeload.github.com/{repo}/zip/refs/tags/{tag}',
+    ]
+    for url in urls:
+        try:
+            print('改用 codeload 源码包：' + url.split('/')[2], flush=True)
+            req = urllib.request.Request(url, headers={'User-Agent': 'ForgeForm-launcher'})
+            tmp = dest.with_suffix('.part')
+            with urlopen(req, timeout=60) as r, open(tmp, 'wb') as f:
+                while True:
+                    buf = r.read(262144)
+                    if not buf:
+                        break
+                    f.write(buf)
+            if tmp.stat().st_size > 1024:
+                tmp.replace(dest)
+                return dest
+            tmp.unlink(missing_ok=True)
+        except Exception:                        # noqa: BLE001
+            continue
+    return None
+
+
 def fetch(repo, tag, cache):
     url, size, digest = release_metadata(repo, tag)
     cache = Path(cache)
@@ -132,4 +165,9 @@ def fetch(repo, tag, cache):
                 print('更新包校验失败，切换来源。', flush=True)
         except (OSError, ValueError, RuntimeError) as exc:
             print('更新来源失败：' + str(exc), flush=True)
+    # 2026-12-07：资产主机（release-assets.githubusercontent.com）本机不可达，
+    #   但 codeload 源码包可用 —— 更新只需要源码树，用它兜底。
+    src_zip = _codeload_source(repo, tag, cache)
+    if src_zip is not None:
+        return src_zip
     raise RuntimeError('所有更新来源均不可用，已保留可续传数据')

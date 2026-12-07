@@ -121,6 +121,45 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise _RedirectSeen(newurl)
 
+
+# ── 资产下载的多通道回退（2026-12-07）─────────────────────────────
+ASSET_MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"]
+
+
+def _asset_urls(tag: str, name: str) -> list[str]:
+    base = f"https://github.com/{REPO}/releases/download/{tag}/{name}"
+    out = [m + base if m else base for m in ASSET_MIRRORS]
+    # codeload 源码包：不含预编译资产，但更新只需要源码树，可作最后兜底
+    out.append(f"https://codeload.github.com/{REPO}/zip/refs/tags/{tag}")
+    return out
+
+
+def _download_first(urls: list[str], dest: Path, log=print, timeout: int = 30) -> tuple[bool, str]:
+    """按顺序尝试每个 URL，成功写 dest 返回 (True, url)。"""
+    for url in urls:
+        try:
+            log(f"  下载 {url[:90]}")
+            req = urllib.request.Request(url, headers={"User-Agent": "ForgeForm-launcher"})
+            tmp = dest.with_suffix(dest.suffix + ".part")
+            total = 0
+            with urllib.request.urlopen(req, timeout=timeout) as r, open(tmp, "wb") as f:
+                while True:
+                    buf = r.read(262144)
+                    if not buf:
+                        break
+                    f.write(buf)
+                    total += len(buf)
+            if total < 1024:
+                tmp.unlink(missing_ok=True)
+                log("    内容过小，换下一个通道")
+                continue
+            tmp.replace(dest)
+            return True, url
+        except Exception as exc:                  # noqa: BLE001
+            log(f"    失败：{type(exc).__name__}")
+            continue
+    return False, ""
+
 def check_update(timeout: int = 3) -> dict:
     """查最新版。返回 {ok, has_network, latest, current, newer, url}。
 
