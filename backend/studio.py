@@ -1687,8 +1687,36 @@ class Studio:
         if comfy.exists():
             items.append({'key': 'comfyui', 'path': str(comfy),
                           'gb': round(self._dir_size(comfy) / 1024 ** 3, 2)})
+        # 快捷方式（桌面 + 开始菜单）与安装目录本身
+        shortcuts = self._shortcut_paths()
+        for sp in shortcuts:
+            if Path(sp).exists():
+                items.append({'key': 'shortcut', 'path': sp, 'gb': 0.0,
+                              'note': '铸想快捷方式'})
+        # %LOCALAPPDATA%\ForgeForm（铸想自建的运行时目录）
+        local_rt = Path(os.environ.get('LOCALAPPDATA', '')) / 'ForgeForm'
+        if local_rt.is_dir() and os.environ.get('LOCALAPPDATA'):
+            items.append({'key': 'local_runtime', 'path': str(local_rt),
+                          'gb': round(self._dir_size(local_rt) / 1024 ** 3, 2)})
+        items.append({'key': 'install_dir', 'path': str(self.root),
+                      'gb': round(self._dir_size(self.root) / 1024 ** 3, 2),
+                      'note': '安装目录本身（最后删）'})
         return {'ok': True, 'items': items, 'extras': extras,
                 'root': str(self.root)}
+
+    def _shortcut_paths(self):
+        """铸想在桌面与开始菜单里的快捷方式（只认这两个名字）。"""
+        names = ['铸想 ForgeForm.lnk', 'ZYKT铸想.lnk']
+        dirs = [os.path.join(os.path.expanduser('~'), 'Desktop'),
+                os.path.join(os.environ.get('APPDATA', ''), 'Microsoft', 'Windows',
+                             'Start Menu', 'Programs')]
+        out = []
+        for d in dirs:
+            for n in names:
+                p_ = os.path.join(d, n)
+                if os.path.isfile(p_):
+                    out.append(p_)
+        return out
 
     @_exclusive_install
     def uninstall_full(self, data=None):
@@ -1725,9 +1753,45 @@ class Studio:
             freed = self._dir_size(comfy)
             shutil.rmtree(comfy, ignore_errors=True)
             report.append(('comfyui', round(freed / 1024 ** 3, 2)))
+        # 快捷方式
+        for sp in self._shortcut_paths():
+            try:
+                os.remove(sp)
+                report.append(('shortcut:' + os.path.basename(sp), 0))
+            except OSError as exc:
+                self.log('删快捷方式失败：' + str(exc))
+        # %LOCALAPPDATA%\ForgeForm
+        local_rt = Path(os.environ.get('LOCALAPPDATA', '')) / 'ForgeForm'
+        if local_rt.is_dir() and os.environ.get('LOCALAPPDATA'):
+            freed = self._dir_size(local_rt)
+            shutil.rmtree(local_rt, ignore_errors=True)
+            if local_rt.exists():
+                self.log('部分文件占用中，重启后再删一次即可：' + str(local_rt))
+            else:
+                report.append(('local_runtime', round(freed / 1024 ** 3, 2)))
+        root_path = Path(str(self.root)).resolve()
         self.log(f'卸载完成：{report}')
+        # 最后删安装目录本身（当前进程在该目录内，先尝试删，剩下的交给一个延迟任务）
+        try:
+            shutil.rmtree(root_path, ignore_errors=True)
+        except OSError:
+            pass
+        if root_path.exists():
+            script = (
+                '$p = $env:FF_UNINSTALL_ROOT; '
+                'Start-Sleep -Seconds 3; '
+                'Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue'
+            )
+            try:
+                subprocess.Popen(['powershell', '-NoProfile', '-WindowStyle', 'Hidden',
+                                  '-ExecutionPolicy', 'Bypass', '-Command', script],
+                                 env={**os.environ, 'FF_UNINSTALL_ROOT': str(root_path)},
+                                 close_fds=True)
+                self.log('安装目录将在 3 秒后彻底删除：' + str(root_path))
+            except OSError as exc:
+                self.log('安装目录删除失败，请手动删：' + str(root_path) + ' ' + str(exc))
         return {'ok': True, 'report': report,
-                'message': '已卸载铸想及它装的环境/模型。安装目录可手动删除。'}
+                'message': '铸想已完全卸载（含安装目录与快捷方式）。'}
 
     def purge(self, scope: str = 'all'):
         """删掉铸想自己装的东西。scope: all | runtime | models | outputs。
