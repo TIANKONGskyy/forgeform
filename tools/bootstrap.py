@@ -73,6 +73,54 @@ def _version_tuple(v: str) -> tuple[int, ...]:
         return (0,)
 
 
+
+def _release_url_via_redirect(timeout: int = 6) -> str:
+    """github.com/<repo>/releases/latest 会 302 到带 tag 的地址（不需要 api 域名）。"""
+    url = f"https://github.com/{REPO}/releases/latest"
+    try:
+        req = urllib.request.Request(url, method="GET", headers={
+            "User-Agent": "ForgeForm-launcher"})
+        opener = urllib.request.build_opener(_NoRedirect)
+        with opener.open(req, timeout=timeout) as r:
+            loc = r.headers.get("Location") or ""
+            if not loc:
+                return ""
+            tag = loc.rstrip("/").rsplit("/", 1)[-1]
+            return tag.lstrip("v") if tag else ""
+    except _RedirectSeen as exc:
+        loc = getattr(exc, "location", "") or ""
+        tag = loc.rstrip("/").rsplit("/", 1)[-1]
+        return tag.lstrip("v") if tag else ""
+    except Exception:                            # noqa: BLE001
+        return ""
+
+
+def _release_tag_scrape(timeout: int = 8) -> str:
+    """最后兜底：直接抓 releases 页面里的 /releases/tag/vX.Y.Z。"""
+    import re
+    for base in (f"https://github.com/{REPO}/releases", f"https://codeload.github.com/{REPO}/zip/refs/heads/main"):
+        try:
+            req = urllib.request.Request(base, headers={"User-Agent": "ForgeForm-launcher"})
+            with _route_open(req, timeout=timeout) as r:
+                html = r.read(200000).decode("utf-8", "ignore")
+            tags = re.findall(r"/releases/tag/(v?\d+(?:\.\d+)+)", html)
+            if tags:
+                return max(tags, key=_version_tuple).lstrip("v")
+        except Exception:                        # noqa: BLE001
+            continue
+    return ""
+
+
+class _RedirectSeen(Exception):
+    def __init__(self, location: str):
+        super().__init__(location)
+        self.location = location
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise _RedirectSeen(newurl)
+
 def check_update(timeout: int = 3) -> dict:
     """查最新版。返回 {ok, has_network, latest, current, newer, url}。
 
@@ -125,6 +173,14 @@ def check_update(timeout: int = 3) -> dict:
             "url": d.get("html_url") or "",
             "size_mb": round(sum(a.get("size", 0) for a in d.get("assets", [])) / 1024 / 1024, 2),
         }
+    # api.github.com 不可用（DNS 失败/403）时的非-API 回退
+    tag = _release_url_via_redirect() or _release_tag_scrape()
+    if tag:
+        latest = tag.lstrip("v")
+        return {"ok": True, "has_network": True, "current": cur, "latest": latest,
+                "newer": _version_tuple(latest) > _version_tuple(cur),
+                "url": f"https://github.com/{REPO}/releases/tag/v{latest}",
+                "size_mb": 0.0, "via": "redirect"}
     last = result["err"] or "timeout"
     return {"ok": False, "has_network": False, "current": cur,
             "latest": cur, "newer": False, "error": last}
