@@ -1657,7 +1657,6 @@ class Studio:
         return {'items': items,
                 'total_gb': round(sum(i['size_gb'] for i in items), 2)}
 
-    @_exclusive_install
     def uninstall_plan(self):
         """一键卸载前的清单：会删什么、多大。只列铸想自己装的东西。"""
         items = []
@@ -1779,9 +1778,21 @@ class Studio:
             shutil.rmtree(root_path, ignore_errors=True)
         except OSError as exc:
             self.log('删安装目录时有文件被占用：' + str(exc))
-        # 延迟清理：当前进程仍在安装目录里（.venv / .desktop-venv 正在跑），
-        # 上面一遍肯定删不干净，所以**无条件**交给延迟进程。
-        if True:
+        # 交给独立的收尾进程：等我们退出后，再把安装目录彻底删掉。
+        finisher = self.root / 'backend' / 'uninstall_finisher.py'
+        if finisher.is_file():
+            try:
+                flags = 0
+                if os.name == 'nt':
+                    flags = (getattr(subprocess, 'DETACHED_PROCESS', 0)
+                             | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
+                subprocess.Popen([sys.executable, str(finisher), str(root_path), str(os.getpid())],
+                                 close_fds=True, creationflags=flags,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.log('卸载收尾已安排：窗口会自动关闭，随后清理剩余文件。')
+            except OSError as exc:
+                self.log('卸载收尾进程启动失败：' + str(exc))
+        if False:
             script = (
                 '$p = $env:FF_UNINSTALL_ROOT; '
                 'Start-Sleep -Seconds 3; '
@@ -1797,6 +1808,14 @@ class Studio:
                 self.log('安装目录删除失败，请手动删：' + str(root_path) + ' ' + str(exc))
         return {'ok': True, 'report': report,
                 'message': '铸想已完全卸载（含安装目录与快捷方式）。'}
+
+        # 关掉自己：创作空间、Studio 服务、桌面窗口全部退出（顺序很重要）
+        def _die():
+            import time as _t
+            _t.sleep(1.5)
+            os._exit(0)
+        import threading as _th
+        _th.Thread(target=_die, daemon=True).start()
 
     def purge(self, scope: str = 'all'):
         """删掉铸想自己装的东西。scope: all | runtime | models | outputs。
