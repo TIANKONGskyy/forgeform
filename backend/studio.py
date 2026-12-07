@@ -95,7 +95,7 @@ def _exclusive_install(fn):
 # 能拖到半小时以上。阿里云实测可用（清华源 403 过）。
 # 用 `--extra-index-url` 而不是 `--index-url`：主源仍是 PyPI，
 # 阿里云只是加速副本；这样阿里云缺包时不会直接失败。
-PIP_CN = "https://mirrors.aliyun.com/pypi/simple/"
+PIP_CN = "https://repo.huaweicloud.com/repository/pypi/simple"  # 2026-12-07 实测最快
 # ★ 2026-11-15：不再写死阿里云，改成**当场实测挑一个能用的**。
 #   原因是各镜像在不同网络/不同时期差别很大（清华 403 过又恢复、
 #   中科大有时最快、腾讯偶尔抽风），写死一个就等于把某一时刻的状态

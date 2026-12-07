@@ -24,11 +24,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-DEFAULT_MIRRORS = ["https://gh-proxy.com/", "https://ghfast.top/"]
-PIP_MIRRORS = [
-    "https://pypi.tuna.tsinghua.edu.cn/simple",
-    "https://mirrors.aliyun.com/pypi/simple",
-]
+from backend import download_sources as _src  # 2026-12-07 实测结果驱动
+DEFAULT_MIRRORS = list(_src.GH_MIRRORS)
+PIP_MIRRORS = list(_src.PIP_MIRRORS)
 
 
 def _cfg() -> dict:

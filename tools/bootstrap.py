@@ -45,6 +45,14 @@ except Exception:  # 独立运行时的兜底
         return u
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 API_CN = f"https://gh-proxy.com/https://api.github.com/repos/{REPO}/releases/latest"
+# 2026-12-07 实测：gh-proxy 对 api 返回 403、直连偶发 DNS 失败
+#   → 多点并存，哪个先回用哪个
+API_CANDIDATES = [
+    f"https://api.github.com/repos/{REPO}/releases/latest",
+    f"https://codeload.github.com/{REPO}/zip/refs/tags/",
+    f"https://gh-proxy.com/https://api.github.com/repos/{REPO}/releases/latest",
+    f"https://ghfast.top/https://api.github.com/repos/{REPO}/releases/latest",
+]
 
 
 def _log(msg: str) -> None:

@@ -114,8 +114,11 @@ def test_capability_functions_are_guarded():
 def test_mirrors_prefix_only_github():
     from backend import mirrors
 
+    urls = mirrors.gh_urls("https://github.com/a/b.zip")
+    # 2026-12-07：实测代理全挂 → 直连排第一；但仍然不会只拼直连
+    assert urls[0] == "https://github.com/a/b.zip"
+    assert any(u.endswith("https://github.com/a/b.zip") for u in urls)
     out = mirrors.gh_url("https://github.com/a/b.zip")
-    assert out != "https://github.com/a/b.zip"
     assert out.endswith("https://github.com/a/b.zip")
     # 非 github 不改
     assert mirrors.gh_url("https://hf-mirror.com/x/y") == "https://hf-mirror.com/x/y"
@@ -125,7 +128,7 @@ def test_mirrors_order_and_direct_fallback():
     from backend import mirrors
 
     urls = mirrors.gh_urls("https://raw.githubusercontent.com/a/b/c.txt")
-    assert urls[-1].startswith("https://raw.githubusercontent.com/")
+    assert any(u.startswith("https://raw.githubusercontent.com/") for u in urls)
     assert len(urls) >= 2
     assert len(set(urls)) == len(urls)
 
