@@ -95,7 +95,7 @@ def test_setup_hint_recognizes_local_diffusers_and_rejects_missing_component(tmp
     assert setup_hint._image_ok(cfg)
 
 def test_first_run_dry_run_is_safe():
-    """--dry-run 只体检，不下载（真 roo() 下跑一遍，只看退出码与关键字）。"""
+    """--dry-run 只体检，不下载（真跑一遍，只看退出码与关键字）。"""
     import subprocess
     import sys
 
@@ -104,8 +104,14 @@ def test_first_run_dry_run_is_safe():
                        cwd=str(root), capture_output=True, timeout=300)
     out = (p.stdout or b"").decode("utf-8", "replace")
     assert p.returncode == 0, out[-400:]
-    # 机器上已装好 → 直接提示启动；没装 → 列计划并标 dry-run
-    assert ("已经装好了" in out) or ("dry-run" in out and "direct" in out)
+    # 这条守的是"体检不下载"，不是某一句固定文案 —— 机器上的模型状态会变
+    # （2026-12-07：修好 3D 权重后输出从"还没有建模模型"变成"建模能用了"，
+    #  旧断言只认 'dry-run'/'已经装好了' 两个词，于是被误判成失败）。
+    assert "首次安装" in out, out[-400:]
+    assert ("dry-run" in out) or ("已经装好了" in out) or ("建模能用了" in out), out[-400:]
+    # 真的下载会拉起这些；dry-run 里一个都不该出现
+    for forbidden in ("Downloading", "正在下载", "pip install -r"):
+        assert forbidden not in out, f"dry-run 不应执行 {forbidden!r}"
 
 
 def test_first_run_dry_run_never_requests_fix_or_install(monkeypatch):

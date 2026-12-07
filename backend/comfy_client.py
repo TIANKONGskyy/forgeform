@@ -26,6 +26,8 @@ class ComfyUIClient:
             "3d": self.media_url,
         }
         self._prompt_url: dict = {}   # prompt_id → 提交的实例 URL
+        # 2026-12-07：模型文件名回退用的小缓存（loader → object_info）
+        self._object_info_cache: dict = {}
         self.comfyui_dir = config.get("paths", {}).get("comfyui") or str(COMFYUI_DIR)
         self.client_id = str(uuid.uuid4())
         self.ws = None
@@ -45,6 +47,34 @@ class ComfyUIClient:
                     return False
             except Exception:
                 return False
+        return True
+
+    def _qwen21_ref_available(self, params: Dict) -> bool:
+        """Qwen-Image-2.1 参考图工作流要的三个权重是否都在 ComfyUI 里。
+
+        返回 True：权重齐 → 走专用工作流（照图保真的唯一可靠路径）。
+        返回 False：**确认**缺权重 → 降级到 Z-Image 图生图。
+        返回 True（保守）：探不到 ComfyUI（离线/超时/实例没建好）时保持原行为 ——
+          宁可让下游报错，也不要因为一次探测失败就把"照图生成指定角色"这条路切掉
+          （2026-09-23 的结论：纯文字生图画不出 IP 角色）。
+        """
+        model = params.get("model_config") or {}
+        needed = [str(model.get(k) or "").strip()
+                  for k in ("checkpoint", "clip_l", "vae")]
+        needed = [n for n in needed if n]
+        if not needed:
+            return False
+        options = self._loader_options("UNETLoader", "unet_name")
+        options += self._loader_options("CLIPLoader", "clip_name")
+        options += self._loader_options("VAELoader", "vae_name")
+        if not options:
+            # 一个加载器都问不到 → 无法判断，保持原行为
+            return True
+        available = set(options)
+        missing = [n for n in needed if n not in available]
+        if missing:
+            logger.info(f"Qwen-Image-2.1 缺权重 {missing} → 降级 Z-Image 图生图")
+            return False
         return True
 
     def cancel_prompt(self, prompt_id: str) -> bool:
@@ -120,9 +150,32 @@ class ComfyUIClient:
 
         2026-09-23：带参考图请求（params["reference_image"]）时走 Qwen-Image-2.1 的参考图分支 ——
         这是"照图生成指定角色"的唯一可靠路径（纯文字模型只能画属性，实测两次都不对 ✗）。
+
+        ★ 2026-12-07：Qwen-Image-2.1 的权重（约 20GB）在干净安装的机器上通常没有，
+          而原来这里**无条件**转过去，于是任何带参考图的请求都在 /prompt 阶段 400：
+            clip_name: 'qwen3vl_8b_int8_convrot.safetensors' not in [...]
+          现在先确认那套权重真的在 ComfyUI 里；不在就退回 Z-Image 的图生图分支
+          （见 _build_zimage_workflow 里的 VAEEncode 路径），至少"改一版"能出图，
+          而不是给用户一个必然失败的 400。
         """
         if params.get("reference_image"):
-            return self._build_qwen21_ref_workflow(params)
+            if self._qwen21_ref_available(params):
+                return self._build_qwen21_ref_workflow(params)
+            # ★ 降级时必须连 model_config 一起换掉：只切工作流分支而保留 qwen 的
+            #   checkpoint/clip/vae，会掉进下面 FLUX 的通用分支（那几个文件本机没有），
+            #   仍然是 400 —— 2026-12-07 实测踩到过。
+            #   getattr 兜底：有些调用方用 ComfyUIClient.__new__ 直接构造（单元测试、
+            #   一次性脚本），没有走 __init__，self.config 可能不存在。
+            _cfg = getattr(self, "config", None) or {}
+            z = ((_cfg.get("models") or {}).get("image") or {}).get("z_image") or {}
+            if z:
+                print("[comfy] Qwen-Image-2.1 参考图权重不在本机 → 退回 Z-Image 图生图", flush=True)
+                params = dict(params)
+                params["model_config"] = z
+                params["steps"] = int(z.get("steps") or params.get("steps") or 8)
+                params["model_key"] = "z_image"
+            else:
+                print("[comfy] 没有可降级的图生图模型，按原模型提交", flush=True)
         model = params.get("model_config", {})
         prompt_text = params.get("prompt", "")
         negative = params.get("negative_prompt", "")
@@ -637,6 +690,62 @@ class ComfyUIClient:
         # 与其它构建器一致：submit_workflow 读的是 workflow_data["prompt"]
         return {"prompt": wf, "negative_prompt": negative}
 
+    def _loader_options(self, loader: str, field: str) -> list:
+        """ComfyUI 里某个加载器输入的可选文件名列表（拿不到就返回空）。"""
+        try:
+            cache = getattr(self, "_object_info_cache", None)
+            if cache is None:
+                # 用 __new__ 构造的实例没有 __init__ 建的缓存
+                cache = self._object_info_cache = {}
+            info = cache.get(loader)
+            if info is None:
+                u = self._pick_url("image")
+                r = requests.get(f"{u}/object_info/{loader}", timeout=15)
+                if not r.ok:
+                    return []
+                info = (r.json() or {}).get(loader) or {}
+                cache[loader] = info
+            if not info:
+                return []
+            spec = info["input"]["required"][field]
+            return [str(o) for o in ((spec[0] if isinstance(spec, list) else []) or [])]
+        except Exception:
+            return []
+
+    def _loader_has_file(self, loader: str, field: str, name: str) -> bool:
+        """这个加载器此刻能不能看到这个文件。"""
+        name = str(name or "").strip()
+        return bool(name) and name in self._loader_options(loader, field)
+
+    def _resolve_model_file(self, want: str, loader: str, field: str,
+                            pick=None, url: Optional[str] = None) -> str:
+        """Return a filename that ComfyUI actually has for (loader, field).
+
+        ★ 2026-12-07：config 里的文件名是"作者那台机器"的（GGUF 版 z_image、
+          qwen3vl clip、zimage_ae vae…），换一台机器就直接：
+            value_not_in_list: clip_name: 'Qwen3-4B-UD-Q5_K_XL.gguf' not in [...]
+            value_not_in_list: vae_name:  'zimage_ae.safetensors' not in [...]
+          结果 /prompt 400、用户只看到"生成失败"。
+          这里问 ComfyUI 要可选清单：含 want 就用 want；否则按 pick() 选一个同类
+          （默认取第一个）；都没有就原样返回，让 400 暴露真实缺失而不是被悄悄吞掉。
+        """
+        want = str(want or "").strip()
+        options = self._loader_options(loader, field)
+        if not want or want in options:
+            return want
+        if not options:
+            # ComfyUI 这个加载器一个文件都没有（例如没装 GGUF 扩展）——
+            # 别在 pick() 里崩成 "list index out of range"，把原值还回去，
+            # 让 ComfyUI 的 value_not_in_list 给出真正可读的错误。
+            return want
+        try:
+            chosen = (pick(options) if pick else options[0])
+        except (IndexError, StopIteration, TypeError):
+            chosen = options[0]
+        if chosen:
+            logger.info(f"[comfy] {loader}.{field}: 配置的 {want!r} 本机没有 → 改用 {chosen!r}")
+        return chosen or want
+
     def _build_zimage_workflow(self, params: Dict) -> Dict:
         """Z-Image 文生图工作流（2026-08-17 新增）
         节点链：UnetLoaderGGUF → CLIPLoaderGGUF(lumina2) → VAELoader
@@ -665,13 +774,32 @@ class ComfyUIClient:
         # ★ 2026-11-28：原来写死 GGUF 节点，但 GGUF 加载器要另装 ComfyUI-GGUF 扩展，
         #   干净安装的机器没有 → Z-Image 直接跑不起来。现在按后缀选加载器：
         #   .gguf 用 UnetLoaderGGUF/CLIPLoaderGGUF；.safetensors 用官方 UNETLoader/CLIPLoader。
+        # ★ 2026-12-07：按**本机实际有的文件**再校一次（config 常来自另一台机器）。
         _gguf = str(checkpoint).lower().endswith(".gguf")
-        if _gguf:
+        # pick 里不能写 next((...), o[0])：默认值 o[0] 在列表为空时会先被求值，
+        # 直接 IndexError（2026-12-07 实测 "list index out of range"）。
+        def _pick_unet(opts, want_gguf=False):
+            for x in opts:
+                if "z_image" in x.lower() and x.lower().endswith(".gguf") == want_gguf:
+                    return x
+            for x in opts:
+                if "z_image" in x.lower():
+                    return x
+            return opts[0]
+
+        if _gguf and self._loader_has_file("UnetLoaderGGUF", "unet_name", checkpoint):
+            # 本机确实有这个 gguf 且 GGUF 加载器能看到它，才走 GGUF 节点。
+            # （2026-12-07：只判后缀不够——没装 ComfyUI-GGUF 扩展时那个加载器选项是 []，
+            #  生成的 UnetLoaderGGUF 节点会在 /prompt 被拒：
+            #    Value not in list: unet_name: '...gguf' not in []）
             workflow[str(nid)] = {
                 "class_type": "UnetLoaderGGUF",
                 "inputs": {"unet_name": checkpoint}
             }
         else:
+            checkpoint = self._resolve_model_file(
+                checkpoint, "UNETLoader", "unet_name",
+                pick=lambda o: _pick_unet(o))
             workflow[str(nid)] = {
                 "class_type": "UNETLoader",
                 "inputs": {"unet_name": checkpoint,
@@ -682,11 +810,28 @@ class ComfyUIClient:
 
         # 2. 文本编码器（Z-Image 用 Qwen3-4B；safetensors 走官方 CLIPLoader）
         if str(clip_name).lower().endswith(".gguf"):
-            workflow[str(nid)] = {
-                "class_type": "CLIPLoaderGGUF",
-                "inputs": {"clip_name": clip_name, "type": "lumina2"}
-            }
+            # GGUF 版优先按配置走；本机没有 GGUF 扩展/文件时回退 safetensors 版
+            _gguf_clip = self._resolve_model_file(
+                clip_name, "CLIPLoaderGGUF", "clip_name",
+                pick=lambda o: next((x for x in o if "qwen" in x.lower()), o[0]),)
+            if _gguf_clip and _gguf_clip.lower().endswith(".gguf"):
+                workflow[str(nid)] = {
+                    "class_type": "CLIPLoaderGGUF",
+                    "inputs": {"clip_name": _gguf_clip, "type": "lumina2"}
+                }
+            else:
+                clip_name = self._resolve_model_file(
+                    clip_name, "CLIPLoader", "clip_name",
+                    pick=lambda o: next((x for x in o if "qwen" in x.lower()), o[0]))
+                workflow[str(nid)] = {
+                    "class_type": "CLIPLoader",
+                    "inputs": {"clip_name": clip_name,
+                               "type": model.get("clip_type", "qwen_image")}
+                }
         else:
+            clip_name = self._resolve_model_file(
+                clip_name, "CLIPLoader", "clip_name",
+                pick=lambda o: next((x for x in o if "qwen" in x.lower()), o[0]))
             workflow[str(nid)] = {
                 "class_type": "CLIPLoader",
                 "inputs": {"clip_name": clip_name,
@@ -695,6 +840,10 @@ class ComfyUIClient:
         clip_node = str(nid); nid += 1
         
         # 3. VAELoader
+        vae_name = self._resolve_model_file(
+            vae_name, "VAELoader", "vae_name",
+            pick=lambda o: next((x for x in o if x == "ae.safetensors"),
+                                next((x for x in o if "ae" in x.lower()), o[0])))
         workflow[str(nid)] = {
             "class_type": "VAELoader",
             "inputs": {"vae_name": vae_name}
@@ -722,12 +871,37 @@ class ComfyUIClient:
         }
         neg_node = str(nid); nid += 1
         
-        # 7. EmptySD3LatentImage
-        workflow[str(nid)] = {
-            "class_type": "EmptySD3LatentImage",
-            "inputs": {"width": width, "height": height, "batch_size": 1}
-        }
-        latent_node = str(nid); nid += 1
+        # 7. latent 来源：文生图用空 latent；带参考图时走 VAEEncode（图生图）
+        #
+        # ★ 2026-12-07：参考图以前只认 Qwen-Image-2.1（_build_qwen21_ref_workflow），
+        #   但那套权重（qwen_image_2.1_int8_convrot + qwen3vl_8b_int8 + qwen vae，约 20GB）
+        #   在本机没有 → 任何带参考图的请求都在 /prompt 阶段 400 失败。
+        #   Z-Image 的权重是齐的，而图生图和文生图的差别只有两点：latent 来自
+        #   VAEEncode(LoadImage) 而不是 EmptySD3LatentImage，以及 denoise 必须 < 1
+        #   （留 1.0 等于把原图完全重画，参考图就白给了）。
+        #   所以这里补一条 Z-Image 图生图分支作为可用的降级路径。
+        ref_image = str(params.get("reference_image") or "").strip()
+        denoise = 1.0
+        if ref_image:
+            workflow[str(nid)] = {
+                "class_type": "LoadImage",
+                "inputs": {"image": ref_image}
+            }
+            load_node = str(nid); nid += 1
+            workflow[str(nid)] = {
+                "class_type": "VAEEncode",
+                "inputs": {"pixels": [load_node, 0], "vae": [vae_node, 0]}
+            }
+            latent_node = str(nid); nid += 1
+            # 0.8 是"形状基本保留、颜色/材质能改"的经验值：0.6–0.7 改不动颜色，
+            # 更高会把杯型一起改掉（2026-12-01 SDXL 对照实测）。
+            denoise = float(model.get("ref_denoise", 0.8))
+        else:
+            workflow[str(nid)] = {
+                "class_type": "EmptySD3LatentImage",
+                "inputs": {"width": width, "height": height, "batch_size": 1}
+            }
+            latent_node = str(nid); nid += 1
         
         # 8. KSampler
         workflow[str(nid)] = {
@@ -742,7 +916,8 @@ class ComfyUIClient:
                 "cfg": float(model.get("cfg", 1.0)),   # 2026-12-02 可配（>1 时负向提示词才生效）
                 "sampler_name": "euler",
                 "scheduler": "simple",
-                "denoise": 1.0,
+                # 有参考图时 < 1（见上面 denoise 的注释），文生图仍是 1.0
+                "denoise": denoise,
             }
         }
         sampler_node = str(nid); nid += 1
