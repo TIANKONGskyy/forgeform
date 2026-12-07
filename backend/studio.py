@@ -1731,6 +1731,9 @@ class Studio:
         try:
             res = self.purge('all')
             report.append(('forgeform_data', res.get('freed_gb', 0)))
+        except PermissionError as exc:
+            # 文件被占用（日志、venv 里的 python）—— 记下来继续删其他的，最后由延迟进程收尾
+            self.log('部分文件正在被使用，将在退出后删除：' + str(exc))
         except Exception as exc:                       # noqa: BLE001
             self.log('删铸想数据时出错：' + str(exc))
         if stop_ollama:
@@ -1774,9 +1777,11 @@ class Studio:
         # 最后删安装目录本身（当前进程在该目录内，先尝试删，剩下的交给一个延迟任务）
         try:
             shutil.rmtree(root_path, ignore_errors=True)
-        except OSError:
-            pass
-        if root_path.exists():
+        except OSError as exc:
+            self.log('删安装目录时有文件被占用：' + str(exc))
+        # 延迟清理：当前进程仍在安装目录里（.venv / .desktop-venv 正在跑），
+        # 上面一遍肯定删不干净，所以**无条件**交给延迟进程。
+        if True:
             script = (
                 '$p = $env:FF_UNINSTALL_ROOT; '
                 'Start-Sleep -Seconds 3; '
