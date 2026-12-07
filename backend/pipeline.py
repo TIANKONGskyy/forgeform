@@ -447,6 +447,19 @@ class Pipeline:
         """
         from .stages.base import StageResult
 
+        # ★ 2026-12-07（本机）：出图前把**建模模型**卸掉 —— 与 generate_3d 里
+        #   「建模前释放出图模型」对称。用户原话：「点击生图时把 ollama 和所有
+        #   铸想的别的在内存中和显存中的模型卸载，点击建模时同理」。
+        #   只卸本进程自己拥有的直连模型，不碰共享服务。
+        try:
+            _bk = self.comfy
+            _direct = getattr(_bk, '_direct', None) if getattr(_bk, 'name', '') == 'hybrid' else _bk
+            _release3d = getattr(_direct, 'release_3d_models', None)
+            if callable(_release3d):
+                _release3d()
+        except Exception as _e:
+            print(f"[DSH] 出图前释放建模模型跳过：{_e!r}", flush=True)
+
         # Physical print sizes/settings stay in project state and export, not
         # as unverifiable pixel-level conditions for the image model.
         from .prompt_enhance import visual_reference_prompt

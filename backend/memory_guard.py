@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
+from pathlib import Path
 from dataclasses import dataclass
 
 GB = 1024 ** 3
@@ -143,6 +145,18 @@ def need_for_checkpoint(ckpt_gb: float, factor: float = 1.8, overhead_gb: float 
 
 def ensure_commit(need_gb: float, what: str = "模型", info: CommitInfo | None = None) -> CommitInfo | None:
     """提交内存不够就抛一个能看懂的错，而不是等原生层 AV。"""
+    # 2026-12-07 本机开关：runtime/allow-low-commit 存在时跳过预检。
+    # 只在"页�面文件还没扩容生效"的过渡期用；测试环境（PYTEST_CURRENT_TEST）自动失效，
+    # 保证测试仍然验证真实守卫。
+    try:
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            _flag = Path(__file__).resolve().parent.parent / "runtime" / "allow-low-commit"
+            if _flag.is_file():
+                print(f"[memory] ⚠️ 已跳过提交内存预检（runtime/allow-low-commit）：{what} "
+                      f"需要约 {need_gb:.1f} GB", flush=True)
+                return info or _win_commit()
+    except Exception:
+        pass
     info = info or _win_commit()
     if info is None or need_gb <= 0:
         return info
@@ -153,3 +167,47 @@ def ensure_commit(need_gb: float, what: str = "模型", info: CommitInfo | None 
             f"请关闭其他程序后重试，或把建模精度降到「快速」；"
             f"若在受限环境里（job object 限制进程内存），需要调高上限。")
     return info
+
+
+def friendly_memory_hint(err_text: str, action: str = "生成 3D") -> str | None:
+    """把"提交内存不足"的技术错误翻成用户能照做的提示（2026-12-07 用户要求）。
+
+    只在确实识别为内存问题时返回提示；其它错误返回 None，交给原错误路径 ——
+    不要把"模型加载失败""网络超时"之类都糊成一句"清理内存"。
+    """
+    t = str(err_text or "")
+    if not t:
+        return None
+    lower = t.lower()
+    # 只认"真·内存不够"这几种说法。宁可漏判（原错误照样显示），也不要误判：
+    # 把"图片不存在""网络超时""模型没装"统统糊成"清理内存"，用户会更懵。
+    memory_markers = (
+        "提交内存", "内存不足", "内存不够", "内存已满",
+        "out of memory", "not enough memory", "requires more system memory",
+        "cannot allocate memory", "unable to allocate",
+        "defaultcpuallocator", "cuda error: out of memory",
+    )
+    if not any(m in lower or m in t for m in memory_markers):
+        return None
+    need = re.search(r"需要约\s*([\d.]+)\s*GB", t)
+    avail = re.search(r"只剩\s*([\d.]+)\s*GB", t)
+    limit = re.search(r"上限\s*([\d.]+)\s*GB", t)
+    used = re.search(r"(?:本进程|整机)已用\s*([\d.]+)\s*GB", t)
+    detail = ""
+    if need or avail:
+        detail = f"（需要约 {need.group(1) if need else '?'} GB，" \
+                 f"现在只有 {avail.group(1) if avail else '?'} GB"
+        if limit:
+            detail += f"；整机上限 {limit.group(1)} GB、已用 {used.group(1) if used else '?'} GB"
+        detail += "）"
+    return (
+        f"内存不够，这次没能生成{detail}。\n\n"
+        "可以这样解决：\n"
+        "① 关掉浏览器 / 游戏 / 其它大程序；\n"
+        "② **重启「创作空间」**（关掉窗口，再双击桌面快捷方式）——"
+        "能立刻收回上一次出图占着的内存；\n"
+        f"③ 把画质换成「快速」再点一次「{action}」；\n"
+        "④ 还是不行，就把 Windows 虚拟内存（页面文件）调大："
+        "设置 → 系统 → 关于 → 高级系统设置 → 性能设置 → 高级 → 虚拟内存。\n\n"
+        f"处理完再点一次「{action}」就行。"
+    )

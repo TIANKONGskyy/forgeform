@@ -1330,7 +1330,8 @@ class ConversationManager:
             except Exception as e:
                 print(f"[DSH] 参考图生图异常: {e!r}")
                 state["phase"] = "confirm"; pm.save_project(state); _rewarm_tuned_async()
-                return {"project": state, "reply": f"图片生成失败：{_friendly(e)}", "images": []}
+                from .memory_guard import friendly_memory_hint as _mh
+                return {"project": state, "reply": _mh(str(e), "生成图片") or f"图片生成失败：{_friendly(e)}", "images": []}
             _rewarm_tuned_async()
             if not cand_paths:
                 state["phase"] = "confirm"; pm.save_project(state)
@@ -1514,7 +1515,8 @@ class ConversationManager:
             state["phase"] = "confirm"
             pm.save_project(state)
             _rewarm_tuned_async()          # 生成结束就把对话模型请回来（下一轮免重载）
-            return {"project": state, "reply": f"图片生成失败：{_friendly(e)}", "images": []}
+            from .memory_guard import friendly_memory_hint as _mh
+            return {"project": state, "reply": _mh(str(e), "生成图片") or f"图片生成失败：{_friendly(e)}", "images": []}
         _rewarm_tuned_async()              # 后台回热：下一轮对话不用干等 ~70s
 
         if not cand_paths:
@@ -1900,10 +1902,15 @@ class ConversationManager:
                         "rotate_pending": True}
 
             else:
-                reply = "3D 建模未返回有效结果：" + (getattr(result, 'error', '') or "请重试。")
+                # 2026-12-07 用户要求：内存不够时给"清理内存再试"的人话提示，
+                # 而不是把一长串技术错误直接甩到对话里。
+                _err = str(getattr(result, 'error', '') or '')
+                from .memory_guard import friendly_memory_hint as _mh
+                reply = _mh(_err) or ("3D 建模未返回有效结果：" + (_err or "请重试。"))
                 state["phase"] = "selecting"
         except Exception as e:
-            reply = f"3D 建模失败：{e}"
+            from .memory_guard import friendly_memory_hint as _mh
+            reply = _mh(str(e)) or f"3D 建模失败：{e}"
             state["phase"] = "selecting"
 
         pm.save_project(state)
