@@ -11,6 +11,28 @@ from .logger import get_logger
 logger = get_logger("comfy_client")
 
 
+
+def _family_tokens(name: str) -> set:
+    """把文件名拆成“模型族”标识，判断两个文件是不是同一个模型。
+
+    2026-12-07：不能把“类型里的第一个文件”当替代——z_image_turbo_q8.gguf
+    被退成 flux1-schnell-fp8 时，出图风格悄悄变了。
+    形容词/精度/格式（turbo/int8/fp8/q8）不算模型族。
+    """
+    stem = str(name or "").lower()
+    for ext in (".safetensors", ".gguf", ".ckpt", ".pt", ".bin"):
+        if stem.endswith(ext):
+            stem = stem[: -len(ext)]
+            break
+    noise = {"turbo", "int8", "fp8", "fp16", "bf16", "fp32", "q4", "q5", "q8",
+             "v1", "v2", "v3", "xl", "xxl", "l", "s", "mixed", "e4m3fn",
+             "convrot", "distill", "dev", "schnell", "base", "final", "v"}
+    parts = [p_ for p_ in stem.replace("-", "_").replace(".", "_").split("_") if p_ and p_ not in noise]
+    toks = set(parts)
+    if "z" in parts and "image" in parts:
+        toks.add("zimage")
+    return toks
+
 class ComfyUIClient:
     def __init__(self, config):
         self.config = config
@@ -738,12 +760,26 @@ class ComfyUIClient:
             # 别在 pick() 里崩成 "list index out of range"，把原值还回去，
             # 让 ComfyUI 的 value_not_in_list 给出真正可读的错误。
             return want
+        # 2026-12-07 收紧：不能退到“类型里的第一个”（实测 z_image_turbo_q8.gguf
+        #   被退成 flux1-schnell-fp8.safetensors，出图风格悄悄变了）。
+        #   只在**同一模型族**里找替代，同时优先同扩展名。
+        family = _family_tokens(want)
+        same = [o for o in options if family and family & _family_tokens(o)]
+        if not same:
+            logger.info(f"[comfy] {loader}.{field}: {want!r} 本机没有，且没有同模型族可替代 → 保持原值")
+            return want
+        want_ext = Path(want).suffix.lower()
+        same_ext = [o for o in same if Path(o).suffix.lower() == want_ext]
+        pool = same_ext or same
+        chosen = pool[0]
         try:
-            chosen = (pick(options) if pick else options[0])
+            if pick:
+                picked = pick(pool)
+                if picked:
+                    chosen = picked
         except (IndexError, StopIteration, TypeError):
-            chosen = options[0]
-        if chosen:
-            logger.info(f"[comfy] {loader}.{field}: 配置的 {want!r} 本机没有 → 改用 {chosen!r}")
+            chosen = pool[0]
+        logger.info(f"[comfy] {loader}.{field}: 配置的 {want!r} 本机没有 → 同族改用 {chosen!r}")
         return chosen or want
 
     def _build_zimage_workflow(self, params: Dict) -> Dict:

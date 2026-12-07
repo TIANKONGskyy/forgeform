@@ -26,10 +26,17 @@ def _client(options_by_loader: dict | None):
     return c
 
 
-def test_missing_file_falls_back_to_available():
+def test_missing_file_without_family_keeps_original():
+    """2026-12-07 收紧后：没有同族文件就不替换（以前会退到任意第一个）。"""
     c = _client({("UNETLoader", "unet_name"): ["other.safetensors"]})
     got = c._resolve_model_file("mine.gguf", "UNETLoader", "unet_name")
-    assert got == "other.safetensors"
+    assert got == "mine.gguf"
+
+
+def test_missing_file_falls_back_within_family():
+    c = _client({("UNETLoader", "unet_name"): ["mine_v2.safetensors"]})
+    got = c._resolve_model_file("mine_q8.gguf", "UNETLoader", "unet_name")
+    assert got == "mine_v2.safetensors"
 
 
 def test_present_file_is_kept():
@@ -43,19 +50,20 @@ def test_no_options_keeps_original_name():
 
 
 def test_pick_callback_is_used():
-    c = _client({("CLIPLoader", "clip_name"): ["a.gguf", "b.gguf"]})
-    got = c._resolve_model_file("x.gguf", "CLIPLoader", "clip_name",
+    # 同扩展优先：这里两个都是 .gguf，pick 在池子里选最后一个
+    c = _client({("CLIPLoader", "clip_name"): ["x_a.gguf", "x_b.gguf"]})
+    got = c._resolve_model_file("x_q8.gguf", "CLIPLoader", "clip_name",
                                 pick=lambda opts: opts[-1])
-    assert got == "b.gguf"
+    assert got == "x_b.gguf"
 
 
 def test_pick_failure_does_not_raise():
-    c = _client({("CLIPLoader", "clip_name"): ["a.gguf"]})
+    c = _client({("CLIPLoader", "clip_name"): ["x_a.gguf"]})
 
     def boom(opts):
         raise IndexError
 
-    assert c._resolve_model_file("x.gguf", "CLIPLoader", "clip_name", pick=boom) == "a.gguf"
+    assert c._resolve_model_file("x_q8.gguf", "CLIPLoader", "clip_name", pick=boom) == "x_a.gguf"
 
 
 def test_qwen_gate_false_when_weights_missing():
@@ -86,3 +94,26 @@ def test_qwen_gate_conservative_when_offline():
 def test_qwen_gate_false_without_model_config():
     c = _client({("UNETLoader", "unet_name"): ["x.safetensors"]})
     assert c._qwen21_ref_available({}) is False
+
+
+# 2026-12-07 收紧：只在同一模型族里替换，不能退到别的模型
+
+def test_missing_unet_picks_same_family_not_other_model():
+    """z_image_turbo_q8.gguf 不能被退成 flux（实测踩到过）。"""
+    c = _client({("UNETLoader", "unet_name"): ["flux1-schnell-fp8.safetensors",
+                                               "z_image_turbo_int8_v2.safetensors"]})
+    got = c._resolve_model_file("z_image_turbo_q8.gguf", "UNETLoader", "unet_name")
+    assert "z_image" in got and "flux" not in got
+
+
+def test_missing_unet_without_same_family_keeps_original():
+    """一个同族都没有 → 保持原值，让 ComfyUI 报 value_not_in_list。"""
+    c = _client({("UNETLoader", "unet_name"): ["flux1-schnell-fp8.safetensors"]})
+    got = c._resolve_model_file("nonexistent_model_xyz.safetensors", "UNETLoader", "unet_name")
+    assert got == "nonexistent_model_xyz.safetensors"
+
+
+def test_family_tokens_ignore_quant_and_version():
+    from backend.comfy_client import _family_tokens
+    assert _family_tokens("z_image_turbo_q8.gguf") & _family_tokens("z_image_turbo_int8_v2.safetensors")
+    assert not (_family_tokens("z_image_turbo_q8.gguf") & _family_tokens("flux1-schnell-fp8.safetensors"))
