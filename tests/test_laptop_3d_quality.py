@@ -27,7 +27,10 @@ def test_low_memory_limit_reaches_mesh_backend_even_with_explicit_override(tmp_p
     assert submitted['octree_resolution'] == 192
 
 
-def test_no_runtime_limit_preserves_explicit_quality():
+def test_no_runtime_limit_preserves_explicit_quality(monkeypatch):
+    # 显存分档（<8 GB → 256）是**运行时**限制，不是配置限制；这个用例测的是
+    # 「配置里没写上限时不要乱降」。把显存探针置零，才能只测配置那条线。
+    monkeypatch.setattr(pipeline, '_vram_gb', lambda: 0.0)
     assert pipeline._limit_3d_octree(512, {}) == (512, None)
     assert pipeline._limit_3d_octree(128, {'runtime': {'max_3d_octree': 192}}) == (128, 192)
     assert pipeline._limit_3d_octree(512, {'runtime': {'max_3d_octree': 'bad'}}) == (512, None)

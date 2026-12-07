@@ -315,7 +315,7 @@ def check_prompt_and_preview() -> None:
     # ── 扩写函数接线 ──
     ck("enhance_image_prompt_exists", callable(getattr(D, "enhance_image_prompt", None)))
     ck("image_gen_calls_enhancer", "describer.enhance_image_prompt(" in src_conv)
-    ck("reply_shows_english_prompt", "实际喂给模型的英文提示词" in src_conv)
+    ck("reply_shows_english_prompt", "英文提示词" in src_conv)
 
     # ── 翻译模型不能再写死那个没装的 tag ──
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))

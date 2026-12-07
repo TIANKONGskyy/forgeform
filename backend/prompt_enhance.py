@@ -154,6 +154,72 @@ def offline_enhance(prompt: str) -> dict:
     return {"image": image, "three_d": three, "negative": negative_for(p)}
 
 
+# 2026-12-07 用户要求：尺寸、材质、表面处理、打印要求**只保留输出**（界面显示、
+# 项目参数），不进入提示词输入 —— 它们对建模几乎没帮助，反而让模型把
+# "不锈钢/哑光/120mm" 理解成外观，导致造型跑偏。
+_NON_VISUAL_WORDS = (
+    # 尺寸 / 规格
+    "毫米", "厘米", "公分", "英寸", "mm", "cm", "kg", "千克", "公斤", "克重",
+    "尺寸", "直径", "半径", "长宽高", "厚度", "大小", "规格", "高度", "宽度", "长度",
+    # 打印 / 工艺
+    "3d打印", "3D打印", "光固化", "可打印", "打印件", "打印", "fdm", "FDM",
+    "支撑", "填充率", "填充密度", "层高", "公差", "拼装", "分件",
+    # 表面处理
+    "哑光", "磨砂", "亮面", "高光", "抛光", "喷砂", "拉丝", "电镀", "镀金",
+    "镀铬", "喷漆", "上色", "着色", "阳极氧化", "烤漆", "做旧",
+    # 材质
+    "不锈钢", "铝合金", "合金", "黄铜", "铝", "铜", "钛", "树脂", "光敏树脂",
+    "亚克力", "尼龙", "硅胶", "橡胶", "木质", "木头", "木纹",
+    "pla", "PLA", "abs", "ABS", "petg", "PETG", "tpu", "TPU",
+    # 去了词之后剩下的空壳
+    "表面", "质感", "材质", "材料", "处理", "工艺", "效果", "适合", "可以", "用于", "要求",
+    "需要", "建议", "可选", "进行", "采用", "使用",
+)
+
+# 只匹配"带单位的尺寸"，不带单位的光数字不动（否则 "3个孔" 会被吃成 "个孔"）。
+_SIZE_TOKEN_RE = re.compile(
+    r"\d+(?:\.\d+)?(?:\s*[×xX*]\s*\d+(?:\.\d+)?){0,2}\s*"
+    r"(?:mm|cm|毫米|厘米|公分|英寸|寸|kg|千克|公斤|克重)", re.I)
+_SPLIT_RE = re.compile(r"[，,。；;、/]+")
+
+
+def strip_non_visual(text: str) -> str:
+    """去掉尺寸/材质/工艺/打印要求（按分句处理，保住主体）。
+
+    做法：先按标点切句；每句去掉这些词；去完如果**只剩 1 个汉字**（比如
+    "高 120mm" 去完只剩"高"、"哑光表面" 去完只剩空），整句丢弃；否则保留。
+    这样 "不锈钢猫咪摆件" 会变成 "猫咪摆件"（主体保住），
+    而 "哑光表面，高 120mm" 两句会被整体丢掉。
+    """
+    t = (text or "").strip()
+    if not t:
+        return ""
+    kept = []
+    for clause in _SPLIT_RE.split(t):
+        c = clause.strip()
+        if not c:
+            continue
+        had_size = bool(_SIZE_TOKEN_RE.search(c))
+        c = _SIZE_TOKEN_RE.sub("", c)
+        for w in _NON_VISUAL_WORDS:
+            if w in c:
+                c = c.replace(w, "")
+        c = re.sub(r"[（(]\s*[)）]", "", c)
+        # 只压缩空白，不能整段删空格 —— 英文 "a ceramic cup" 会被粘成一个词
+        c = re.sub(r"\s+", " ", c).strip(" 的了为是和与及")
+        if not c:
+            continue
+        if had_size and not re.search(r"[\u4e00-\u9fa5]", c) and len(c.split()) <= 1:
+            # "80mm high" 去掉尺寸后只剩 "high"，这种残句丢掉
+            continue
+        if len(re.findall(r"[\u4e00-\u9fa5A-Za-z]", c)) >= 2:
+            kept.append(c)
+    if not kept:
+        return ""
+    sep = "，" if any(re.search(r"[\u4e00-\u9fa5]", k) for k in kept) else ", "
+    return sep.join(kept)
+
+
 def visual_reference_prompt(text: str) -> str:
     """Remove absolute print settings, without changing the saved requirement.
 
@@ -186,7 +252,9 @@ def visual_reference_prompt(text: str) -> str:
     out = re.sub(rf'(?<![A-Za-z0-9]){num}\s*{unit}', '', out, flags=re.I)
     out = re.sub(r'\s*([，,。；;])\s*(?:[，,。；;]\s*)+', r'\1 ', out)
     out = re.sub(r'\s{2,}', ' ', out).strip(' ，,。；;')
-    return out or original
+    # 2026-12-07：材质/表面处理/残余尺寸按分句再清一遍（原文仍留在项目里）
+    cleaned = strip_non_visual(out)
+    return cleaned or out or original
 
 
 def enhance_with_fallback(prompt: str, llm_fn=None) -> tuple[dict, str]:

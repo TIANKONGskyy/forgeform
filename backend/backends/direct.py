@@ -428,6 +428,26 @@ class DirectBackend:
         finally:
             _INFERENCE_LOCK.release()
 
+    def release_3d_models(self) -> bool:
+        """出图前把建模模型卸掉（与本文件 release_image_models 对称）。
+
+        2026-12-07 用户要求：「点击生图时把 ollama 和所有铸想的别的在内存中和
+        显存中的模型卸载，点击建模时同理」。6 GB 显存/16 GB 内存的机器上，
+        3D 模型（hunyuan 权重 3.5 GB 起）留着会直接把出图挤到 CPU offload。
+        只卸**本进程自己拥有**的 3D 模型，不碰共享服务。
+        """
+        if not _INFERENCE_LOCK.acquire(blocking=False):
+            return False
+        try:
+            keeper = self._keeper
+            keys = keeper.keys
+            if any(key.startswith('3d:') for key in keys):
+                keeper.unload(keep=[key for key in keys if not key.startswith('3d:')])
+                purge('（出图前释放建模模型）')
+            return True
+        finally:
+            _INFERENCE_LOCK.release()
+
     def __init__(self, config: dict):
         self.config = config or {}
         self._paths = self.config.get("paths") or {}
