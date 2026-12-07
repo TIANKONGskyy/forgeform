@@ -35,7 +35,8 @@ import zipfile
 from pathlib import Path
 
 UA = {"User-Agent": "ForgeForm-Boot/1.0"}
-MIRRORS = ["https://gh-proxy.com/", "https://ghfast.top/", ""]
+# 2026-12-07 实测：国内代理全不通，直连且 codeload 是唯一可用通道
+MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"]
 REPO = "TIANKONGskyy/forgeform"
 CHUNK = 1 << 20
 

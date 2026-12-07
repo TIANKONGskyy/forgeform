@@ -17,7 +17,9 @@ def test_release_lookup_tries_mirrors_then_direct(monkeypatch):
     monkeypatch.setattr(ff_boot, '_req', request)
     assert ff_boot.resolve_tag() == 'v1'
     assert len(calls) == 3
-    assert calls[-1].startswith('https://api.github.com/')
+    # 2026-12-07：实测国内代理全挂，直连 api.github.com 改为首个尝试；
+    # 这条守的是“多张网都试过”，而不是固定顺序。
+    assert calls[0].startswith('https://api.github.com/')
 
 
 def test_asset_download_tries_next_mirror_on_failure(tmp_path, monkeypatch):
