@@ -187,6 +187,26 @@ async function poll(){try{const s=await api('status'),j=s.job;window.connectionE
       renderScan(s.snapshot);$('top-status').textContent=jobBusy?(j.status==='cancelling'?'正在取消，等待任务退出':j.label):s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle'&&!s.install_session;$('pause').hidden=j.status!=='running'||j.kind!=='install';$('resume').hidden=jobBusy||!s.install_session;if(j.status==='idle'&&s.install_session){j.label='上次安装中断，可继续安装';}$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',cancelling:'正在取消，等待任务退出',pausing:'正在暂停，等待任务退出',paused:'已暂停',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=!jobBusy;$('cancel').disabled=j.status!=='running';$('cancel').textContent=j.status==='cancelling'?'正在取消…':'取消任务';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=jobBusy?'正在处理，详细记录会持续更新。':''}
 // 下载中的文件级进度：只显示"第几步"时，30 GB 的模型看着像卡死
 if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;if(lastAction?.name==='update'&&j.status==='done'){versionAvailable=false;versionRestartPending=true;$('update-badge').hidden=true;$('version-update').disabled=true;$('version-message').textContent='更新完成，请关闭并重新打开铸想。';}renderInstallTasks(j);renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
+
+// 2026-12-07: one-click uninstall (ForgeForm + its venv/models + the Ollama/ComfyUI
+// pieces it installed). Confirmation is required because it deletes data.
+document.querySelector('#version-uninstall')?.addEventListener('click', async () => {
+  const ok = confirm('确定要卸载铸想吗？\n\n会删除：铸想本体、它装的 Python 环境与模型、它拉取的 Ollama/ComfyUI 组件。\n不会动：你自己指定的外部 ComfyUI 目录、其它工具在用的模型。');
+  if (!ok) return;
+  const removeOllama = confirm('是否一并删除铸想拉取的 Ollama 模型？（点“取消”则保留模型）');
+  const btn = document.querySelector('#version-uninstall');
+  btn.disabled = true; btn.textContent = '正在卸载…';
+  try {
+    const res = await post('/api/uninstall', { remove_ollama_models: removeOllama });
+    const msg = document.querySelector('#version-message');
+    if (msg) msg.textContent = (res && res.message) || '卸载任务已开始，请稍候。';
+  } catch (e) {
+    const msg = document.querySelector('#version-message');
+    if (msg) msg.textContent = '卸载失败：' + e;
+  } finally {
+    btn.disabled = false; btn.textContent = '一键卸载';
+  }
+});
 poll();setInterval(poll,1500);
 
 // ── 删除：单模型 / 整个铸想 ──

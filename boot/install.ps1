@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Dest = (Join-Path $env:USERPROFILE 'ForgeForm'),
+    [string]$Dest = '',
     [string]$LocalPkg = '',
     [switch]$NoDeps,
     [switch]$NoDoctor,
@@ -121,11 +121,32 @@ function Invoke-Boot([string[]]$bootArgs) {
     return $LASTEXITCODE
 }
 
+# ---------------------------------------------------------------- 0. 安装位置
+# 默认顺序：D 盘（或其它非 C 盘，≥30 GB） -> 其它非 C 盘（≥10 GB） -> C 盘用户目录
+function Get-DefaultDest {
+    $candidates = @()
+    try {
+        $candidates = Get-PSDrive -PSProvider FileSystem -ErrorAction Stop |
+            Where-Object { $_.Free -and $_.Root -match '^[A-Za-z]:\\$' -and $_.Name -ne 'C' }
+    } catch { $candidates = @() }
+    $best = $candidates | Where-Object { $_.Free -ge 30GB } |
+        Sort-Object { $_.Free } -Descending | Select-Object -First 1
+    if (-not $best) {
+        $best = $candidates | Where-Object { $_.Free -ge 10GB } |
+            Sort-Object { $_.Free } -Descending | Select-Object -First 1
+    }
+    if ($best) { return (Join-Path $best.Root 'ForgeForm') }
+    return (Join-Path $env:USERPROFILE 'ForgeForm')
+}
+
+if (-not $Dest) { $Dest = Get-DefaultDest }
+
 # Interactive installs choose a destination; scripted callers retain -Dest.
 if (-not $PSBoundParameters.ContainsKey('Dest') -and [Environment]::UserInteractive) {
     Add-Type -AssemblyName System.Windows.Forms
     $picker = New-Object System.Windows.Forms.FolderBrowserDialog
-    $picker.Description = '选择铸想的安装文件夹（可新建文件夹）'
+    Say "  默认安装位置：$Dest（优先 D 盘，其次其它非 C 盘）" 'DarkGray'
+    $picker.Description = '选择铸想的安装文件夹（默认已选 D 盘 / 非 C 盘，可直接确定）'
     $picker.ShowNewFolderButton = $true
     $picker.SelectedPath = $Dest
     if ($picker.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK -or -not $picker.SelectedPath) {

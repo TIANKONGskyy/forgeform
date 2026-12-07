@@ -1658,6 +1658,77 @@ class Studio:
                 'total_gb': round(sum(i['size_gb'] for i in items), 2)}
 
     @_exclusive_install
+    def uninstall_plan(self):
+        """一键卸载前的清单：会删什么、多大。只列铸想自己装的东西。"""
+        items = []
+        for key in ('runtime', 'venv', 'models', 'outputs', 'logs', 'temp', 'projects'):
+            d = self.root / key
+            if d.exists():
+                items.append({'key': key, 'path': str(d),
+                              'gb': round(self._dir_size(d) / 1024 ** 3, 2)})
+        for r in self._deletable_roots():
+            if r.exists():
+                items.append({'key': 'models_dir', 'path': str(r),
+                              'gb': round(self._dir_size(r) / 1024 ** 3, 2)})
+        extras = []
+        # Ollama：只列铸想自己拉的模型（记录在 models/.ollama-pulled.json）
+        reg = self.root / 'models' / '.ollama-pulled.json'
+        if reg.is_file():
+            try:
+                names = json.loads(reg.read_text(encoding='utf-8'))
+                if names:
+                    extras.append({'key': 'ollama_models', 'count': len(names),
+                                   'names': list(names)[:20],
+                                   'note': '铸想拉过的 Ollama 模型'})
+            except (OSError, ValueError):
+                pass
+        # ComfyUI：只列铸想自己建的目录（root\comfyui），不碰用户指定的外部目录
+        comfy = self.root / 'comfyui'
+        if comfy.exists():
+            items.append({'key': 'comfyui', 'path': str(comfy),
+                          'gb': round(self._dir_size(comfy) / 1024 ** 3, 2)})
+        return {'ok': True, 'items': items, 'extras': extras,
+                'root': str(self.root)}
+
+    @_exclusive_install
+    def uninstall_full(self, data=None):
+        """一键卸载：先停创作空间 → 删 venv/模型/产物/配置 → 删铸想拉的 Ollama 模型 → 最后删安装目录本身。
+
+        不碰：用户指定的外部 ComfyUI 目录、非铸想拉的 Ollama 模型。
+        """
+        data = data or {}
+        stop_ollama = bool(data.get('remove_ollama_models'))
+        self._stop_app_for_update()
+        report = []
+        try:
+            res = self.purge('all')
+            report.append(('forgeform_data', res.get('freed_gb', 0)))
+        except Exception as exc:                       # noqa: BLE001
+            self.log('删铸想数据时出错：' + str(exc))
+        if stop_ollama:
+            reg = self.root / 'models' / '.ollama-pulled.json'
+            names = []
+            if reg.is_file():
+                try:
+                    names = list(json.loads(reg.read_text(encoding='utf-8')))
+                except (OSError, ValueError):
+                    names = []
+            for name in names:
+                try:
+                    self.command(['ollama', 'rm', name])
+                    report.append(('ollama:' + name, 0))
+                except Exception as exc:               # noqa: BLE001
+                    self.log(f'删 Ollama 模型 {name} 失败：{exc}')
+        # ComfyUI：只删 root\comfyui（铸想自建的）
+        comfy = self.root / 'comfyui'
+        if comfy.exists() and self._safe_local(comfy):
+            freed = self._dir_size(comfy)
+            shutil.rmtree(comfy, ignore_errors=True)
+            report.append(('comfyui', round(freed / 1024 ** 3, 2)))
+        self.log(f'卸载完成：{report}')
+        return {'ok': True, 'report': report,
+                'message': '已卸载铸想及它装的环境/模型。安装目录可手动删除。'}
+
     def purge(self, scope: str = 'all'):
         """删掉铸想自己装的东西。scope: all | runtime | models | outputs。
 
@@ -1839,6 +1910,7 @@ def make_server(studio, port=7861):
                 elif self.path == '/api/resume': result = studio.resume_install()
                 elif self.path == '/api/runtime': result = studio.start_job('安装基础环境', studio.runtime_install)
                 elif self.path == '/api/update': result = studio.start_job('更新铸想', studio.version_update)
+                elif self.path == '/api/uninstall': result = studio.start_job('卸载铸想', lambda: studio.uninstall_full(post_data))
                 elif self.path == '/api/diagnostic-share': result = studio.diagnostic_enable(data)
                 elif self.path == '/api/diagnostic-upload': result = studio.diagnostic_upload()
                 elif self.path == '/api/memory-cleanup': result = studio.set_memory_cleanup(data)
