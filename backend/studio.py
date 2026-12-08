@@ -1680,31 +1680,93 @@ class Studio:
             ('logs', '日志', '排查问题用'),
             ('temp', '临时文件', ''),
             ('projects', '对话组存档', '每个对话组的 project.json 与候选图'),
+            # ★ 2026-12-08 补：下面这几项以前**清单里没有、删除时也漏了**，
+        #   于是"一键卸载"之后它们都留在原地（实测用户反馈"还有残留"）。
+            ('.desktop-venv', '桌面窗口运行环境', 'pywebview 那套依赖'),
+            ('runtime', '运行时数据', 'port/state/agent token 等'),
         ):
             d = self.root / key
             if d.exists():
                 items.append({'key': key, 'label': label, 'path': str(d),
                               'size_gb': round(self._dir_size(d) / 1024 ** 3, 2),
                               'note': note})
-        cfg = self.root / 'config.json'
-        if cfg.exists():
-            items.append({'key': 'config', 'label': '配置文件', 'path': str(cfg),
+        # config.json 及其所有备份（config.json.bak / .bak_xxx / .bak-strata …）
+        for cfg_path in self._config_files():
+            items.append({'key': 'config', 'label': cfg_path.name, 'path': str(cfg_path),
                           'size_gb': 0.0, 'note': '删了下次启动会重新生成'})
+        # .secrets / .env：API key 等（里面有用户的凭据，卸载必须带走）
+        for name in ('.secrets', '.env'):
+            p_ = self.root / name
+            if p_.exists():
+                items.append({'key': 'secrets', 'label': name,
+                              'path': str(p_), 'size_gb': 0.0,
+                              'note': '含 API 密钥等凭据'})
+        # 后台分离任务的残留（forgeform-uninstall-*.py / .ff-* 临时文件）
+        for p_ in self._temp_leftovers():
+            items.append({'key': 'temp_leftover', 'label': p_.name,
+                          'path': str(p_), 'size_gb': 0.0, 'note': '卸载/更新时的临时脚本'})
         return {'items': items,
                 'total_gb': round(sum(i['size_gb'] for i in items), 2)}
 
+    def _config_files(self):
+        """config.json 与它的所有备份（bak / bak_xxx / bak-strata …）。"""
+        out = []
+        try:
+            for p_ in sorted(self.root.glob('config.json*')):
+                if p_.is_file():
+                    out.append(p_)
+        except OSError:
+            pass
+        return out
+
+    def _temp_leftovers(self):
+        """%TEMP% 里铸想自己留下的东西。
+
+        收尾脚本 `forgeform-uninstall-<pid>.py` 是**退出前才写的**，
+        正常流程下会被删；但卸载中途失败或机器重启时会残留。
+        再带上以前版本可能留下的 `ff-*` 临时目录。只在名字明确属于铸想时才删。
+        """
+        out = []
+        try:
+            tmp = Path(tempfile.gettempdir())
+            for pat in ('forgeform-uninstall-*.py', 'forgeform-*.tmp'):
+                out.extend(p_ for p_ in tmp.glob(pat) if p_.is_file())
+        except OSError:
+            pass
+        return out
+
     def uninstall_plan(self):
-        """一键卸载前的清单：会删什么、多大。只列铸想自己装的东西。"""
+        """一键卸载前的清单：会删什么、多大。只列铸想自己装的东西。
+
+        ★ 2026-12-08：去重。原来 `models`（固定 key）和 `models_dir`
+          （_deletable_roots 的结果）指向**同一个目录**，清单里出现两次，
+          合计大小也跟着虚高（实测 12.99 GB 被算了两次）。
+          这里统一按真实路径去重，清单和总量都对得上实际会删的东西。
+        """
         items = []
-        for key in ('runtime', 'venv', 'models', 'outputs', 'logs', 'temp', 'projects'):
-            d = self.root / key
+        seen_paths = set()
+
+        def add(key, path, note='', gb=None):
+            try:
+                real = str(Path(path).resolve())
+            except OSError:
+                real = str(path)
+            if real in seen_paths:
+                return
+            seen_paths.add(real)
+            items.append({'key': key, 'path': str(path),
+                          'gb': (round(self._dir_size(Path(path)) / 1024 ** 3, 2)
+                                 if gb is None else gb),
+                          'note': note})
+
+        for key in ('runtime', '.desktop-venv', 'venv', 'models',
+                    'outputs', 'logs', 'temp', 'projects'):
+            d = self.root / ('.venv' if key == 'venv' else key)
             if d.exists():
-                items.append({'key': key, 'path': str(d),
-                              'gb': round(self._dir_size(d) / 1024 ** 3, 2)})
+                add(key, d)
         for r in self._deletable_roots():
             if r.exists():
-                items.append({'key': 'models_dir', 'path': str(r),
-                              'gb': round(self._dir_size(r) / 1024 ** 3, 2)})
+                add('models_dir', r)
         extras = []
         # Ollama：只列铸想自己拉的模型（记录在 models/.ollama-pulled.json）
         reg = self.root / 'models' / '.ollama-pulled.json'
@@ -1720,19 +1782,27 @@ class Studio:
         # ComfyUI：只列铸想自己建的目录（root\comfyui），不碰用户指定的外部目录
         comfy = self.root / 'comfyui'
         if comfy.exists():
-            items.append({'key': 'comfyui', 'path': str(comfy),
-                          'gb': round(self._dir_size(comfy) / 1024 ** 3, 2)})
+            add('comfyui', comfy)
         # 快捷方式（桌面 + 开始菜单）与安装目录本身
         shortcuts = self._shortcut_paths()
         for sp in shortcuts:
             if Path(sp).exists():
-                items.append({'key': 'shortcut', 'path': sp, 'gb': 0.0,
-                              'note': '铸想快捷方式'})
+                add('shortcut', sp, note='铸想快捷方式', gb=0.0)
         # %LOCALAPPDATA%\ForgeForm（铸想自建的运行时目录）
         local_rt = Path(os.environ.get('LOCALAPPDATA', '')) / 'ForgeForm'
         if local_rt.is_dir() and os.environ.get('LOCALAPPDATA'):
-            items.append({'key': 'local_runtime', 'path': str(local_rt),
-                          'gb': round(self._dir_size(local_rt) / 1024 ** 3, 2)})
+            add('local_runtime', local_rt)
+        # ★ 2026-12-08：以前这几项**清单里没有、删除时也漏了**，
+        #   于是"一键卸载"之后它们都留在原地（用户反馈"还有残留"）。
+        #   注意 add() 会按真实路径去重，重复写不会导致清单重复。
+        for cfg_path in self._config_files():
+            add('config', cfg_path, note='配置（含备份会一起删）', gb=0.0)
+        for name in ('.secrets', '.env'):
+            p_ = self.root / name
+            if p_.exists():
+                add('secrets', p_, note='含 API 密钥等凭据', gb=0.0)
+        for p_ in self._temp_leftovers():
+            add('temp_leftover', p_, note='卸载/更新时的临时脚本', gb=0.0)
         items.append({'key': 'install_dir', 'path': str(self.root),
                       'gb': round(self._dir_size(self.root) / 1024 ** 3, 2),
                       'note': '安装目录本身（最后删）'})
@@ -1740,17 +1810,108 @@ class Studio:
                 'root': str(self.root)}
 
     def _shortcut_paths(self):
-        """铸想在桌面与开始菜单里的快捷方式（只认这两个名字）。"""
-        names = ['铸想 ForgeForm.lnk', 'ZYKT铸想.lnk']
-        dirs = [os.path.join(os.path.expanduser('~'), 'Desktop'),
-                os.path.join(os.environ.get('APPDATA', ''), 'Microsoft', 'Windows',
-                             'Start Menu', 'Programs')]
+        """铸想自己建的快捷方式。
+
+        ★★ 2026-12-08 重写（第一版会误删别人的图标）★★
+
+        第一版只按**名字**匹配，实测在开发机上把这三枚也列进了删除清单：
+            ZYKT Agent Pro.lnk   → C:\\...\\Programs\\ZYKT v2\\zykt-desktop.exe
+            ZYKT Local Server.lnk → msedge.exe
+            ZYKT Server.lnk       → msedge.exe
+        它们**都不是铸想**（ZYKT 是另一套产品）。只凭"名字里带 ZYKT"就删，
+        等于卸载铸想时顺手删掉别人的快捷方式。
+
+        现在只认两种证据：
+          ① 名字精确是铸想的两个已知名，且**目标/工作目录指向本安装目录**；
+          ② 名字里带铸想标识，且**目标指向本安装目录**（防止装到别的盘时漏删）。
+        指向别处的同名图标一律不动。
+        """
         out = []
+        try:
+            root = Path(self.root).resolve()
+            dirs = [os.path.join(os.path.expanduser('~'), 'Desktop'),
+                    os.path.join(os.path.expanduser('~'), 'OneDrive', 'Desktop'),
+                    os.path.join(os.environ.get('APPDATA', ''), 'Microsoft', 'Windows',
+                                 'Start Menu', 'Programs')]
+        except Exception:
+            return out
+
+        def target_of(lnk: Path) -> str:
+            """快捷方式的目标 + 工作目录（取不到返回空串）。"""
+            try:
+                import win32com.client                      # 装了 pywin32 时最准
+                sh = win32com.client.Dispatch('WScript.Shell')
+                sc = sh.CreateShortcut(str(lnk))
+                return f'{sc.TargetPath}|{sc.WorkingDirectory}'
+            except Exception:
+                pass
+            try:
+                # 没有 pywin32：读 .lnk 里的 ANSI 字符串，能找到目标路径就够了
+                raw = lnk.read_bytes()
+                return raw.decode('mbcs', 'ignore')
+            except OSError:
+                return ''
+
         for d in dirs:
-            for n in names:
-                p_ = os.path.join(d, n)
-                if os.path.isfile(p_):
-                    out.append(p_)
+            if not d or not os.path.isdir(d):
+                continue
+            for p_ in Path(d).glob('*.lnk'):
+                name = p_.name
+                if not ('铸想' in name or 'forgeform' in name.lower()):
+                    continue
+                blob = target_of(p_)
+                if not blob:
+                    continue
+                # 只认指向本安装目录的（大小写不敏感、兼容正反斜杠）
+                norm = blob.replace('/', '\\').lower()
+                if str(root).lower() not in norm and str(root).lower().replace('\\', '/') not in blob.lower():
+                    continue
+                out.append(str(p_))
+        return out
+
+    @staticmethod
+    def _registry_uninstall_keys():
+        """注册表里「应用和功能」中的铸想条目（Inno Setup 的 *_is1 键等）。
+
+        2026-12-08 补：原来完全没碰注册表，卸载后「设置 → 应用」里仍留一条
+        点不动的铸想 —— 这是"没卸载干净"最常见的观感来源。
+        """
+        names = ('ForgeForm', '铸想', 'ZYKT')
+        subs = (r'Software\Microsoft\Windows\CurrentVersion\Uninstall',
+                r'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+
+        def scan(hive):
+            found = []
+            for sub in subs:
+                try:
+                    import winreg
+                    with winreg.OpenKey(hive, sub) as root_key:
+                        for i in range(winreg.QueryInfoKey(root_key)[0]):
+                            try:
+                                name = winreg.EnumKey(root_key, i)
+                                with winreg.OpenKey(root_key, name) as k:
+                                    try:
+                                        display, _ = winreg.QueryValueEx(k, 'DisplayName')
+                                    except OSError:
+                                        display = name
+                                if any(t.lower() in str(display).lower() for t in names) \
+                                        or any(t.lower() in str(name).lower() for t in names):
+                                    found.append((hive, sub, name, str(display)))
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
+            return found
+
+        out = []
+        if os.name != 'nt':
+            return out
+        try:
+            import winreg
+            out.extend(scan(winreg.HKEY_CURRENT_USER))
+            out.extend(scan(winreg.HKEY_LOCAL_MACHINE))
+        except Exception:
+            pass
         return out
 
     @_exclusive_install
@@ -1807,6 +1968,25 @@ class Studio:
                 self.log('部分文件占用中，重启后再删一次即可：' + str(local_rt))
             else:
                 report.append(('local_runtime', round(freed / 1024 ** 3, 2)))
+        # ★ 2026-12-08：注册表「应用和功能」条目（HKCU 能删，HKLM 需要管理员）
+        for hive, sub, name, display in self._registry_uninstall_keys():
+            try:
+                import winreg
+                winreg.DeleteKey(hive, sub + '\\' + name)
+                report.append(('registry:' + display, 0))
+            except PermissionError:
+                self.log(f'注册表条目 {display} 需要管理员权限才能删；'
+                         f'请以管理员身份重跑一次，或到「设置 → 应用」里手动移除。')
+            except OSError as exc:
+                self.log(f'删注册表条目 {display} 失败：{exc}')
+        # ★ 2026-12-08：要把 Ollama 服务一起停掉 —— 只删模型不停服务的话，
+        #   用户机器上会留一个占着 11434 而且没有模型的 Ollama 后台进程。
+        if data.get('remove_ollama_service'):
+            try:
+                self.command(['ollama', 'serve', 'stop'])
+                report.append(('ollama_service_stopped', 0))
+            except Exception as exc:                   # noqa: BLE001
+                self.log(f'停止 Ollama 服务失败（可能本来就没在跑）：{exc}')
         root_path = Path(str(self.root)).resolve()
         self.log(f'卸载完成：{report}')
         # 最后删安装目录本身（当前进程在该目录内，先尝试删，剩下的交给一个延迟任务）
@@ -1837,27 +2017,56 @@ class Studio:
                 self.log('卸载收尾已安排：将先结束所有铸想进程，再删 ' + str(root_path))
             except OSError as exc:
                 self.log('卸载收尾进程启动失败：' + str(exc))
-        if False:
-            script = (
-                '$p = $env:FF_UNINSTALL_ROOT; '
-                'Start-Sleep -Seconds 3; '
-                'Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue'
-            )
-            try:
-                subprocess.Popen(['powershell', '-NoProfile', '-WindowStyle', 'Hidden',
-                                  '-ExecutionPolicy', 'Bypass', '-Command', script],
-                                 env={**os.environ, 'FF_UNINSTALL_ROOT': str(root_path)},
-                                 close_fds=True)
-                self.log('安装目录将在 3 秒后彻底删除：' + str(root_path))
-            except OSError as exc:
-                self.log('安装目录删除失败，请手动删：' + str(root_path) + ' ' + str(exc))
-        return {'ok': True, 'report': report,
-                'message': '铸想已完全卸载（含安装目录与快捷方式）。'}
+        # ★★ 2026-12-08：卸载要能**自证干净**。★★
+        #   原来无论如何都回一句"已完全卸载"，但实测有残留（.desktop-venv、
+        #   config.json.bak*、.secrets、注册表条目，以及被占用的 install_dir）。
+        #   现在逐项复查，把真正没删掉的列出来，并且**不再谎报成功**。
+        leftovers = self._uninstall_leftovers(root_path)
+        if leftovers:
+            self.log('以下内容仍存在（可能被占用或需要管理员权限）：'
+                     + '；'.join(leftovers[:12]))
+        # 卸载完成后 Studio 自己也该退出（原来这段代码在 return 之后，从不执行）
+        self._die_soon()
+        return {'ok': not leftovers, 'report': report, 'leftovers': leftovers,
+                'message': ('铸想已完全卸载（含安装目录与快捷方式）。' if not leftovers
+                            else f'卸载已执行，但有 {len(leftovers)} 项未能删除。'
+                                 '它们会在本进程退出后由收尾任务再删一次；'
+                                 '若重启后仍在，请以管理员身份重跑卸载。')}
 
-        # 关掉自己：创作空间、Studio 服务、桌面窗口全部退出（顺序很重要）
+    def _uninstall_leftovers(self, root_path: Path) -> list:
+        """卸载后复查：声明要删的东西还在不在。"""
+        left = []
+        checks = [root_path, root_path / '.venv', root_path / '.desktop-venv',
+                  root_path / 'models', root_path / 'outputs', root_path / 'projects',
+                  root_path / '.secrets']
+        try:
+            checks.extend(self._config_files())
+            checks.extend(Path(p) for p in self._shortcut_paths())
+            lr = Path(os.environ.get('LOCALAPPDATA', '')) / 'ForgeForm'
+            if os.environ.get('LOCALAPPDATA'):
+                checks.append(lr)
+        except Exception:
+            pass
+        for p_ in checks:
+            try:
+                if p_ and p_.exists():
+                    left.append(str(p_))
+            except OSError:
+                continue
+        for hive, sub, name, display in self._registry_uninstall_keys():
+            left.append('registry:' + display)
+        return left
+
+    def _die_soon(self, delay: float = 1.5):
+        """卸载/更新后让本进程自己退出。
+
+        ★ 2026-12-08：这段原来写在 `return` **之后**（永远执行不到），
+          所以卸载完 Studio 其实还活着 —— 用户看到"卸载完成"但窗口还在。
+          现在抽成方法，由调用方在返回前显式触发。
+        """
         def _die():
             import time as _t
-            _t.sleep(1.5)
+            _t.sleep(delay)
             os._exit(0)
         import threading as _th
         _th.Thread(target=_die, daemon=True).start()
@@ -1877,11 +2086,12 @@ class Studio:
                 self._check_delete(Path(item['path']))
         removed = []
         if scope in ('all', 'runtime'):
-            venv = self.root / '.venv'
-            if venv.exists():
-                freed = self._dir_size(venv)
-                shutil.rmtree(venv)
-                removed.append(('venv', round(freed / 1024 ** 3, 2)))
+            for key in ('.venv', '.desktop-venv', 'runtime'):
+                venv = self.root / key
+                if venv.exists():
+                    freed = self._dir_size(venv)
+                    shutil.rmtree(venv)
+                    removed.append((key, round(freed / 1024 ** 3, 2)))
         if scope in ('all', 'models'):
             for r in self._deletable_roots():
                 if r.exists():
@@ -1896,10 +2106,32 @@ class Studio:
                     shutil.rmtree(d)
                     removed.append((key, round(freed / 1024 ** 3, 2)))
         if scope == 'all':
-            cfg = self.root / 'config.json'
-            if cfg.exists():
-                cfg.unlink(missing_ok=True)
-                removed.append(('config.json', 0.0))
+            # ★ 2026-12-08：配置的所有备份、凭据、临时残留都要一起走。
+            #   原来只删 config.json 一个文件，`config.json.bak*` 全留在目录里；
+            #   `.secrets/.env` 里是 API 密钥 —— 卸载后还能被读出来是安全隐患。
+            for cfg_path in self._config_files():
+                try:
+                    cfg_path.unlink(missing_ok=True)
+                    removed.append((cfg_path.name, 0.0))
+                except OSError as exc:
+                    self.log(f'删 {cfg_path.name} 失败：{exc}')
+            for name in ('.secrets', '.env'):
+                p_ = self.root / name
+                try:
+                    if p_.is_dir():
+                        shutil.rmtree(p_, ignore_errors=True)
+                    else:
+                        p_.unlink(missing_ok=True)
+                    if not p_.exists():
+                        removed.append((name, 0.0))
+                except OSError as exc:
+                    self.log(f'删 {name} 失败：{exc}')
+            for p_ in self._temp_leftovers():
+                try:
+                    p_.unlink(missing_ok=True)
+                    removed.append((f'temp:{p_.name}', 0.0))
+                except OSError:
+                    pass
         total = round(sum(g for _, g in removed), 2)
         self.log(f'已删除：{removed}，共释放 {total} GB')
         return {'ok': True, 'removed': removed, 'freed_gb': total}

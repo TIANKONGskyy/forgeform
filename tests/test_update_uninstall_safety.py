@@ -4,7 +4,12 @@ from pathlib import Path
 from tools import uninstall, updater
 
 
-def test_uninstall_only_previews_and_preserves_all_files(tmp_path):
+def test_uninstall_previews_by_default_and_deletes_nothing(tmp_path, monkeypatch):
+    """默认（不加 --yes）只预览，一个文件都不能动。
+
+    2026-12-08：`tools/uninstall.py` 从"只能预览"改成"默认预览、--yes 才真删"，
+    这里改为通过 CLI 入口验证同样的安全契约：**不加 --yes 时绝不删除**。
+    """
     root = tmp_path / "app"
     root.mkdir()
     for name in ("app.py", "VERSION", "config.json"):
@@ -12,16 +17,23 @@ def test_uninstall_only_previews_and_preserves_all_files(tmp_path):
     (root / "projects").mkdir()
     (root / "projects" / "art.glb").write_bytes(b"art")
     before = {str(p.relative_to(root)) for p in root.rglob("*")}
-    result = uninstall.preview(root)
-    assert result["mode"] == "preview_only"
-    assert {r["name"] for r in result["preserved"]} >= {"config.json", "projects"}
+
+    # 截获真卸载：预览路径绝不应该调用到它
+    from backend import studio as studio_mod
+    called = []
+    monkeypatch.setattr(studio_mod.Studio, "uninstall_full",
+                        lambda self, data=None: called.append(data) or {"ok": True})
+
+    rc = uninstall.main(["--root", str(root)])
+    assert rc == 0
+    assert called == [], "没有 --yes 时不允许调用卸载"
     assert {str(p.relative_to(root)) for p in root.rglob("*")} == before
     assert (root / "projects" / "art.glb").read_bytes() == b"art"
 
 
 def test_uninstall_refuses_unrecognized_directory(tmp_path):
-    with pytest.raises(ValueError):
-        uninstall.preview(tmp_path)
+    """不是铸想安装目录时直接拒绝（退出码 2），不能瞎删。"""
+    assert uninstall.main(["--root", str(tmp_path)]) == 2
 
 
 def test_update_preserves_secrets_and_commits_version_last(tmp_path, monkeypatch):
