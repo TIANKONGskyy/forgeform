@@ -1005,9 +1005,15 @@ class Studio:
         except Exception as exc:
             if self.cancelled.is_set() or self.install_abort.is_set():
                 raise
+            # 2026-12-08：报错要说人话、给下一步。原来只有"请检查 VC++ 运行库、
+            # 驱动"，用户照着做也没用（真正原因往往是驱动版本低于轮子的 CUDA 版本）。
+            _hint = _doc.cuda_mismatch_reason(info) or ''
+            _extra = ('原因已定位：' + _hint) if _hint else (
+                '如果反复失败，在 NVIDIA 官网把显卡驱动更新到最新后再试；'
+                '驱动太旧时装再新版本的 PyTorch 也加载不了。')
             raise RuntimeError('PyTorch 加载失败，重装或完整 CUDA 验证仍未成功。'
-                               '请检查微软 VC++ 运行库、驱动及详细日志。'
-                               f'详情：{exc}') from exc
+                               + _extra
+                               + f' 详情：{exc}') from exc
 
     def _pip_install_with_fallback(self, packages):
         """先镜像、再官方源；**每个源都重试 N 次**（runtime.install_retries）。"""
