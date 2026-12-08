@@ -27,12 +27,16 @@ SAMPLE = """
 
 
 class Recorder:
-    def __init__(self, fail_first=0):
+    def __init__(self, fail_first=0, fail_tags=()):
         self.calls = []
         self.fail_first = fail_first
+        self.fail_tags = tuple(fail_tags)   # 装这些 tag 时一律失败
 
     def __call__(self, argv):
         self.calls.append(list(argv))
+        joined = ' '.join(argv)
+        if any(t in joined for t in self.fail_tags):
+            raise RuntimeError('依赖安装连续 10 分钟无输出，已停止；请检查网络和安装日志后重试')
         if len(self.calls) <= self.fail_first:
             raise RuntimeError('依赖安装连续 10 分钟无输出，已停止；请检查网络和安装日志后重试')
         return None
@@ -43,6 +47,13 @@ def _no_network(monkeypatch):
     monkeypatch.setattr(torch_install, 'python_tag', lambda python='': 'cp311')
     monkeypatch.setattr(torch_install, '_pypi_index',
                         lambda: 'https://mirrors.aliyun.com/pypi/simple')
+    # 2026-12-08：install() 现在会**实测各源速度**再决定从哪下（不再写死阿里云）。
+    # 单元测试里不能真去拉 4 MB，所以把测速固定成"阿里云最快"，
+    # 让这些用例继续验证"钉版本 / 成对 / 缓存下载"这些与源无关的行为。
+    monkeypatch.setattr(torch_install, 'rank_sources',
+                        lambda tag, cp, budget=None, max_bytes=None, log=None:
+                        [('aliyun', torch_install.MIRROR.format(tag=tag)),
+                         ('official', torch_install.OFFICIAL.format(tag=tag))])
 
 
 def test_wheel_versions_filters_platform_and_abi():
@@ -64,7 +75,7 @@ def test_installs_pinned_versions_from_mirror(monkeypatch):
     monkeypatch.setattr(torch_install, '_get', lambda url, timeout=25: SAMPLE)
     rec = Recorder()
     source = torch_install.install('py.exe', rec, log=lambda *_: None)
-    assert source == 'aliyun-pytorch-wheels'
+    assert source.startswith('aliyun-pytorch-wheels'), source
     argv = rec.calls[0]
     assert 'torch==2.14.1+cu126' in argv and 'torchvision==0.29.1+cu126' in argv
     assert '--find-links' in argv and 'pytorch-wheels/cu126/' in ' '.join(argv)
@@ -73,16 +84,32 @@ def test_installs_pinned_versions_from_mirror(monkeypatch):
     assert argv[argv.index('--retries') + 1] == '1'
 
 
-def test_falls_back_to_official_when_mirror_fails(monkeypatch):
+def test_falls_back_to_next_source_before_giving_up(monkeypatch):
+    """某档第一个源装不上 → **先换同一档的其它源**（测速排序里的下一个）。
+
+    2026-12-08 两次改语义，最终形态：
+      ① 源内失败 → 下一源（本文档这个用例）
+      ② 各源都失败 → 下一 tag（见 test_falls_back_to_official_when_every_mirror_fails）
+    这样同版本的多个镜像能互相兜底，比"一跳就升 tag"更快拿到可用组件。
+    """
     monkeypatch.setattr(torch_install, '_get', lambda url, timeout=25: SAMPLE)
-    rec = Recorder(fail_first=1)
+    rec = Recorder(fail_first=1)          # 第一个源失败
     logs = []
     source = torch_install.install('py.exe', rec, log=logs.append)
-    assert source == 'pytorch-official'
-    assert len(rec.calls) == 2
-    joined = ' '.join(rec.calls[1])
-    assert '--index-url' in rec.calls[1] and 'download.pytorch.org/whl/cu126' in joined
-    assert any('改用 PyTorch 官方源' in line for line in logs)
+    assert 'pytorch-wheels' in source, source
+    assert len(rec.calls) >= 2, "失败后必须再试一次"
+    assert 'download.pytorch.org' in ' '.join(rec.calls[1]) or 'aliyun' in ' '.join(rec.calls[1])
+    assert any('换下一个源' in line for line in logs)
+
+
+def test_falls_back_to_official_when_every_mirror_fails(monkeypatch):
+    """所有档的国内镜像都失败 → 才走官方源，并带上具体原因。"""
+    monkeypatch.setattr(torch_install, '_get', lambda url, timeout=25: SAMPLE)
+    rec = Recorder(fail_tags=('+cu126', '+cu124', '+cu121', '+cu118'))
+    logs = []
+    source = torch_install.install('py.exe', rec, log=logs.append)
+    assert source == 'pytorch-official', source
+    assert 'download.pytorch.org' in ' '.join(rec.calls[-1])
 
 
 def test_skips_mirror_when_listing_unavailable(monkeypatch):
@@ -127,17 +154,23 @@ def test_cuda_tag_can_be_overridden(monkeypatch):
 def test_cached_wheels_download_then_install_locally(monkeypatch, tmp_path):
     monkeypatch.setattr(torch_install, '_get', lambda url, timeout=25: SAMPLE)
     rec = Recorder()
-    assert torch_install.install('py.exe', rec, log=lambda *_: None, cache_dir=tmp_path) == 'aliyun-pytorch-wheels'
+    assert torch_install.install('py.exe', rec, log=lambda *_: None, cache_dir=tmp_path).startswith('aliyun-pytorch-wheels')
     assert 'fetch_torch_wheels.py' in ' '.join(rec.calls[0])
     assert any('torch-2.14.1+cu126-cp311-cp311-win_amd64.whl' in a for a in rec.calls[1])
     assert any('torchvision-0.29.1+cu126-cp311-cp311-win_amd64.whl' in a for a in rec.calls[1])
 
 
 def test_download_failure_falls_back_to_official(monkeypatch, tmp_path):
+    """2026-12-08：先逐档试国内镜像，**全部失败**才走官方源。
+
+    原来的语义是"第一档失败就跳官方源"，国内官方源常卡 0 字节；
+    现在按驱动允许的顺序挨个试，都装不上才落到 download.pytorch.org。
+    """
     monkeypatch.setattr(torch_install, '_get', lambda url, timeout=25: SAMPLE)
-    rec = Recorder(fail_first=1)
-    assert torch_install.install('py.exe', rec, log=lambda *_: None, cache_dir=tmp_path) == 'pytorch-official'
-    assert 'download.pytorch.org' in ' '.join(rec.calls[1])
+    rec = Recorder(fail_tags=('+cu126', '+cu124', '+cu121', '+cu118'))
+    src = torch_install.install('py.exe', rec, log=lambda *_: None, cache_dir=tmp_path)
+    assert src == 'pytorch-official', src
+    assert 'download.pytorch.org' in ' '.join(rec.calls[-1])
 
 
 def test_pick_any_falls_back_to_next_cuda_tag(monkeypatch):
@@ -163,7 +196,7 @@ def test_pick_any_honours_env_tag(monkeypatch):
 
 def test_install_fails_fast_when_official_unreachable(monkeypatch):
     """镜像没命中 + 官方源连不上 → 立刻给出可执行结论，不挂十分钟。"""
-    monkeypatch.setattr(torch_install, "pick_any", lambda cp, log=None: None)
+    monkeypatch.setattr(torch_install, "pick", lambda tag="", cp="": None)
     monkeypatch.setattr(torch_install, "probe", lambda url, timeout=3.0: False)
     called = []
     with pytest.raises(RuntimeError) as exc:

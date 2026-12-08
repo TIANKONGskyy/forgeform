@@ -13,7 +13,12 @@
 param(
     [int]$Port = 7860,
     [switch]$Reinstall,
-    [switch]$Desktop = $true
+    # 2026-12-08: 双击启动**不再自动弹出创作空间窗口**（宇凯的要求）。
+    #   Defaults to $false: the launcher brings the service up and prints the URL,
+    #   and you open the workspace yourself when you actually want to work
+    #   (desktop shortcut / "打开创作空间.bat" / the printed link).
+    #   Pass -Desktop to get the old behaviour (open the window immediately).
+    [switch]$Desktop = $false
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,18 +27,30 @@ Set-Location $root
 # Fast path: if an instance is already serving this port, prepare nothing.
 # Open the browser and tell the launcher window to close itself.
 try {
-    $probe = Invoke-WebRequest ("http://127.0.0.1:{0}/healthz" -f $Port) -UseBasicParsing -TimeoutSec 2
-    if ($probe.StatusCode -eq 200) {
-        Write-Host ("Already running on {0}, opening the desktop window." -f $Port) -ForegroundColor Green
-        $deskPy = Join-Path $root '.desktop-venv\Scripts\pythonw.exe'
-        $winScript = Join-Path $root 'tools\desktop_window.py'
-        if ((Test-Path -LiteralPath $deskPy -PathType Leaf) -and (Test-Path -LiteralPath $winScript -PathType Leaf)) {
-            Start-Process -FilePath $deskPy -ArgumentList @($winScript, "$Port") -WindowStyle Hidden
+    # 2026-12-07: identity check. /healthz 200 is not enough -- an old
+    # AI-Workshop instance answered on 7860 and we reused it, so the window
+    # showed a UI without the ForgeForm sidebar.
+    $ident = Invoke-RestMethod ("http://127.0.0.1:{0}/__forgeform_id" -f $Port) -TimeoutSec 2
+    $sameRoot = ($ident.kind -eq 'app') -and ($ident.root -and ((Resolve-Path $ident.root -ErrorAction SilentlyContinue).Path -eq (Resolve-Path $root).Path))
+    if ($sameRoot) {
+        Write-Host ("ForgeForm already running on {0}." -f $Port) -ForegroundColor Green
+        # 2026-12-08: only open the workspace when -Desktop was asked for.
+        # Double-clicking the launcher is a "make sure it is running" action,
+        # not a "start working now" action.
+        if ($Desktop) {
+            $deskPy = Join-Path $root '.desktop-venv\Scripts\pythonw.exe'
+            $winScript = Join-Path $root 'tools\desktop_window.py'
+            if ((Test-Path -LiteralPath $deskPy -PathType Leaf) -and (Test-Path -LiteralPath $winScript -PathType Leaf)) {
+                Start-Process -FilePath $deskPy -ArgumentList @($winScript, "$Port") -WindowStyle Hidden
+            } else {
+                Start-Process 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' ("http://127.0.0.1:{0}/" -f $Port)
+            }
+            Write-Output "DESKTOP_STARTED"
         } else {
-            Start-Process 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' ("http://127.0.0.1:{0}/" -f $Port)
+            Write-Output "DESKTOP_SKIPPED"
         }
-        Write-Output "DESKTOP_STARTED"
         Write-Output ("ForgeForm Desktop: http://127.0.0.1:{0}" -f $Port)
+        Write-Output ("Open the workspace when you are ready: .\打开创作空间.bat  (or the URL above)")
         exit 0
     }
 } catch { }

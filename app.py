@@ -914,6 +914,17 @@ def build():
     # 状态恢复可能改变阶段，按钮应以恢复后的状态为准。
     _init_btns = _buttons_for_phase(initial.get("phase", "empty"), initial)
 
+    # 2026-12-08：出图张数滑块的初始值 = 本组已选的 → config 默认 → 1。
+    # 放在这里而不是 layout 里读 config：layout 不该知道配置从哪来。
+    try:
+        initial["preview_candidates"] = int(
+            initial.get("preview_candidates")
+            or (conv._candidate_count(initial) if hasattr(conv, "_candidate_count") else 1)
+        )
+    except Exception:
+        initial["preview_candidates"] = 1
+    initial["preview_candidates"] = max(1, min(9, int(initial["preview_candidates"])))
+
     # 2026-11-29：布局在 ui/layout.py，接线作为回调传进去（必须在 Blocks 上下文内）
     from ui.layout import build_layout
 
@@ -1079,6 +1090,10 @@ def build():
         model_3d_dd = C["model_3d_dd"]
         progress = C["progress"]
         stl_file = C["stl_file"]
+        # 2026-12-08：候选图选择器 + 张数滑块（独立组件，不进 ui_outputs）
+        cand_gallery = C["cand_gallery"]
+        cand_hint = C["cand_hint"]
+        cand_count = C["cand_count"]
         auto_timer = C["auto_timer"]
         sidebar = C["sidebar"]
         model_mgmt_html = C["model_mgmt_html"]
@@ -1096,6 +1111,64 @@ def build():
         # 「🎯 采用」是 selecting 阶段新加的（联网找图后用户必须确认 → 端到端 bug A 修）
         ui_outputs = [chatbot, hero, viewer, btn_refine, btn_gen, btn_edit, btn_model, btn_new,
                       btn_stl, btn_adopt, sidebar, history_dd, progress, stl_file]
+
+        # ★★ 2026-12-08：候选图选择器 + 张数 ★★
+        # 这两个是**独立组件**，不进 ui_outputs（那 14 个的元数是守卫钉死的，
+        # 加进去会让所有 handler 的 yield 形状漂移 → 串位置）。它们各自用自己的事件。
+        def _gallery_updates(st: dict, note: str = ""):
+            """按 state 算候选图区的 (值, 可见性, 提示文案)。"""
+            cands = [c for c in ((st or {}).get("candidates") or []) if c and Path(c).is_file()]
+            if len(cands) <= 1:
+                return gr.update(visible=False), ""
+            sel = (st or {}).get("selected") or ""
+            sel_no = ""
+            for i, c in enumerate(cands):
+                if str(c) == str(sel):
+                    sel_no = str(i + 1)
+                    break
+            if sel_no:
+                tip = f"✅ 已选第 **{sel_no}** 张 —— 可以点「生成建模」了。"
+            else:
+                tip = (f"👆 共 **{len(cands)}** 张候选，**点一张选中它**，"
+                       "选中后才能「生成建模」。")
+            gal = [(c, f"图 {i+1}") for i, c in enumerate(cands)]
+            return gr.update(value=gal, visible=True), tip
+
+        def on_candidate_count(n):
+            st = state.value if hasattr(state, "value") else {}
+            try:
+                n = max(1, min(9, int(n)))
+            except (TypeError, ValueError):
+                n = 1
+            if isinstance(st, dict):
+                st["preview_candidates"] = n
+            return st
+
+        def on_pick_candidate(evt: gr.SelectData):
+            st = state.value if hasattr(state, "value") else {}
+            if not isinstance(st, dict):
+                return st, *_gallery_updates(st or {})
+            cands = [c for c in ((st or {}).get("candidates") or []) if c and Path(c).is_file()]
+            idx = getattr(evt, "index", 0)
+            if isinstance(idx, (tuple, list)):
+                idx = idx[0]
+            try:
+                idx = int(idx)
+            except (TypeError, ValueError):
+                idx = 0
+            if not cands:
+                return st, *_gallery_updates(st)
+            idx = max(0, min(idx, len(cands) - 1))
+            # 走产品自己的选图逻辑（会落盘 selected.jpg、写 phase、发对话气泡）
+            try:
+                out = conv._do_select_image(st, idx)
+                st = out.get("project") or st
+            except Exception as exc:
+                print(f"[DSH] 选图失败: {exc!r}")
+                st["selected_idx"] = idx
+                st["selected"] = cands[idx]
+            pm.save_project(st)
+            return st, *_gallery_updates(st)
 
         quality_radio.change(fn=on_quality_change, inputs=[quality_radio, state],
                          outputs=[state, sidebar], concurrency_id='ff_quality_change',
@@ -1238,7 +1311,16 @@ def build():
 
         btn_gen.click(fn=on_btn_generate, inputs=[state], outputs=[state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
-            _asset_refresh, outputs=[asset_side, asset_pick])
+            _asset_refresh, outputs=[asset_side, asset_pick]).then(
+            # 出图后刷新候选图选择区（2026-12-08：多图要让人挑）
+            fn=_gallery_updates, inputs=[state], outputs=[cand_gallery, cand_hint])
+
+        # 出图张数：改了就写进本组 state，下一次出图生效（不触发重新生成）
+        cand_count.change(fn=on_candidate_count, inputs=[cand_count], outputs=[state],
+                          concurrency_id='ff_quality_change', concurrency_limit=1)
+        # 点缩略图 → 选中该张（选中后「生成建模」才放行）
+        cand_gallery.select(fn=on_pick_candidate, inputs=None,
+                            outputs=[state, cand_gallery, cand_hint])
         btn_edit.click(fn=on_btn_edit, inputs=[state], outputs=[state] + ui_outputs)
         btn_model.click(fn=on_btn_model, inputs=[state], outputs=[state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(

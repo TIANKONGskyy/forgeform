@@ -961,6 +961,36 @@ class Studio:
                 self.command(args, timeout=CUDA_VERIFY_TIMEOUT)
                 self.log('VC++ 运行库已补齐，CUDA 与建模组件验证通过。')
                 return
+        # ★★ 2026-12-08：先判"驱动带不带得动这个轮子"，再谈重装。★★
+        #
+        #   现场：装完 torch 直接 c10.dll 初始化失败，安装器走"重装"分支 →
+        #   又装回同一个 cu126 → 再失败，用户看着进度条转圈但没有出路。
+        #   根因是 cu 版本高于驱动，重装解决不了。这里先识别，直接换低一档的轮子。
+        _mismatch = _doc.cuda_mismatch_reason(info)
+        if _mismatch:
+            self.log('原因定位：' + _mismatch)
+            self._task_detail('environment', '显卡驱动版本较低，正在换用匹配的 PyTorch')
+            from backend import torch_install as _ti
+            _tags = _ti.tags_for_driver()
+            if not _tags:
+                raise RuntimeError(_mismatch + ' 请在 NVIDIA 官网更新显卡驱动后重试。')
+            for _tag in _tags:
+                if self.cancelled.is_set() or self.install_abort.is_set():
+                    raise RuntimeError('任务已取消，可重试续传')
+                try:
+                    self.log(f'改用 {_tag} 轮子重装 PyTorch（匹配本机驱动 CUDA {info["driver_cuda"]}）')
+                    _ti.install(self.python, self.command, lambda m: self.log(str(m)),
+                                extra_args=['--force-reinstall'], tag=_tag,
+                                should_abort=lambda: self.cancelled.is_set() or self.install_abort.is_set())
+                    self.command(args, timeout=CUDA_VERIFY_TIMEOUT)
+                    self.log(f'PyTorch 已换成 {_tag}，CUDA 与建模组件验证通过。')
+                    return
+                except CommandFailed:
+                    if self.cancelled.is_set() or self.install_abort.is_set():
+                        raise
+                    self.log(f'{_tag} 装上后仍未通过验证，试下一档。')
+                    continue
+            raise RuntimeError(_mismatch + ' 已试过所有匹配的 CUDA 版本仍失败，请更新显卡驱动后重试。')
         try:
             from backend import torch_install as _torch
             self._task_detail('environment', 'CUDA 验证失败，正在重新安装 PyTorch')

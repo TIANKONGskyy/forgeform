@@ -165,6 +165,17 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                      scale=8, min_width=120, elem_id="chat_input",
                                      show_label=False, container=False)
                     send = gr.Button("发送", variant="primary", scale=0, min_width=76, elem_id="send_btn")
+                # ★ 2026-12-08：出图张数（1–9），宇凯要的。
+                #   放在输入行下面、动作条上面 —— 它修饰的是"生成图片"这个动作。
+                #   多张 = 让他从几张里挑，而不是一张定生死（6 GB 档 SD1.5 只有
+                #   约 2/3 的图能过白底闸，单张的成功率就是这么低）。
+                with gr.Row(elem_classes="candidate-count-row"):
+                    cand_count = gr.Slider(
+                        minimum=1, maximum=9, step=1,
+                        value=int((initial.get("preview_candidates") or 1)),
+                        label="生成图片张数",
+                        info="1–9 张；出图后点一张选中的再建模",
+                        elem_id="cand_count")
                 # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
                 with gr.Row(elem_classes="action-bar"):
                     btn_gen = gr.Button("生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
@@ -178,6 +189,20 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     btn_adopt = gr.Button("采用为参考图", variant="primary",
                                          visible=init_btns.get("adopt", {"visible": False})["visible"],
                                          elem_id="btn_adopt")
+
+                # ★★ 2026-12-08：候选图选择区 ★★
+                #   原来候选图只以静态 <img> 塞在对话气泡里，**没法点** ——
+                #   用户只能靠"生成建模"吃默认第 0 张。这里补一个真正的选择器：
+                #   点缩略图 → 选中它（state.selected），选中项才允许建模。
+                #   Gallery 的 select 事件本来就带 index，不需要额外按钮。
+                cand_gallery = gr.Gallery(
+                    label="候选图（点一张选中，选中后才能建模）",
+                    show_label=True, columns=4, rows=1, height=210,
+                    object_fit="cover", allow_preview=True,
+                    preview=False,
+                    visible=False, elem_id="cand_gallery",
+                )
+                cand_hint = gr.Markdown("", elem_id="cand_hint")
 
                 with gr.Accordion("一键处理当前模型", open=False, elem_classes="workspace-menu"):
                     with gr.Row():

@@ -1470,15 +1470,15 @@ class ConversationManager:
         # 否则 ComfyUI 只剩几 GB → 实测超时（这个调用点是按钮路径与 agent 路径的公共咽喉）
         _free_tuned_for_gpu_work("生图")
         try:
-            # ★ 2026-10-15：候选张数改为配置驱动（原来写死 count=1）。
+            # ★ 2026-12-08：候选张数改成**用户可选 1–9**（配置里是默认值）。
             #
-            #   为什么不直接改成 3：站点侧（lib/foundry.ts）只取 cand_0 **一张**，
-            #   多出的 2 张用户根本看不到，却要多烧 ~2 倍的 GPU 时间和显存。
-            #   要做成"生成 3 张让用户挑"必须先在站点加「选图」UI —— 那是另一件事。
-            #   所以这里留成配置开关：站点支持选图后把 preview_candidates 改成 3 即可。
-            #   铸想自己的 Gradio 界面本来就支持多候选（见 select_candidate 的 selected_idx）。
-            _n_cand = int(pipe.config.get("stages", {}).get("image", {})
-                          .get("preview_candidates", 1) or 1)
+            #   原来写死读 config.stages.image.preview_candidates，理由写在旧注释里：
+            #   "站点侧只取 cand_0，多出的看不到却多烧 GPU" —— 那个限制现在不成立，
+            #   铸想自己的界面会把所有候选图一起放进对话气泡，用户可以挑。
+            #   而昨天的 6 GB 实测量化过了：SD1.5 同 prompt 连跑 6 次只有 66.7%
+            #   通过白底闸，且"通过"的里仍有画错的 —— **一张定生死确实不够**，
+            #   让人从几张里挑一张，比玄学重抽可靠得多。
+            _n_cand = self._candidate_count(state)
             _neg = _negative_prompt(state, prompt)
             stage_results = pipe.generate_images(
                 prompt, count=_n_cand, negative=_neg,
@@ -1525,22 +1525,35 @@ class ConversationManager:
             return {"project": state, "reply": _image_fail_reply(_fail_detail), "images": []}
 
         state["candidates"] = cand_paths
-        # 单图模式：直接选中这张，进入 selecting（可修改/建模）
-        state["selected_idx"] = 0
-        state["selected"] = cand_paths[0]
+        # ★★ 2026-12-08：候选图**不再自动选中第 0 张** ★★
+        #
+        #   宇凯的要求："出图片后手动选择图片然后再建模"。
+        #   原来这里直接 selected_idx=0 / selected=cand_paths[0]，
+        #   于是「生成建模」在用户还没看图时就已经拿着第一张往下跑了 ——
+        #   6 GB 档 SD1.5 只有 2/3 的图能过白底闸，自动选第 0 张等于赌运气。
+        #
+        #   现在的语义：
+        #     · 只有 1 张 → 没得选，等价于已选中（行为不变，老用户不受影响）
+        #     · 多张 → selected 留空，等用户点一张；在选之前「生成建模」会拦下来
+        #       （见 ui/handlers_buttons.py 的提示分支）
+        n_cand_now = len(cand_paths)
+        if n_cand_now == 1:
+            state["selected_idx"] = 0
+            state["selected"] = cand_paths[0]
+            try:
+                pm.save_selected_image(Path(state["path"]), Path(cand_paths[0]).read_bytes())
+            except Exception as e:
+                print(f"[DSH] 选中图落盘失败: {e}")
+        else:
+            state["selected_idx"] = -1
+            state["selected"] = ""
         state["phase"] = "selecting"
         state["img_stage"] = "preview"      # 等 3D 前再高清重绘（两阶段优化）
-        # 落盘 selected.jpg：自动选中原本只改内存，重启后 load_project 反推不到
-        # selected.jpg → "选中图"丢失（2026-09-22 修）
-        try:
-            pm.save_selected_image(Path(state["path"]), Path(cand_paths[0]).read_bytes())
-        except Exception as e:
-            print(f"[DSH] 选中图落盘失败: {e}")
         pm.save_project(state)
 
-        # 图片就绪 → 布防"自动继续"：delay 秒内用户没提修改需求就自动进建模
-        # （见 arm_autopilot / autopilot_fire；用户任何介入都会取消）
-        if self.arm_autopilot(state, "图片已生成"):
+        # 多张候选时不布防自动建模 —— 用户要先挑一张，自动跑就等于替他做决定。
+        # （原来无条件 arm_autopilot，5 秒后自动建模。）
+        if n_cand_now == 1 and self.arm_autopilot(state, "图片已生成"):
             print(f"[DSH] 自动继续已布防：{self.autopilot_cfg()['delay_sec']:.0f}s 后若无修改需求"
                   f" → 自动用 {self.autopilot_cfg()['model']} 建模")
 
@@ -1575,13 +1588,21 @@ class ConversationManager:
             ) if x
         )
         white_note = real.get("white_background_note") or ""
+        n_show = len(cand_paths)
+        if n_show > 1:
+            pick_line = (
+                f"👆 上面出了 **{n_show} 张**候选，**先点一张你想用的**——"
+                "选中之后才能建模（不会自动替你挑）。\n\n"
+                "选好后点「🧊 生成建模」进入 3D，或点「🔧 修改图片」重新生成。")
+        else:
+            pick_line = "满意的话点「🧊 生成建模」进入 3D，或点「🔧 修改图片」重新生成。"
         reply = (
             f"🎨 **图片生成完毕！**\n\n"
             f"风格：{style} ｜ 颜色：{color_txt} ｜ 预计打印尺寸：{size_txt:g}mm\n"
             f"（{spec}）"
             f"{chr(10) + '背景：' + white_note if white_note else ''}"
             f"{en_line}\n\n"
-            "满意的话点「🧊 生成建模」进入 3D，或点「🔧 修改图片」重新生成。"
+            f"{pick_line}"
         )
 
         # 气泡里显示用户的中文原话（英文提示词已在上面的回复中展示）
@@ -1592,6 +1613,31 @@ class ConversationManager:
             "reply": reply,
             "images": cand_paths,
         }
+
+    def _candidate_count(self, state: dict) -> int:
+        """这次出图生成几张候选（1–9）。
+
+        优先级：本组选择（界面上的数字框）→ config.stages.image.preview_candidates → 1。
+        越界一律夹到 1–9：界面只给 1–9，但外部 API / 旧组的 state 可能带任意值，
+        9 张以上没有实用价值，只会成倍烧 GPU。
+        """
+        raw = None
+        try:
+            raw = (state or {}).get("preview_candidates")
+        except Exception:
+            raw = None
+        if raw is None:
+            try:
+                cfg = json.loads((Path(__file__).resolve().parent.parent / "config.json")
+                                 .read_text(encoding="utf-8-sig"))
+                raw = (cfg.get("stages", {}).get("image", {}) or {}).get("preview_candidates")
+            except Exception:
+                raw = None
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            n = 1
+        return max(1, min(9, n))
 
     def _do_select_image(self, state: dict, idx: int) -> dict:
         """用户选了一张图"""

@@ -56,7 +56,16 @@ def on_btn_model(state: dict, D):
     """生成建模（流式 generator：先显示进度，再显示结果）"""
     from pathlib import Path
     image = (state or {}).get("selected") or (state or {}).get("ref_upload") or ""
+    # ★ 2026-12-08：出了多张候选但还没选 → 不许建模。
+    #   宇凯的要求是"出图片后手动选择图片然后再建模"；自动拿第一张等于替他赌运气
+    #   （6 GB 档 SD1.5 只有约 2/3 的图能过白底闸，选错就是白烧一轮建模时间）。
     if not image or not Path(image).is_file():
+        cands = [c for c in ((state or {}).get("candidates") or []) if c]
+        if len(cands) > 1:
+            yield state, *D._update_ui_with_note(
+                state or {},
+                f"上面有 {len(cands)} 张候选图，**先点一张**要用的，再点「生成建模」。")
+            return
         yield state, *D._update_ui_with_note(state or {}, "请先生成图片或添加参考图，再开始建模。")
         return
     # 用户自己按了建模 → 撤掉「自动继续」布防，否则心跳到点会再跑一次（双跑 = 白烧 GPU）

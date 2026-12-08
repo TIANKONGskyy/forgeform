@@ -59,7 +59,8 @@ def _safe_run(python: str, code: str, env: dict | None = None, timeout: int = 12
 
 def diagnose(python: str, should_abort=None) -> dict:
     out = {"python": python, "version": "", "torch_dir": "", "has_c10": False,
-           "vcruntime": False, "msvcp": False, "import_ok": False, "error": ""}
+           "vcruntime": False, "msvcp": False, "import_ok": False, "error": "",
+           "driver_cuda": 0.0, "torch_cuda": "", "cpu_only": False}
     run = lambda code: _safe_run(python, code, timeout=30, should_abort=should_abort) if should_abort is not None else _safe_run(python, code)
     r = run("import sys; print(sys.version.split()[0])")
     out["version"] = (r.stdout or "").strip()
@@ -77,7 +78,57 @@ def diagnose(python: str, should_abort=None) -> dict:
     out["import_ok"] = r.returncode == 0
     lines = (r.stderr or "").strip().splitlines()
     out["error"] = (lines[-1] if lines else f"进程退出码 {r.returncode}，无错误输出") if not out["import_ok"] else ""
+
+    # ★ 2026-12-08：补三个关键事实 —— 判断"是不是版本不匹配"完全靠它们。
+    #   torch 起不来时读不到 torch.version.cuda，所以直接从 dist-info 的名字里取：
+    #   2.14.1+cu126 → cu126；2.14.1+cpu → CPU 版。
+    try:
+        from .torch_install import driver_cuda
+        out["driver_cuda"] = driver_cuda()
+    except Exception:
+        out["driver_cuda"] = (0, 0)
+    import re as _re
+    m = _re.search(r"\+\s*(cu\d+|cpu)", (out["version"] or "") + " " + str(torch_dir or ""))
+    if not m and torch_dir:
+        m = _re.search(r"\+\s*(cu\d+|cpu)", torch_dir.name or "")
+    tag = m.group(1) if m else ""
+    # dist-info 目录名是最可靠的：torch-2.14.1+cu126.dist-info
+    if torch_dir:
+        for cand in torch_dir.parent.glob("torch-*.dist-info"):
+            mm = _re.search(r"\+(cu\d+|cpu)", cand.name)
+            if mm:
+                tag = mm.group(1)
+                break
+    if tag:
+        out["torch_cuda"] = tag
+        out["cpu_only"] = (tag == "cpu")
     return out
+
+
+def cuda_mismatch_reason(info: dict) -> str:
+    """装的是 CUDA 轮子但驱动带不动 → 返回一句人话；没问题返回空串。
+
+    这是 c10.dll 初始化失败最常见、也最容易被误判成"装坏了"的原因：
+    重装只会装回同一个版本，用户永远走不出来。
+    """
+    tag = (info.get("torch_cuda") or "").strip()
+    drv = info.get("driver_cuda") or (0, 0)
+    if not tag.startswith("cu") or drv == (0, 0):
+        return ""
+    try:
+        from .torch_install import _cuda_num
+        need = _cuda_num(tag)
+    except Exception:
+        return ""
+    if not need or need <= tuple(drv):
+        return ""
+    need_txt = f"{need[0]}.{need[1]}"
+    drv_txt = f"{drv[0]}.{drv[1]}"
+    ok_tag = f"cu{drv[0]}{drv[1]}"
+    return (f"当前 PyTorch 是 {tag}（需要驱动支持 CUDA {need_txt}），"
+            f"但这台机器的驱动只支持到 CUDA {drv_txt}。"
+            "这不是「装坏了」，重装同一个版本只会得到同样结果 —— "
+            f"要换一个 ≤ {ok_tag} 的轮子。")
 
 
 def retry_clean_env(python: str, should_abort=None) -> bool:

@@ -9,8 +9,10 @@
 """
 from __future__ import annotations
 
+import html
 import json
 import os
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -104,30 +106,68 @@ def _image_ok(cfg: dict) -> bool:
 
 def status() -> dict:
     cfg = _cfg()
-    return {"mesh": _hy3dgen_ok(cfg), "image": _image_ok(cfg)}
+    return {"mesh": _hy3dgen_ok(cfg), "image": _image_ok(cfg), "torch": torch_warning()}
 
 
 def banner_html() -> str:
     """返回提示条 HTML；全都就绪时返回空串。"""
     st = status()
-    if st["mesh"] and st["image"]:
+    warn = st.get("torch") or ""
+    if st["mesh"] and st["image"] and not warn:
         return ""
+
+    blocks = []
+    if warn:
+        # 2026-12-08：torch 跑不起来（典型是 c10.dll 初始化失败）时，
+        # 光是"还差出图模型"会把人引向错误方向 —— 先说清真正的阻塞。
+        blocks.append(
+            '<div class="ff-setup-hint">'
+            '<div class="ff-setup-hint-title">推理组件跑不起来</div>'
+            f'<div class="ff-setup-hint-body">{html.escape(warn)}</div>'
+            '<div class="ff-setup-hint-foot">打开「安装与环境」→「评测当前机器」，'
+            '它会按你的显卡驱动自动挑匹配的 PyTorch 版本；'
+            '也可在 NVIDIA 官网更新驱动后重试。</div>'
+            "</div>")
 
     missing = []
     if not st["mesh"]:
         missing.append("建模权重")
     if not st["image"]:
         missing.append("出图模型")
-
-    return (
-        '<div class="ff-setup-hint">'
-        '<div class="ff-setup-hint-title">还差：' + "、".join(missing) + "</div>"
-        '<div class="ff-setup-hint-body">请在左侧打开「安装与环境」，检测电脑并选择合适的安装方案。</div>'
-        '<div class="ff-setup-hint-foot">已有模型？在「模型与配置」中选择已有路径，再重新检测。</div>'
-        "</div>"
-    )
+    if missing:
+        blocks.append(
+            '<div class="ff-setup-hint">'
+            '<div class="ff-setup-hint-title">还差：' + "、".join(missing) + "</div>"
+            '<div class="ff-setup-hint-body">请在左侧打开「安装与环境」，检测电脑并选择合适的安装方案。</div>'
+            '<div class="ff-setup-hint-foot">已有模型？在「模型与配置」中选择已有路径，再重新检测。</div>'
+            "</div>")
+    return "".join(blocks)
 
 
 def is_ready() -> bool:
     st = status()
     return bool(st["mesh"] and st["image"])
+
+
+def torch_warning() -> str:
+    """torch 装上了但**跑不起来**时给一句可执行的话；一切正常返回空串。
+
+    2026-12-08：现场 UI 上只有一句
+        「PyTorch 加载失败，重装或完整 CUDA 验证仍未成功。请检查微软 VC++ 运行库…」
+    用户重装两次都失败 —— 因为真正的原因（驱动带不动 cu126）根本没被说出来。
+    这里把判定接到**首页提示条**：装上但版本不匹配时，一眼能看到"该更新驱动"，
+    而不是盲目重装。
+    """
+    try:
+        from . import torch_doctor as _doc
+        info = _doc.diagnose(sys.executable)
+        if info.get("import_ok"):
+            return ""
+        reason = _doc.cuda_mismatch_reason(info)
+        if reason:
+            return "PyTorch 与显卡驱动不匹配：" + reason
+        if not info.get("has_c10"):
+            return "PyTorch 安装不完整（torch/lib/c10.dll 缺失），需要重装推理组件。"
+    except Exception:
+        pass
+    return ""
