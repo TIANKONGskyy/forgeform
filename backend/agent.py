@@ -596,19 +596,65 @@ def _build_req(state: dict) -> str:
 
 
 def recent_turns(state: dict, n: int = 6) -> str:
+    """把当前组最近的对话压成几行，给模型当上下文。
+
+    ★★ 2026-12-08 重写（用户反馈"单一对话的上下文能力几乎没有"）★★
+
+    原来：
+      · 只看最后 6 条（一条一问一答就算两条 → 实际只有 3 轮）
+      · 每条硬截 120 字
+      · **把所有 AI 气泡都当对话**：出图完成提示（含 300 字的英文提示词）、
+        选图回执、建模进度…… 这些工作流噪音把真正的对话挤没了，
+        用户说"再加个把手"，模型根本看不见上一轮说的是什么杯子。
+
+    现在：
+      · 取最近 12 条，但**过滤掉工作流噪音**（进度/耗时/已选中/正在生成…）
+      · 用户话保留 200 字，AI 回复保留 160 字 —— 够模型接住"它/这个/再把把手加粗"
+      · 需求回退：即使对话被噪音淹没，也把 state 里的需求/补充要求带一句，
+        保证模型至少知道"这一组在做的是什么东西"
+    """
     conv = state.get("conversation", []) or []
+    if not isinstance(conv, list):
+        conv = []
+
+    # 工作流噪音：这些气泡是过程反馈，不是对话内容。
+    # ★ 判断用"标题/前缀"而不是整句包含 —— 出图回执里有用户关心的"尺寸/风格"，
+    #   它被下面的 state 摘要覆盖了，留在这儿只会把真正的对话挤掉。
+    noise = ("正在生成", "正在 3D", "正在建模", "已保存", "已提交", "耗时",
+             "本机历史中位", "自动开始建模", "新对话组已创建", "进度",
+             "满意的话点", "上面出了", "已选第", "候选",
+             "图片生成完毕", "已选中图", "你选择了", "已导出", "导出完成",
+             "已作为参考图", "已作为当前模型", "已切换", "🔤", "🎨", "🧊", "⏱",
+             "自动继续", "正在理解", "正在处理")
+
+    def clean(text: str, limit: int) -> str:
+        t = str(text or "").replace("\r", "").replace("\n", " ").strip()
+        if not t:
+            return ""
+        if any(k in t for k in noise):
+            return ""
+        return t[:limit]
+
     out = []
-    for e in conv[-n:]:
-        content = str(e.get("content") or "").strip().replace("\n", " ")[:120]
-        reply = str(e.get("ai_reply") or "").strip().replace("\n", " ")[:120]
+    for e in conv[-12:]:
+        if not isinstance(e, dict):
+            continue
         if e.get("role") == "user":
+            content = clean(e.get("content") or e.get("text") or "", 200)
+            reply = clean(e.get("ai_reply") or "", 160)
             if content:
                 out.append(f"用户: {content}")
             if reply:
                 out.append(f"AI: {reply}")
         else:
-            if reply or content:
-                out.append(f"AI: {reply or content}")
+            reply = clean(e.get("ai_reply") or e.get("content") or "", 160)
+            if reply:
+                out.append(f"AI: {reply}")
+    if not out:
+        # 对话全是流程噪音时，至少把"这一组在做什么"告诉模型
+        req = (state.get("base_prompt") or state.get("user_prompt") or "").strip()
+        if req:
+            out.append(f"（本组需求）{req[:200]}")
     return "\n".join(out) or "(无历史)"
 
 

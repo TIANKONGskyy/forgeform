@@ -230,6 +230,74 @@ THEME_JS = r"""() => {
       if (event.source === window.parent && event.data && event.data.type === 'forgeform-theme') setTheme(event.data.theme);
     });
   }
+  if (!window.__forgeChatScrollBound) {
+    // ★ 2026-12-08：对话区现在有自己的滚动条（见 ui/desktop_workspace.css 末尾那段）。
+    //   有滚动条就必须"新消息自动到底"，否则用户发完消息还得自己往下拨。
+    //   只在用户**本来就在底部附近**时自动滚 —— 他在往上翻历史时不要把镜头拽走。
+    //
+    //   ⚠️ 实测坑二：Gradio Chatbot 的滚动是**异步**的 —— 设完 scrollTop 立刻读
+    //   拿到的是旧值（实测 scrollTop=4000 后马上读是 0，0.5 秒后才是 3304）。
+    //   所以"是否已经在底部"的判断必须延后做，不能在设值之后同步读。
+    window.__forgeChatScrollBound = true;
+    const scrollerOf = () => {
+      const box = document.getElementById('chatbox');
+      if (!box) return null;
+      const canScroll = e => e && e.scrollHeight > e.clientHeight + 8;
+      if (canScroll(box) && getComputedStyle(box).overflowY !== 'visible') return box;
+      const hit = [...box.querySelectorAll('*')].find(e => canScroll(e)
+        && !['visible', 'hidden'].includes(getComputedStyle(e).overflowY));
+      return hit || (canScroll(box) ? box : null);
+    };
+    const stickToBottom = () => {
+      const el = scrollerOf();
+      if (!el) return;
+      // 不在这里判"是否已在底部" —— 实测 Gradio 的滚动动画期间 scrollTop 是
+      // 逐渐逼近的中间值，任何位置判断都会误判成"用户在翻历史"从而不滚。
+      // 真正防打扰靠下面的用户手势标记（用户主动往上滚时暂停自动贴底 8 秒）。
+      if (window.__forgeChatUserScrolledAt &&
+          Date.now() - window.__forgeChatUserScrolledAt < 8000) return;
+      el.scrollTop = el.scrollHeight;
+    };
+    const watchChat = () => {
+      const box = document.getElementById('chatbox');
+      if (!box) { window.setTimeout(watchChat, 600); return; }
+      // 首屏和每条新消息之后各贴一次底；延后两帧，等 Gradio 把 DOM 和滚动位置定下来。
+      const later = () => {
+        if (window.requestAnimationFrame) {
+          window.requestAnimationFrame(() => window.requestAnimationFrame(stickToBottom));
+        } else {
+          window.setTimeout(stickToBottom, 50);
+        }
+      };
+      later();
+      try {
+        const mo = new MutationObserver(later);
+        mo.observe(box, {childList: true, subtree: true, characterData: true});
+      } catch (e) { /* 老浏览器没有 MutationObserver 就不自动滚，不影响使用 */ }
+      // 轮询兜底：Gradio 内部流式更新不一定触发 MutationObserver。
+      // 同时监听**用户手势**：他在往上翻历史时，暂停 8 秒自动贴底，别把镜头拽回去。
+      if (!window.__forgeChatScrollTimer) {
+        window.__forgeChatScrollTimer = window.setInterval(stickToBottom, 1200);
+      }
+      if (!window.__forgeChatUserScrollBound) {
+        window.__forgeChatUserScrollBound = true;
+        const mark = ev => {
+          // 只有"向上翻"才算用户接管；向下滚到尾部是我们要的效果
+          if (ev && ev.deltaY !== undefined && ev.deltaY > 0) return;
+          const el = scrollerOf();
+          if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 120) {
+            window.__forgeChatUserScrolledAt = Date.now();
+          }
+        };
+        const boxEl = document.getElementById('chatbox');
+        if (boxEl) {
+          boxEl.addEventListener('wheel', mark, {passive: true});
+          boxEl.addEventListener('touchmove', () => mark(null), {passive: true});
+        }
+      }
+    };
+    watchChat();
+  }
   if (!window.__forgeClockBound) {
     window.__forgeClockBound = true;
     const updateForgeClocks = () => document.querySelectorAll('time[data-forge-start]').forEach(node => {

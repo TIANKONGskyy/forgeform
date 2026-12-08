@@ -268,3 +268,48 @@ body[data-ff-view="assets"] #asset_gallery .thumbnail-item{aspect-ratio:1 / 1!im
 .gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) [role=option]{color:var(--ff-text)!important;background:transparent!important;line-height:1.5!important;min-height:40px!important;border-radius:10px!important}
 .gradio-container :is(#img_model_dd,#model_3d_dd,#history_dd,#asset_pick) [role=option]:hover{background:var(--ff-panel-2)!important}
 #ff_ui_snapshot,#ff_ui_events,#ff_ui_command{position:fixed!important;width:1px!important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)!important;pointer-events:none!important;opacity:0!important}
+
+/* ══════════════════════════════════════════════════════════════════
+   2026-12-08 对话区高度/滚动：**这里是唯一权威**
+   ══════════════════════════════════════════════════════════════════
+   之前这个文件里就有 7 处 #chatbox 高度规则（75/128/206/216/244/247 行…），
+   加上 creative.css 的几处，彼此用 !important 互相覆盖，最后落在
+   clamp(240px,34vh,420px) —— 用户的实际感受是：
+     · 对话滚不动（因为 creative.css 又把它设成 overflow:visible）
+     · 页面被撑到 3670px，输入框被推到屏幕外
+     · 滚轮在不同区块滚不同东西
+
+   现在定死一条规则（放在最后，优先于前面所有同选择器规则）：
+     对话区：固定高度 + 自己滚（自动滚到底，见 app.py 的 __forgeChatScrollBound）
+     其余区块：撑开，跟页面滚
+   改高度**只改这里**，别再往别的 css 里加。
+   ────────────────────────────────────────────────────────────────── */
+body[data-ff-view="workspace"] .gradio-container #chatbox,
+.gradio-container #chatbox {
+  height: clamp(320px, 52vh, 620px) !important;
+  min-height: 320px !important;
+  max-height: clamp(320px, 52vh, 620px) !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  overscroll-behavior: contain;
+  /* ★ 不要 scroll-behavior:smooth —— 它是**异步**的，脚本设完 scrollTop 立刻读
+     会永远拿到 0，"新消息自动到底"的判断因此失效（实测踩到：scrollTo/scrollBy
+     都返回 0）。聊天列表瞬间到底反而更跟手。 */
+  scroll-behavior: auto;
+}
+@media(max-height:850px){
+  body[data-ff-view="workspace"] .gradio-container #chatbox,
+  .gradio-container #chatbox {
+    height: clamp(260px, 46vh, 420px) !important;
+    min-height: 260px !important;
+    max-height: clamp(260px, 46vh, 420px) !important;
+  }
+}
+@media(max-width:700px){
+  body[data-ff-view="workspace"] .gradio-container #chatbox,
+  .gradio-container #chatbox {
+    height: min(46vh, 360px) !important;
+    min-height: 240px !important;
+    max-height: min(46vh, 360px) !important;
+  }
+}
