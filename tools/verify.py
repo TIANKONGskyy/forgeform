@@ -129,13 +129,23 @@ def check_viewer_behavior(tmp: Path) -> None:
         # 13 = chat, hero, viewer, 6 按钮, sidebar, history, 环形进度条, STL 文件卡片
         # （这条守卫的价值就是"元数一漂移就报错"——今天从 11→12→13 都是它提醒的）
         ck("ui_returns_14_values", len(vals) == 14, str(len(vals)))
-        ck("viewer_visible_with_glb", get(vals[2], "visible") is True)
-        ck("viewer_value_is_glb", str(get(vals[2], "value", "")) == str(glb))
-        ck("viewer_hidden_without_glb",
-           get(A._update_ui({**base, "glb_path": ""})[2], "visible") is False)
+        # ★ 2026-12-08 契约变更：viewer 是 gr.Model3D，**不能吃 gr.update()**。
+        #   gradio 5.50 的 Model3D.postprocess 直接 FileData(path=str(value))，
+        #   收到 dict 就 TypeError → 整个事件序列化失败 → 用户看到"点了没反应"
+        #   （实测 16 个输出只到第 8 个就断）。现在的契约是：有模型给路径，没有给 None。
+        ck("viewer_value_is_glb", str(vals[2]) == str(glb), str(vals[2])[:80])
+        ck("viewer_hidden_without_glb", A._update_ui({**base, "glb_path": ""})[2] is None)
         # 建模成功会切到新对话组 → 新 state 没有 glb，必须靠 override 把模型留住
         ck("glb_override_survives_auto_new",
-           get(A._update_ui({**base, "glb_path": ""}, glb_override=str(glb))[2], "visible") is True)
+           str(A._update_ui({**base, "glb_path": ""}, glb_override=str(glb))[2]) == str(glb))
+        # ★★ 2026-12-08 P0 回归守卫：STL 卡片（gr.File）同样不能收 gr.update()。
+        #   这两个组件一旦收到 dict，Gradio 在**序列化阶段**抛 TypeError，
+        #   而服务端不记异常、前端只表现为"点了没反应" —— 单测只数元数根本发现不了。
+        ck("stl_card_none_without_stl", A._update_ui({**base, "stl_path": ""})[13] is None)
+        stl_fp = tmp / "model.stl"
+        stl_fp.write_bytes(b"solid x / endsolid x")
+        ck("stl_card_path_with_stl",
+           str(A._update_ui({**base, "stl_path": str(stl_fp)})[13]) == str(stl_fp))
         # _update_ui_with_note 必须追加气泡，不能替换整个对话
         cs = {**base, "phase": "confirm", "glb_path": "",
               "conversation": [{"role": "user", "content": "茶杯垫"},

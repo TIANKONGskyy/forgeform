@@ -204,10 +204,20 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
 
                 # 3D 查看器（旧版同款 gr.Model3D，v3 改版漏移植）：
                 # 建模完成后在这里展示 GLB，可拖动旋转/缩放
+                # ★★ 2026-12-08 修（P0）：**Model3D / File 不能吃 gr.update()** ★★
+                #   gradio 5.50 的这两个组件没有实现 gr.update 分支 —— postprocess 直接
+                #   `FileData(path=str(value))`，收到 dict 就抛
+                #     TypeError: expected str, bytes or os.PathLike object, not dict
+                #   而 _update_ui() 恒返回 gr.update(visible=...)，于是**每一个**走
+                #   `outputs=[state] + ui_outputs` 的入口（发送/生成图/生成3D/换模型/导STL/新建/上传参考图）
+                #   在**序列化阶段**就整包失败 —— 服务端看不到异常，前端只表现为"点了没反应"。
+                #   实测：客户端收到 8/16 个值后中断（Model3D 是第 4 个、File 是第 15 个输出）。
+                #
+                #   修法：这两个组件用普通属性，让 postprocess 自己处理 None
+                #   （显隐交给 CSS/查看器自身的空态）。**不要**为了"隐藏"再换回 gr.update。
                 viewer = gr.Model3D(
                     label="3D 模型（拖动旋转 · 滚轮缩放）",
                     value=init_glb if init_glb_ok else None,
-                    visible=init_glb_ok,
                     height=320,
                     elem_id="glb_viewer",
                 )
@@ -278,8 +288,10 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 # 导出 STL 后在这里给一个可点下载/可拖进切片软件的文件卡片
                 # 默认 hidden：gr.File 即使 value=None 也会画一个空框，用户会觉得"一直在那里" ✗
                 # 只有当前组真有 STL 时才显示（值由 _update_ui 按 state["stl_path"] 决定）
+                # 同 viewer：gr.File 也不支持 gr.update（见上面 Model3D 的说明）。
+                # 给 None 时尺寸为 0、不占位，等于"没导出之前不显示"。
                 stl_file = gr.File(label="STL 文件（下载 / 拖进 Bambu）", value=init_stl if init_stl_ok else None,
-                                   visible=init_stl_ok, elem_id="stl_file")
+                                   elem_id="stl_file")
 
                 # 「自动继续」心跳：**默认不跳**（active=False）。
                 # 2026-09-23 踩坑：一开始写成常驻 active=True + 1 秒一跳，结果 Gradio 每秒

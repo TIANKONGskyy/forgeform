@@ -1987,23 +1987,23 @@ class TestTunedServiceWiring(unittest.TestCase):
             vals = A._update_ui(empty)
             self.assertEqual(len(vals), 14, "输出元数 = 14（7 个按钮 + 进度环 + STL 卡片）")
             card = vals[-1]
-            # gr.update() 返回的是 **dict**，不是带 .visible 的对象（我在这上面栽过 ✗）
-            self.assertFalse(card.get("visible", True), "没 STL 时卡片必须隐藏（不画空框）")
-            self.assertIsNone(card.get("value"), "没 STL 时卡片值要清空")
+            # ★ 2026-12-08 契约变更：STL 卡片**不能再给 gr.update()**。
+            #   gradio 5.50 的 gr.File 没有 update 分支，postprocess 会拿 dict 去构造
+            #   FileData → TypeError → 整个事件在序列化阶段失败（所有按钮"点了没反应"）。
+            #   现在的契约是：没 STL 给 None，有 STL 给路径字符串。
+            self.assertIsNone(card, "没 STL 时卡片值必须是 None（且不能是 gr.update 字典）")
 
-            # 给这组塞一个真 STL 文件 → 卡片应显示并指向它
+            # 给这组塞一个真 STL 文件 → 卡片应指向它
             stl = Path(empty["path"]) / "model.stl"
             stl.write_bytes(b"solid x / endsolid x")   # 内容不重要，只要文件真实存在
             empty["stl_path"] = str(stl)
             card2 = A._update_ui(empty)[-1]
-            self.assertTrue(card2.get("visible", False), "本组有 STL → 卡片显示")
-            self.assertEqual(str(card2.get("value")), str(stl))
+            self.assertEqual(str(card2), str(stl), "本组有 STL → 卡片给出该文件路径")
 
-            # 换到另一组（新建）→ 卡片必须回到隐藏，不能留着上一组的文件
+            # 换到另一组（新建）→ 卡片必须回到 None，不能留着上一组的文件
             other = pm.create_project()
             card3 = A._update_ui(other)[-1]
-            self.assertFalse(card3.get("visible", True), "新组没有 STL → 卡片隐藏（否则就是串）")
-            self.assertIsNone(card3.get("value"), "新组卡片值必须清空")
+            self.assertIsNone(card3, "新组没有 STL → 卡片必须清空（否则就是串）")
 
             # 进度环同理：不传 ring 就是留白，不会显示上一组的"完成"
             self.assertIn("height:2px", A._update_ui(other)[12], "空闲时进度环留白（索引 12：加了 btn_adopt 后挪了一位）")

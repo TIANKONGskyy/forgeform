@@ -1356,12 +1356,14 @@ _OBJECT_EN = {
     "城堡": "castle",
     "风车": "windmill",
     "摩天轮": "ferris wheel",
-    "早桥": "arch bridge",
+    # 2026-12-08 修：这两条原来是形近字错（"早桥"→拱桥、"橱枱"→橱柜），
+    #   错字永远匹配不到用户输入。
+    "拱桥": "arch bridge",
     "桥": "bridge",
     "宝箱": "treasure chest",
     "锚": "anchor",
     "望远镜": "telescope",
-    "橱枱": "cabinet",
+    "橱柜": "cabinet",
     "书架": "bookshelf",
     "书桌": "desk",
     "椅子": "chair",
@@ -1468,7 +1470,16 @@ def _safe_english_template(zh: str) -> str:
     ip = _detect_known_ip(zh)
     if ip:
         extra = _ip_specific_pose(zh, ip)
-        return f"{ip['base_en']}, {extra}, clean light background, ultra detailed, sharp focus"
+        # ★ 2026-12-08 修：这里原来只拼 base_en + 姿态，把用户写的属性**整个丢了**
+        #   —— 实测「红色马甲的小黄人」→ "Minion, 3D cartoon style, ..., standing in a
+        #   friendly pose, ..."，/"一个小黄人，戴眼镜" → 眼镜消失。
+        #   而主路径 enhance_image_prompt（上面 991 行）是拼了 attrs 的，
+        #   所以只有"扩写失败回退模板"这条路径会丢属性 —— 偏偏它就是线上常态
+        #   （GPU 被占时对话模型超时）。用户看到的是"同样的描述，有时对有时不对"。
+        attrs = _ip_specific_attrs(zh)
+        parts = [ip["base_en"], *([attrs] if attrs else []), extra,
+                 "clean light background, ultra detailed, sharp focus"]
+        return ", ".join(p for p in parts if p)
     # 普通物件：英文 + 材质
     mat = ""
     for k, v in _DEFAULT_MATERIALS.items():

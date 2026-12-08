@@ -825,9 +825,15 @@ def _update_ui(state: dict, glb_override: str = None, ring: str = None):
     # 优先级：显式 override（刚建模完，模型已归到归档组）→ 本项目 glb_path。
     # 2026-09-22 修：不再回退到 last_glb —— 那会把上一组的模型带进新组，
     # 用户一发消息（新组还没建任何模型）就弹出展示框。
+    #
+    # ★★ 2026-12-08 修（P0，全员"点了没反应"）：这里和下面的 STL 卡片**只能给路径或 None**，
+    #   绝对不能给 gr.update()。gradio 5.50 的 Model3D / File 没有 update 分支，
+    #   postprocess 会拿 dict 去构造 FileData → TypeError，整个事件在序列化阶段失败：
+    #   服务端无异常、客户端只收到半截（实测 16 个输出只到第 8 个就断），
+    #   用户看到的就是"点了没反应"。详见 ui/layout.py 里 viewer 那段注释。
     glb = glb_override or state.get("glb_path") or ""
     has_glb = bool(glb) and Path(glb).exists()
-    viewer = gr.update(value=glb if has_glb else None, visible=has_glb)
+    viewer = glb if has_glb else None
     # 2026-09-22：去掉候选图 gallery（图已在对话气泡里内嵌显示，gallery 是重复的）
     stl_path = state.get("stl_path") or ""
     stl_ok = bool(stl_path) and Path(stl_path).exists()
@@ -839,9 +845,10 @@ def _update_ui(state: dict, glb_override: str = None, ring: str = None):
         build_sidebar(state),
         refresh_history(state),
         _rail_ring(state, ring),      # 第 12 个：流程轨 + 环形进度条
-        # 第 13 个：STL 文件卡片 —— 只显示**当前组**的 STL。没导出过就不画框
-        # （gr.File 即使 value=None 也会画空框，用户会觉得"这东西一直在那里" ✗）
-        gr.update(value=stl_path if stl_ok else None, visible=stl_ok),
+        # 第 13 个：STL 文件卡片 —— 只显示**当前组**的 STL。
+        # ★ 同上面 viewer：gr.File 不支持 gr.update，只能给路径或 None。
+        #   没导出过就给 None（不会画空框）。
+        stl_path if stl_ok else None,
     )
     _uic.assert_len((None, None) + _vals, with_msg=True)   # 契约：14 个 UI 值
     return _vals

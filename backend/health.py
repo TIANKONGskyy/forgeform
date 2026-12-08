@@ -133,6 +133,12 @@ def register(app) -> None:
     try:
         @app.get("/healthz")
         def _healthz():
-            return snapshot()
+            # ★ 2026-12-08：必须显式声明 charset=utf-8。
+            #   原来直接 `return snapshot()`，FastAPI 给的是裸 `application/json`；
+            #   Windows 上的客户端（PowerShell Invoke-RestMethod / 浏览器某些路径）
+            #   会按系统 ANSI(GBK) 解码 → problems 里的中文全成乱码
+            #   （实测 "3D æ¨¡å ..." ）。JSON 规范要求 UTF-8，这里钉死。
+            from fastapi.responses import JSONResponse
+            return JSONResponse(snapshot(), media_type="application/json; charset=utf-8")
     except Exception as e:  # pragma: no cover
         print(f"[health] /healthz 注册失败（不影响使用）: {e!r}", flush=True)

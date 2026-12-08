@@ -42,7 +42,50 @@ def legacy_dinov2_mismatch(checkpoint: str | Path) -> str:
     return ""
 
 
+def _comfy3d_dinov2_shim_present(config: dict, root: str | Path) -> bool:
+    """ComfyUI-3D-Pack 里的 DINOv2 改名补丁在不在（docs/MULTIVIEW-DINOV2-FIX.md）。
+
+    判据只认真实的映射表符号：补丁可能在 `__init__` 里挂 hook，
+    也可能写成独立的 pre-hook 函数——只要 `_DINOV2_LEGACY_TO_NEW` 在，
+    就说明这份 conditoner.py 已经会做旧名→新名映射。
+    """
+    rel = Path("custom_nodes") / "ComfyUI-3D-Pack-main" / "Gen_3D_Modules" / \
+        "Hunyuan3D_V2" / "hy3dgen" / "shapegen" / "models" / "conditioner.py"
+    comfy = ""
+    try:
+        paths = config.get("paths") or {}
+        comfy = str(paths.get("comfyui") or "")
+        if not comfy or "${" in os.path.expandvars(comfy):
+            from .backends.detect import guess_comfy_dir
+            comfy = guess_comfy_dir() or ""
+    except Exception:
+        comfy = ""
+    if not comfy:
+        return False
+    p = Path(os.path.expandvars(comfy)).expanduser()
+    if not p.is_absolute():
+        p = Path(root) / p
+    target = p / rel
+    try:
+        return "_DINOV2_LEGACY_TO_NEW" in target.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+
+
 def configured_dinov2_mismatches(config: dict, root: str | Path) -> list[tuple[str, str]]:
+    """本机 3D 权重是否还带着"旧 DINOv2 参数名"的不兼容。
+
+    ★★ 2026-12-08 修 ★★
+      原来这里只看**权重文件里的参数名**，完全不看 ComfyUI 那一侧有没有打改名补丁。
+      结果：补丁明明已经在
+        <ComfyUI>/custom_nodes/ComfyUI-3D-Pack-main/Gen_3D_Modules/Hunyuan3D_V2/
+        hy3dgen/shapegen/models/conditioner.py
+      （含 `_DINOV2_LEGACY_TO_NEW` + `_register_load_state_dict_pre_hook`），
+      /healthz 仍然报"运行时不兼容"，ok:false 常亮 —— 用户被推去做无意义的排查。
+      实测（2026-12-08，本机 V100）：补丁在、建模能跑，健康检查却判失败。
+    """
+    if _comfy3d_dinov2_shim_present(config, root):
+        return []          # 补丁在手 → 这一项不算问题
     found = []
     for key, model in (((config.get("models") or {}).get("3d")) or {}).items():
         if not isinstance(model, dict) or not model.get("path"):

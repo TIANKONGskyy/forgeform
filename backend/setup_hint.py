@@ -67,7 +67,22 @@ def _image_ok(cfg: dict) -> bool:
             continue
     paths = (cfg.get("paths") or {})
     comfy = str(paths.get("comfyui") or "")
-    if not comfy or "${" in comfy:
+    # ★★ 2026-12-08 修（P0，界面上"还差：出图模型"常亮）★★
+    #   config.json 里写的是 `"comfyui": "${COMFYUI_DIR}"`（这是模板写法，
+    #   由 env.normalize_config_paths 在真正跑管线时才展开）。这里原来只做
+    #   os.path.expandvars，环境变量没设 → 字符串里还留着 "${" → 直接 return False。
+    #   后果：**装了模型的机器也一直提示"还差：出图模型"**，用户被引导去重装
+    #   （实测 /healthz 报 ok:false 而同一次返回里 models.image.installed=2）。
+    #   修法：跟管线走同一条解析（guess_comfy_dir 兜底），别再各写一套。
+    if not comfy or "${" in os.path.expandvars(comfy):
+        try:
+            from .backends.detect import guess_comfy_dir
+            comfy = guess_comfy_dir() or ""
+        except Exception:
+            comfy = ""
+        if comfy:
+            paths["comfyui"] = comfy
+    if not comfy or "${" in os.path.expandvars(comfy):
         return False
     base = Path(os.path.expandvars(comfy)).expanduser()
     if not base.is_absolute():
