@@ -83,8 +83,13 @@ class _FallbackConnection(http.client.HTTPSConnection):
 
 class _FallbackHTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        return self.do_open(_FallbackConnection, req,
-                            context=self._context, check_hostname=self._check_hostname)
+        # ★ 2026-12-08：这里原来传了 `check_hostname=self._check_hostname`。
+        #   已安装的 4.6.16 上跑 `bootstrap --auto-update` 实测 100% 失败：
+        #       AttributeError: '_FallbackHTTPSHandler' object has no attribute '_check_hostname'
+        #   而且本机复现出更糟的一面：该属性即使存在也常常是 None，
+        #   于是 do_open 会把 `check_hostname=None` 原样传给 HTTPSConnection ——
+        #   连接对象不认这个参数。两个方向都炸，所以只传 context。
+        return self.do_open(_FallbackConnection, req, context=self._context)
 
 
 def urlopen(request, timeout=30):

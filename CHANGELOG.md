@@ -2,6 +2,31 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.22 — 修好「更新器永远更新不了」（DNS 兜底 handler 自己炸掉）
+
+现场：本机安装副本 4.6.16 上跑 `tools/bootstrap.py --auto-update` 必然失败：
+
+```
+File "tools/network_route.py", line 87, in https_open
+    context=self._context, check_hostname=self._check_hostname)
+AttributeError: '_FallbackHTTPSHandler' object has no attribute '_check_hostname'
+```
+
+`_FallbackHTTPSHandler.https_open` 把 `check_hostname` 交给 `do_open`，而 `do_open`
+会把它原样转成 `HTTPSConnection` 的构造参数 —— 连接对象不认这个参数。更糟的是
+`_check_hostname` 常常是 `None`，于是**两个方向都会炸**。这一路是「系统 DNS 解析失败 →
+换一个已验证 IP 重试」的兜底，恰恰在网络最容易出问题的机器上才走到，一旦走到就是
+100% 失败：更新器、模型下载、安装器全卡在同一行。
+
+为什么平时测不出来：网络正常时 `urlopen()` 第一次就成功，**根本不会构造这个 handler**。
+
+修法：`https_open` 只传 `context`（证书校验与 SNI 仍按原主机名，`_FallbackConnection`
+没动）。新增 `tests/test_network_route_handler.py` 两条：按失败的调用点直接构造 handler
+验证参数、并锁死「兜底不能关证书校验」。
+
+附带说明：`--check-only` 用的是网页重定向探测，不走包内下载器，所以它能通过而
+真正的更新会失败 —— 排查时不要拿 `--check-only` 当"更新器健康"的证据。
+
 ## v4.6.21 — 一键卸载不再必定 500；6 GB 笔记本对话模型从 2B 提到 4B
 
 ### P0：点「一键卸载」→ 500，一个文件都不删
