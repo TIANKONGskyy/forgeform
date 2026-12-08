@@ -215,43 +215,79 @@ def inspect_comfy_reuse(comfy_dir: str, config: dict, frameworks: list) -> tuple
 # 7B 明显更稳，14B 会主动追问缺失参数。再大对收益很小，显存却翻倍。
 # 2026-11 更新：Ollama 上 Qwen3.5 已全系可用（0.8b / 2b / 4b / 9b / 27b / 35b-a3b）。
 # 体积按 q4_K_M 估，实际以 ollama pull 显示的为准。
+# ★ 2026-12-08（笔记本 #118）：体积改用 ollama.com 上的**实测**大小
+#   （模型权重 + 视觉投影器），不是按参数量估：
+#     qwen3.5:2b-q4_K_M 1.9 GB ／ 4b-q4_K_M 4.0 GB ／ 9b-q4_K_M 7.6 GB
+#   旧表写着 2.0 / 3.4 / 6.6，4b 少算 0.6 GB —— 6 GB 卡按 3.4 判"放得下"，
+#   实际 4.0 GB + KV cache 刚刚压线，容易 OOM。
 _LLM_TIERS = [
     # (最低显存, ollama 模型名, 下载体积 GB, 说明)
     (24, "qwen3.8:27b", 17.8, "新版 27B，显存和内存占用大，需实机验证"),
     (24, "qwen3.5:27b-q4_K_M", 17.5, "27B，显存占用大"),
-    (16, "qwen3.5:9b-q4_K_M", 6.6, "9B，适合较大显存"),
-    (8, "qwen3.5:4b-q4_K_M", 3.4, "4B，需要预留模型运行空间"),
-    (5, "qwen3.5:2b-q4_K_M", 2.0, "2B，显存占用小，简单需求够"),
+    (16, "qwen3.5:9b-q4_K_M", 7.6, "9B（≈7B 级），适合较大显存"),
+    (5, "qwen3.5:4b-q4_K_M", 4.0, "4B，需预留出图/建模切换后的显存"),
+    (3.5, "qwen3.5:2b-q4_K_M", 1.9, "2B，显存占用小，简单需求够"),
     (0, "qwen3.5:0.8b", 1.4, "0.8B，CPU 可用，能力较有限"),
 ]
 
 # 可选清单：不只给"按显存自动选"的那一个，让界面能列出跨度更大的备选。
+# ★ 最低显存必须和 `_LLM_TIERS` 一致 —— 两处各写一份，之前就是这里写 4B=6、
+#   tiers 里写 4B=8，导致 6 GB 卡「清单说能装、选型器给 2B」。
 _LLM_CHOICES = [
     ("qwen3.5:0.8b", 1.4, 0, "0.8B · 纯 CPU 可用"),
-    ("qwen3.5:2b-q4_K_M", 2.0, 4, "2B · 小显存"),
-    ("qwen3.5:4b-q4_K_M", 3.4, 6, "4B · 6G 显存可尝试，需预留内存"),
-    ("qwen3.5:9b-q4_K_M", 6.6, 12, "9B · 12G 以上"),
+    ("qwen3.5:2b-q4_K_M", 1.9, 3.5, "2B · 4G 以下显存可用"),
+    ("qwen3.5:4b-q4_K_M", 4.0, 5, "4B · 5–15G 显存"),
+    ("qwen3.5:9b-q4_K_M", 7.6, 16, "9B（≈7B 级）· 16G 以上"),
     ("qwen3.5:27b-q4_K_M", 17.5, 24, "27B · 大显存"),
     ("qwen3.8:27b", 17.8, 24, "Qwen 3.8 · 27B，新版大模型，需实机验证"),
 ]
+
+# 跑对话模型需要的整机内存：权重要在内存里留一份（加载/换出时），
+# 再加应用本身和系统。**不是 gb*2+6** —— 那条公式在 4B 上要 14 GB 才放行，
+# 于是 15.8 GB 的笔记本被判"连 2B 都只能跑"，见 pick_llm。
+_LLM_RAM_OVERHEAD_GB = 8.0
+
+
+def _llm_ram_need(gb: float) -> float:
+    return gb + _LLM_RAM_OVERHEAD_GB
 
 
 def list_llm_choices(vram_gb: float, ram_gb: float = float("inf")) -> list[dict]:
     """这台机器上能装的对话模型清单（装不下的也列出来，标 fits=False）。"""
     return [{"model": name, "size_gb": gb, "min_vram_gb": need,
              "label": why, "fits": vram_gb >= need and
-             ram_gb >= (8 if name == "qwen3.5:0.8b" else gb * 2 + 6)}
+             ram_gb >= (8 if name == "qwen3.5:0.8b" else _llm_ram_need(gb))}
             for name, gb, need, why in _LLM_CHOICES]
 
 
 def pick_llm(vram_gb: float, ram_gb: float) -> tuple[str, float, str]:
-    """按显存挑对话模型。没 GPU 时也能退到 1.5B 跑 CPU。"""
-    if ram_gb < 10:
+    """按显存挑对话模型。没 GPU 时也能退到 0.8B 跑 CPU。
+
+    ★ 2026-12-08（笔记本 #118 现场）：原来这里是
+          if ram_gb < 10: 0.8B
+          if ram_gb < 20: 2B        ← 15.8 GB 内存的 6 GB 显卡被永远锁在 2B
+          else: 按显存选
+      笔记本上同一句「魔法书」连跑三次给出三种计划，弱 2B 是直接诱因之一。
+      规则改成**统一按显存选档、内存只做可行性闸**：6 GB 显存 → 4B
+      （4.0 GB 权重 + 投影器，显存放得下；整机 15.8 GB 内存够 4B + 8 GB 开销）。
+      内存真不够时（< 10 GB）才降级，且降到内存装得下的最高档而不是直接 0.8B。
+    """
+    need_075 = _llm_ram_need(1.4)
+    if ram_gb < need_075:
         return ("qwen3.5:0.8b", 1.4, "内存较小：0.8B，能力有限")
-    if ram_gb < 20:
-        return ("qwen3.5:2b-q4_K_M", 2.0, "低内存模式：2B Q4；共享服务占用需自行检查")
-    for need, name, gb, why in _LLM_TIERS:
-        if vram_gb >= need and ram_gb >= gb * 2 + 6:
+    best = None
+    for need_vram, name, gb, why in _LLM_TIERS:
+        if vram_gb < need_vram:
+            continue
+        if ram_gb < _llm_ram_need(gb):
+            continue          # 显存放得下但内存装不下 → 再看下一档小的
+        best = (name, gb, why)
+        break
+    if best:
+        return best
+    # 一档都装不下：给内存装得下的最高档，显存不够就交给加载层的 offload
+    for need_vram, name, gb, why in reversed(_LLM_TIERS):
+        if ram_gb >= _llm_ram_need(gb):
             return name, gb, why
     return _LLM_TIERS[-1][1], _LLM_TIERS[-1][2], _LLM_TIERS[-1][3]
 

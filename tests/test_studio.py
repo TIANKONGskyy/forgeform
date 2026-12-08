@@ -155,8 +155,10 @@ class PlanRegressionTest(unittest.TestCase):
             self.assertNotIn('D:/models', json.dumps(p.to_dict()))
             llm = next(d for d in p.downloads if d.kind == 'llm')
             self.assertEqual(p.config_patch['models']['llm']['default_model'], llm.repo)
-            # 16 GB 内存选择 2B；下载量按当前模型包大小向上取整。
-            self.assertEqual(llm.size_gb, 2.0)
+            # ★ 2026-12-08（笔记本 #118）：8 GB 显存 / 16 GB 内存不再被锁在 2B，
+            #   按显存选到 4B（ollama 实测 4.0 GB）。原来这里钉的是 2B/2.0。
+            self.assertEqual(llm.repo, 'qwen3.5:4b-q4_K_M')
+            self.assertEqual(llm.size_gb, 4.0)
             self.assertTrue(p.quant_hints)
     def test_standard_contains_mesh_and_dependencies(self):
         p = next(p for p in build_profiles(Hardware(32,30,128,200,'GPU'), {}) if p.key == 'standard')

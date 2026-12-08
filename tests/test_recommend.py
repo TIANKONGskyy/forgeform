@@ -5,6 +5,8 @@
 """
 import unittest
 
+import pytest
+
 from backend.backends.recommend import Hardware, build_profiles, pick_default, summarize_assets
 
 
@@ -261,12 +263,19 @@ def test_ssd_trial_is_available_but_not_automatically_selected():
 def test_current_chat_choices_are_sized_and_laptop_default_is_conservative():
     from backend.backends.recommend import list_llm_choices, pick_llm
     choices = {c['model']: c for c in list_llm_choices(6, 16)}
-    assert pick_llm(6, 16)[0] == 'qwen3.5:2b-q4_K_M'
+    # ★ 2026-12-08（笔记本 #118）：6 GB 显存 / 16 GB 内存的笔记本从 2B 提到 4B。
+    #   原来这里断言 2B，正是被 `ram_gb < 20 → 2B` 那条按整机内存判的规则钉死的；
+    #   同一句需求连跑三次给出三种计划，弱 2B 是直接诱因。现在按显存选，4B（4.0 GB）进得去。
+    assert pick_llm(6, 16)[0] == 'qwen3.5:4b-q4_K_M'
+    # 内存装不下 4B（4.0 + 8 开销 = 12 GB）时仍然降档，不许硬上
+    assert pick_llm(6, 11)[0] == 'qwen3.5:2b-q4_K_M'
+    assert pick_llm(6, 8)[0] == 'qwen3.5:0.8b'
     assert pick_llm(0, 8)[0] == 'qwen3.5:0.8b'
     assert next(c for c in list_llm_choices(0, 8) if c['model'] == 'qwen3.5:0.8b')['fits']
     assert pick_llm(24, 24)[0] != 'qwen3.5:27b-q4_K_M'
     assert pick_llm(24, 48)[0] == 'qwen3.8:27b'
-    assert choices['qwen3.5:4b-q4_K_M']['size_gb'] >= 3.3
+    # 体积用 ollama.com 实测值（4B = 4.0 GB，旧表估 3.4）
+    assert choices['qwen3.5:4b-q4_K_M']['size_gb'] == pytest.approx(4.0)
     assert choices['qwen3.5:4b-q4_K_M']['fits']
     assert not choices['qwen3.8:27b']['fits']
     assert 'qwen3.5:0.8b-q4_K_M' not in choices

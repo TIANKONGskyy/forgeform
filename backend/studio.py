@@ -2279,7 +2279,12 @@ def make_server(studio, port=7861):
                 elif self.path == '/api/resume': result = studio.resume_install()
                 elif self.path == '/api/runtime': result = studio.start_job('安装基础环境', studio.runtime_install)
                 elif self.path == '/api/update': result = studio.start_job('更新铸想', studio.version_update)
-                elif self.path == '/api/uninstall': result = studio.start_job('卸载铸想', lambda: studio.uninstall_full(post_data))
+                # ★ 2026-12-08（笔记本 #118 实测）：这里原来写的是 `post_data`，
+                #   而本函数解析请求体得到的变量叫 `data` —— 点「一键卸载」的瞬间
+                #   抛 NameError，Studio 回 500，**一个文件都不删**。
+                #   陷阱：lambda 是延迟求值，NameError 发生在 start_job 的工作线程里，
+                #   单测只要不打这个路由就永远看不到。见 tests/test_uninstall_route.py。
+                elif self.path == '/api/uninstall': result = studio.start_job('卸载铸想', lambda: studio.uninstall_full(data))
                 elif self.path == '/api/diagnostic-share': result = studio.diagnostic_enable(data)
                 elif self.path == '/api/diagnostic-upload': result = studio.diagnostic_upload()
                 elif self.path == '/api/memory-cleanup': result = studio.set_memory_cleanup(data)
