@@ -15,7 +15,7 @@ if (-not (Test-Path $FF_LOG)) { New-Item -ItemType Directory -Force -Path $FF_LO
 # ------------------------------------------------------------------
 # set_power_limit.ps1 - enforce GPU power limit (crash protection)
 # Background: this server hard-hangs when GPU >= 83C (WHEA thermal protection).
-# 2026-08-20 宇凯指定: 300W (higher than old 220W cap; watch temps, app auto-interrupts at 83C).
+# 2026-08-20 用户指定: 300W (higher than old 220W cap; watch temps, app auto-interrupts at 83C).
 # Reboot resets to 320W, so run on every launch.
 # Auto-elevates via UAC when not admin (one prompt). Never blocks the launcher.
 # Usage: & (Join-Path $FF_ROOT 'scripts\set_power_limit.ps1')            (default 300W)

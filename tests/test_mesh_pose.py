@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""摆放归一化：切底座 / 回正 / 落地（2026-12-04，宇凯要求）。"""
+"""摆放归一化：切底座 / 回正 / 落地（2026-12-04，用户要求）。"""
 from __future__ import annotations
 
 import numpy as np

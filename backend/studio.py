@@ -1989,14 +1989,10 @@ class Studio:
                 self.log(f'停止 Ollama 服务失败（可能本来就没在跑）：{exc}')
         root_path = Path(str(self.root)).resolve()
         self.log(f'卸载完成：{report}')
-        # 最后删安装目录本身（当前进程在该目录内，先尝试删，剩下的交给一个延迟任务）
-        try:
-            shutil.rmtree(root_path, ignore_errors=True)
-        except OSError as exc:
-            self.log('删安装目录时有文件被占用：' + str(exc))
-        # 交给独立的收尾进程：等我们退出后，再把安装目录彻底删掉。
+        # ★★ 2026-12-09：先把收尾脚本复制到安装目录之外，再删目录。★★
+        #   原来顺序反了：先 rmtree 把 backend/uninstall_finisher.py 一起删掉，
+        #   后面再去复制就永远找不到 → 被占用的文件没有收尾进程，残留到重启。
         finisher = self.root / 'backend' / 'uninstall_finisher.py'
-        # 把收尾脚本先复制到安装目录之外，否则目录被删时它自己也会没掉 → 只能删一半。
         runner = None
         try:
             import tempfile
@@ -2005,6 +2001,12 @@ class Studio:
                 shutil.copyfile(str(finisher), str(runner))
         except OSError as exc:
             self.log('卸载收尾脚本复制失败：' + str(exc))
+        # 最后删安装目录本身（当前进程在该目录内，先尝试删，剩下的交给一个延迟任务）
+        try:
+            shutil.rmtree(root_path, ignore_errors=True)
+        except OSError as exc:
+            self.log('删安装目录时有文件被占用：' + str(exc))
+        # 交给独立的收尾进程：等我们退出后，再把安装目录彻底删掉。
         if runner and runner.is_file():
             try:
                 flags = 0
@@ -2083,7 +2085,13 @@ class Studio:
         selected = {'all': None, 'runtime': {'venv'}, 'models': {'models'}, 'outputs': {'outputs', 'logs', 'temp', 'projects'}}[scope]
         for item in self.purge_plan()['items']:
             if selected is None or item['key'] in selected:
-                self._check_delete(Path(item['path']))
+                p_ = Path(item['path'])
+                # 只校验安装目录内的路径；%TEMP% 收尾脚本、%LOCALAPPDATA%\ForgeForm
+                # 本来就在 root 外，由 uninstall_full 单独处理。以前这里一律
+                # _check_delete，临时目录里只要有一个残留脚本就抛 ValueError，
+                # 整个 purge 提前中断 —— 一键卸载看起来"没删"。
+                if self._safe_local(p_):
+                    self._check_delete(p_)
         removed = []
         if scope in ('all', 'runtime'):
             for key in ('.venv', '.desktop-venv', 'runtime'):

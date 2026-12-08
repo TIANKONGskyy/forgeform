@@ -24,7 +24,7 @@ function Test-Port($port) {
     return [bool]$c
 }
 
-# 0. 功耗墙 -> 300W（宇凯 2026-08-20 指定；重负载前自动设置，压温度）
+# 0. 功耗墙 -> 300W（用户 2026-08-20 指定；重负载前自动设置，压温度）
 & (Join-Path $FF_ROOT 'scripts\set_power_limit.ps1')
 $pl = (nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits 2>$null | Select-Object -First 1).Trim()
 Write-Host "  功耗墙当前: ${pl}W" -ForegroundColor Yellow

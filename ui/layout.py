@@ -165,7 +165,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                      scale=8, min_width=120, elem_id="chat_input",
                                      show_label=False, container=False)
                     send = gr.Button("发送", variant="primary", scale=0, min_width=76, elem_id="send_btn")
-                # ★ 2026-12-08：出图张数（1–9），宇凯要的。
+                # ★ 2026-12-08：出图张数（1–9），用户要的。
                 #   放在输入行下面、动作条上面 —— 它修饰的是"生成图片"这个动作。
                 #   多张 = 让他从几张里挑，而不是一张定生死（6 GB 档 SD1.5 只有
                 #   约 2/3 的图能过白底闸，单张的成功率就是这么低）。

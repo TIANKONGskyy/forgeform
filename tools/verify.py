@@ -237,7 +237,7 @@ def check_pipeline_stages(tmp: Path) -> None:
         ck("hd_runs_before_3d",
            "hd" in order and "g3" in order and order.index("hd") < order.index("g3"), str(order))
         # 默认 3D 模型 = config 里的 stages.3d.default_model。
-        # 2026-09-23 宇凯要求默认切 Hunyuan3D 2.1：TripoSplat 本机产出碎块云（实测 8 组
+        # 2026-09-23 用户要求默认切 Hunyuan3D 2.1：TripoSplat 本机产出碎块云（实测 8 组
         # 全是 2000~23000 个连通块），已不再作默认。
         expected_model = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))['stages']['3d']['default_model']
         ck("3d_uses_config_default_model",
@@ -509,7 +509,7 @@ def check_agent_layer() -> None:
          "import matplotlib, backend.render3d as r; print('ok', matplotlib.__version__)"],
         cwd=str(ROOT), env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
         capture_output=True, text=True, errors="replace", timeout=180)
-    # 自动继续（宇凯 2026-09-23）：图片就绪后 N 秒无修改需求就自动建模
+    # 自动继续（用户 2026-09-23）：图片就绪后 N 秒无修改需求就自动建模
     src_conv = (ROOT / "backend" / "conversation.py").read_text(encoding="utf-8")
     src_app = _read_app_and_ui()
     src_pm = (ROOT / "backend" / "project_manager.py").read_text(encoding="utf-8")
@@ -530,7 +530,7 @@ def check_agent_layer() -> None:
        "运行进度提示与 STL 下载卡片都要在界面上")
     ck("stl_export_reports_path", "文件：`{stl_path}`" in src_conv,
        "导出后必须给出文件路径，否则用户拿不到东西（点了像没反应）")
-    # 启动顺序（宇凯 2026-09-23："对话加载太慢，最好一开就常驻在内存"）：
+    # 启动顺序（用户 2026-09-23："对话加载太慢，最好一开就常驻在内存"）：
     # bootstrap 必须先预热对话模型，再做重量级自检 —— 否则启动后马上说话会撞 89s 冷加载
     _bs = src_app.split("def _background_bootstrap", 1)[1].split("def ", 1)[0]
     bootstrap=next(n for n in ast.parse(src_app).body if isinstance(n,ast.FunctionDef) and n.name=='_background_bootstrap')
@@ -539,7 +539,7 @@ def check_agent_layer() -> None:
        "按现行需求：界面常驻，模型按需加载，不在启动时抢占显存")
     ck("bootstrap_reports_lazy_policy",'模型按需加载' in _bs,
        "启动日志应说明模型按需加载")
-    # 上传参考图入口（宇凯 2026-09-23："我要熊大，但图像只是给了一个卡通小熊"）
+    # 上传参考图入口（用户 2026-09-23："我要熊大，但图像只是给了一个卡通小熊"）
     # IP 角色纯文字模型只能猜，必须能"照图" —— 这条守的就是入口存在且接线正确
     ck("reference_upload_entry_exists",
        "ref_up = gr.UploadButton" in src_app
@@ -551,7 +551,7 @@ def check_agent_layer() -> None:
        and 'state["phase"] = "selecting"' in src_app
        and "pm.save_selected_image" in src_app,
        "上传后要进 selected（建模就取这个字段）+ selecting 阶段 + 落盘")
-    # ── Qwen-Image-2.1 参考图链路（宇凯 2026-09-23："我要熊大，但图像只是给了一个卡通小熊"）──
+    # ── Qwen-Image-2.1 参考图链路（用户 2026-09-23："我要熊大，但图像只是给了一个卡通小熊"）──
     src_cc2 = (ROOT / "backend" / "comfy_client.py").read_text(encoding="utf-8")
     src_pl2 = (ROOT / "backend" / "pipeline.py").read_text(encoding="utf-8")
     src_pm2 = (ROOT / "backend" / "project_manager.py").read_text(encoding="utf-8")
@@ -620,7 +620,7 @@ def check_agent_layer() -> None:
     ck("heartbeat_dormant_when_idle", "def arm_heartbeat" in src_app
        and 'gr.Timer(value=float(conv.autopilot_cfg()["delay_sec"]), active=False)' in src_app
        and 'gr.Timer(active=bool((state or {}).get("auto_deadline")))' in src_app,
-       "心跳必须按需开关 —— 常驻 1 秒一跳会让界面一直显示处理中（宇凯报的'一直在弹'）")
+       "心跳必须按需开关 —— 常驻 1 秒一跳会让界面一直显示处理中（用户报的'一直在弹'）")
     ck("model_library_routes_wired",
        "def register_model_library" in src_app
        and "register_model_library(_sa)" in src_app

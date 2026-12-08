@@ -164,14 +164,14 @@ class MeshOptimizer:
                 mesh.apply_translation([0, 0, -mesh.bounds[0][2]])
             result.log.append("[Reground] → 底面已对齐 Z=0")
             
-            # 2026-10-20：漂浮碎片先删，再进 repair/flatten（宇凯要求"建模不要有浮空"）
+            # 2026-10-20：漂浮碎片先删，再进 repair/flatten（用户要求"建模不要有浮空"）
             # ★ 2026-11-26：先做小壳过滤（碎屑），再做"只留主体"。
             #   顺序不能反：反过来会先用最大块把分离件全删掉，小壳过滤就没意义了。
             if config.remove_floating:
                 mesh = self._remove_debris(mesh, config, result.log)
                 mesh = self._remove_floating(mesh, result.log)
 
-            # 2026-08-14：底面平整（加平底座，宇凯要求底面平整）
+            # 2026-08-14：底面平整（加平底座，用户要求底面平整）
             if config.flatten_base:
                 mesh = self._flatten_base(mesh, result.log)
             
@@ -423,7 +423,7 @@ class MeshOptimizer:
         return mesh
 
     def _flatten_base(self, mesh: trimesh.Trimesh, log: list) -> trimesh.Trimesh:
-        """底面平整（2026-08-14）：加一个平的圆柱底座，保证 3D 打印稳定（宇凯要求底面平整）
+        """底面平整（2026-08-14）：加一个平的圆柱底座，保证 3D 打印稳定（用户要求底面平整）
         
         用 pymeshlab 布尔 union 合并底座与主体。合并失败时保留主体。
         """
@@ -476,7 +476,7 @@ class MeshOptimizer:
         mesh.remove_unreferenced_vertices()
         
         # 2026-08-14：无浮空——只保留最大的连通组件（主体），移除所有漂浮碎片
-        # （宇凯要求"建模不要有浮空的地方"；原逻辑保留 >0.5% 体积的组件，仍会留漂浮装饰）
+        # （用户要求"建模不要有浮空的地方"；原逻辑保留 >0.5% 体积的组件，仍会留漂浮装饰）
         try:
             comps = trimesh.graph.connected_components(mesh.face_adjacency, min_len=1)
             if len(comps) > 1:

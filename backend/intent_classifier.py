@@ -164,7 +164,7 @@ def classify(text: str, current_phase: str) -> tuple[Intent, str]:
             return Intent.OPEN_BAMBU, ""
         # 兜底：视为「新的需求描述」，绝不默认跑 3D。
         # 原实现此处 return START_3D —— 导致用户在选图阶段一输入提示词就被静默
-        # 判成"开始建模"，直接弹出「建模已完成」（2026-09-22 宇凯报的 bug）。
+        # 判成"开始建模"，直接弹出「建模已完成」（2026-09-22 用户报的 bug）。
         return Intent.DESCRIBE_OBJECT, original
 
     # 阶段 3 - 3D建模阶段

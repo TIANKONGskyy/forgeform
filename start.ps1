@@ -13,7 +13,7 @@
 param(
     [int]$Port = 7860,
     [switch]$Reinstall,
-    # 2026-12-08: 双击启动**不再自动弹出创作空间窗口**（宇凯的要求）。
+    # 2026-12-08: 双击启动**不再自动弹出创作空间窗口**（用户的要求）。
     #   Defaults to $false: the launcher brings the service up and prints the URL,
     #   and you open the workspace yourself when you actually want to work
     #   (desktop shortcut / "打开创作空间.bat" / the printed link).

@@ -600,7 +600,7 @@ class ComfyUIClient:
     # ═══════════════════════════════════════════════════════════
     
     def _build_qwen21_ref_workflow(self, params: Dict) -> Dict:
-        """Qwen-Image-2.1 **参考图**工作流（2026-09-23 新增）—— 宇凯要的"照图生成指定角色"。
+        """Qwen-Image-2.1 **参考图**工作流（2026-09-23 新增）—— 用户要的"照图生成指定角色"。
 
         为什么必须有这条（而不是继续调提示词）：熊大是 IP 角色，纯文字生图**只能画到属性**
         （实测：Z-Image 6B 与 FLUX.2 Klein 9B 都出一只"标准卡通棕熊"，不是那个角色 ✗）。
@@ -1796,7 +1796,7 @@ class ComfyUIClient:
         logged_offline = False
         last_temp_check = 0.0
         temp_warned = False
-        TEMP_WARN = 83   # 警告阈值（宇凯确认 83-85°C 内可接受）
+        TEMP_WARN = 83   # 警告阈值（用户确认 83-85°C 内可接受）
         TEMP_CRIT = 88   # 强制中断阈值（2026-08-14 从 85 调到 88，2.1 高质量档负载高会到 85°C）
         url = self._prompt_url.get(prompt_id, self.comfyui_url)  # 任务所属实例
         gpu_idx = 1 if url == self.media_url else 0              # 温度看门狗查对应卡

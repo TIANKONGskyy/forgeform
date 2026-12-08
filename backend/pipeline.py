@@ -111,7 +111,7 @@ def _shared_release_allowed() -> bool:
 def hd_redraw_policy(config: dict | None = None) -> str:
     """要不要做高清重绘：返回 'on' / 'off(低配)' / 'off(配置)'。
 
-    ★ 2026-12-05 宇凯明确要求：底显存/底内存设备默认不开。
+    ★ 2026-12-05 用户明确要求：底显存/底内存设备默认不开。
       实测（6 GB 显存 / 15.8 GB 内存）：1024²、37 步、denoise 0.5 会把虚拟内存打满，
       一步 47 秒、整体近 2 小时，用户看到的就是“卡死”。
     配置可强制：stages.image.hd_redraw = 'on' / 'off' / 'auto'（默认 auto）。
@@ -795,7 +795,7 @@ class Pipeline:
         from .stages.base import StageResult  # noqa
         import shutil
 
-        # ★ 2026-12-05 宇凯明确要求：低显存/低内存设备**默认不做高清重绘**。
+        # ★ 2026-12-05 用户明确要求：低显存/低内存设备**默认不做高清重绘**。
         #   实测（RTX 3060 Laptop 6GB / 15.8GB）：1024×1024、37 步、denoise 0.5 会把
         #   虚拟内存打到 30.1/30.4 GB，一步 47 秒，整体近 2 小时，用户看到的是"假死"。
         decision = hd_redraw_policy(self.config)
@@ -1200,7 +1200,7 @@ class Pipeline:
         except Exception as _e:
             self._log(f"[trim] 跳过（{type(_e).__name__}: {_e}）")
 
-        # ★ 2026-12-04（宇凯）：建模后自动切底座 + 回正 + 落地。
+        # ★ 2026-12-04（用户）：建模后自动切底座 + 回正 + 落地。
         #   trim_base 只数"最底层三角形占比"，平板三角形稀疏时会漏；这里再按
         #   **水平截面面积随高度骤降**判一次（平板宽而薄 → 截面远大于中上部）。
         #   回正只看"最大朝下平面"，没有明确底面就只做居中落地，不强扭。
@@ -1563,7 +1563,7 @@ class Pipeline:
             "texgen": False,
         }
         # 精度档接线（2026-08-14 调研：octree 日常 384/终稿 512，guidance 5.0 基线）
-        # 2026-08-20 宇凯要求细节翻倍：标准档 384→512（双卡 40GB 显存充裕）
+        # 2026-08-20 用户要求细节翻倍：标准档 384→512（双卡 40GB 显存充裕）
         #
         # 【2026-09-23 修】原来只设 octree_resolution/guidance_scale，而 TripoSplat 的工作流
         # **根本不读这两个**（硬编码 resolution=384 / cfg=5.0 / sampler=euler）→ 精度档对 splat
@@ -1589,7 +1589,7 @@ class Pipeline:
                       f"平滑{q['smooth']} 剔碎{q['min_component']}")
         else:
             td_quality = {
-                # ★ 2026-10-18 宇凯反馈"建模精度太低" —— 三档原来**全是 512**，
+                # ★ 2026-10-18 用户反馈"建模精度太低" —— 三档原来**全是 512**，
                 #   只是 guidance 不同（5/6/7），等于没有精度差。现在按 octree 拉开：
                 #     octree 每翻一倍，网格顶点数约翻 8 倍（体积分辨率），
                 #     细节（薄壁、小孔、锐边）才真的更清楚。
@@ -1767,7 +1767,7 @@ class Pipeline:
 
     def _wait_gpu_cool(self, target_temp: int = 90, max_wait: int = 60):
         """紧急冗余兜底：仅当 GPU 温度超过 90°C 才短暂等待降温（最多 60s）。
-        2026-08-18 策略调整（宇凯）：不再 83°C 硬掐任务——渐进降频交给
+        2026-08-18 策略调整（用户）：不再 83°C 硬掐任务——渐进降频交给
         thermal_governor.py（>81°C 逐步降频 / ≤77°C 恢复，管理员权限）。
         这里只留 ≥90°C 的极端冗余，正常流程不阻塞。
         """

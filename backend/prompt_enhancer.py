@@ -16,7 +16,7 @@ logger = get_logger("prompt_enhancer")
 
 OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "qwen3.8:latest"  # 2026-09 修正：Ollama 里实际存在的 tag（原写 qwen3.8:27b 会 404）
-# 翻译用轻量模型（2026-08-12：宇凯要求不耗性能；0.6b 下完后切换）
+# 翻译用轻量模型（2026-08-12：用户要求不耗性能；0.6b 下完后切换）
 def _resolve_translate_model() -> str:
     """翻译模型：跟随 config.json 的对话模型。
 
@@ -314,7 +314,7 @@ def _ollama_enhance(instruction: str, timeout: int = 240) -> str:
 
 
 def enhance_local(prompt: str, negative_prompt: str = "", timeout: int = 300) -> str:
-    """用 llama-server 上的 Qwen3-Coder-30B 扩写（2026-08-18 宇凯指定）。
+    """用 llama-server 上的 Qwen3-Coder-30B 扩写（2026-08-18 用户指定）。
     扩写完成自动释放显存给 ComfyUI；下次扩写自动重启服务。
     """
     if not prompt or not prompt.strip():

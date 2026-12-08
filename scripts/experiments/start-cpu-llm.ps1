@@ -14,7 +14,7 @@ $FF_LOG = Join-Path $FF_ROOT 'logs'
 if (-not (Test-Path $FF_LOG)) { New-Item -ItemType Directory -Force -Path $FF_LOG | Out-Null }
 # ------------------------------------------------------------------
 # start-cpu-llm.ps1 - 启动纯 CPU 大模型服务（Qwen3.6-35B-A3B Q6_K, -ngl 0）
-# 2026-08-20 宇凯要求：CPU 跑大模型，精度优先（Q6_K 近无损）、速度可低，不占 GPU
+# 2026-08-20 用户要求：CPU 跑大模型，精度优先（Q6_K 近无损）、速度可低，不占 GPU
 # 端口 8082（GPU 实例 8080 / 废弃 8081 之外）；与 ComfyUI 双实例并行互不干扰
 # 96 线程实测与 48 线程同速（内存带宽瓶颈）→ 用 48 线程留一半核给系统/ComfyUI
 # 用法：powershell -ExecutionPolicy Bypass -File start-cpu-llm.ps1

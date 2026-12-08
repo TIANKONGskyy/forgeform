@@ -164,7 +164,7 @@ def load_project(folder_name: str) -> dict:
         "pending_rotate": bool(meta.get("pending_rotate")),
         "ref_upload_pending": bool(meta.get("ref_upload_pending")),   # 建模完待轮转（见 rotate_if_finished）
         "ref_upload": meta.get("ref_upload") or "",           # 用户上传的参考图（→ 生图走 Qwen-Image-2.1 分支）
-        # 自动继续（宇凯 2026-09-23）：布防到期时刻/用哪个 3D 模型/布防原因。
+        # 自动继续（用户 2026-09-23）：布防到期时刻/用哪个 3D 模型/布防原因。
         # 必须落盘 —— 否则刷新页面或重启后布防丢失（pending_rotate 当初就是这么漏的）。
         "auto_deadline": float(meta.get("auto_deadline") or 0),
         "auto_model": meta.get("auto_model", ""),
@@ -222,7 +222,7 @@ def save_project(state: dict):
     # 当时漏了 candidates / selected 这两个，后果是：
     #   出图成功、文件确实在 candidates/ 下，但 meta.json 里没有记录
     #   → autopilot_due() 判 "没有可用图片" → 5 秒后自动建模被跳过 ✗
-    #   → 用户看到图了，但模型永远不自动出来（宇凯报的"对话之后没有生成建模"）
+    #   → 用户看到图了，但模型永远不自动出来（用户报的"对话之后没有生成建模"）
     if state.get("candidates") is not None:
         meta["candidates"] = state.get("candidates") or []
     if "selected" in state:

@@ -54,7 +54,7 @@ OLLAMA_URL = "http://127.0.0.1:11434"
 
 # ─── 资源协调（2026-10-16 新增）───────────────────────────────
 #
-# 宇凯要求："跑铸想的时候、或者跑视频生成等占用大的本地部署时，
+# 用户要求："跑铸想的时候、或者跑视频生成等占用大的本地部署时，
 #   先检查有没有别的任务在跑，以及显存/内存/CPU 是否可用；
 #   并且跑完之后及时卸载显存内存，以便跑后续项目。"
 #
@@ -319,7 +319,7 @@ class StartupChecker:
 
         """
         ★ 2026-10-16：启动前先问资源协调器。
-        宇凯要求："跑铸想的时候先检查有没有别的任务在跑以及显存内存 CPU 是否可用"。
+        用户要求："跑铸想的时候先检查有没有别的任务在跑以及显存内存 CPU 是否可用"。
         这里与自检解耦 —— 资源不够只是**警告 + 排队建议**，
         不阻止铸想本身启动（界面能开、能看历史、能改配置，都是有用的）。
         真正的重活（出图/建模）在调用前另有检查。
@@ -353,7 +353,7 @@ class StartupChecker:
     def ensure_tuned_service(self):
         """只做「微调对话服务」这一件事：探活，离线就自动拉起（不做 ComfyUI 那一堆重活）。
 
-        为什么要单独一个入口（2026-09-23 宇凯："对话加载太慢，最好一开就常驻在内存"）：
+        为什么要单独一个入口（2026-09-23 用户："对话加载太慢，最好一开就常驻在内存"）：
         bootstrap 需要**先**把对话服务拉起来并预热（用户马上就会说话），
         而 check_all() 里 ComfyUI 的自检可能要 60s+ —— 排在它后面等于让用户干等。
         """
@@ -446,7 +446,7 @@ class StartupChecker:
             Where-Object { $_.CommandLine -match 'main.py.*(8188|8189)' } | Stop-Process
 
         这个条件会杀掉**任何**监听 8188 的 ComfyUI —— 包括：
-          · 宇凯自己手动起的（带 --disable-cuda-malloc 那份）
+          · 用户自己手动起的（带 --disable-cuda-malloc 那份）
           · 资源协调器起的
           · 已经正常在服务、只是这一瞬间没应答的实例
 
@@ -668,13 +668,13 @@ class StartupChecker:
                 self.results.append(CheckResult("GPU", "warn", msg))
             else:
                 self.results.append(CheckResult("GPU", "ok", msg))
-            # 功率墙检查（2026-08-20 宇凯指定 300W；>300 说明还是默认 320W 未限）
+            # 功率墙检查（2026-08-20 用户指定 300W；>300 说明还是默认 320W 未限）
             if power_limit and power_limit > 300:
                 self.results.append(CheckResult(
                     "GPU功率墙", "warn",
                     f"当前 {power_limit}W 未限！崩溃风险：请跑 scripts/set_power_limit.ps1（管理员）"))
             else:
-                self.results.append(CheckResult("GPU功率墙", "ok", f"{power_limit}W（宇凯指定 300W）"))
+                self.results.append(CheckResult("GPU功率墙", "ok", f"{power_limit}W（用户指定 300W）"))
         except FileNotFoundError:
             self.results.append(CheckResult("GPU", "fail", "nvidia-smi 不可用", required=False))
         except Exception as e:

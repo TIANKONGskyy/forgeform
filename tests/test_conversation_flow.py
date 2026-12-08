@@ -1060,7 +1060,7 @@ class TestAgentLayer(unittest.TestCase):
     def test_compact_prompt_is_much_smaller(self):
         """微调的意义：规则内化后 prompt 可以大幅缩短（省时间也省上下文）
 
-        ★ 2026-10-18 调整：宇凯要求把站点/铸想的事实喂给 agent，
+        ★ 2026-10-18 调整：用户要求把站点/铸想的事实喂给 agent，
           而知识库是**全模式共用**的 —— compact 从 ~1.7k 涨到 ~5k。
           这里改成断言"compact 仍明显小于 full"，并单独校验知识库已注入。
           compact 存在的意义（省掉冗长规则）没变，只是多了事实部分。
@@ -1219,7 +1219,7 @@ class TestAgentLayer(unittest.TestCase):
     # ── 回复质量与"省钱"规则 ──
     #
     # ★ 2026-10-18 改：原来断言"180-300 字 / 不得少于 150 字"，
-    #   但宇凯实测后反馈"新用户只说 8 个字，回 300+ 字太啰嗦，还等 18 秒"。
+    #   但用户实测后反馈"新用户只说 8 个字，回 300+ 字太啰嗦，还等 18 秒"。
     #   规则改成**按场景分级**：首次接触短、要展开才长。
     #   这个测试的**意图不变**（回复要有料、不能敷衍），只是断言新的分级要求。
     def test_prompt_demands_rich_replies(self):
@@ -1683,7 +1683,7 @@ class TestTunedServiceWiring(unittest.TestCase):
     def test_autopilot_arm_cancel_due(self):
         """「自动继续」：布防 → 未到点不动作 → 到点该动作 → 用户介入即取消。
 
-        宇凯 2026-09-23：图片就绪后 N 秒内没提修改需求就自动建模（多视图）。
+        用户 2026-09-23：图片就绪后 N 秒内没提修改需求就自动建模（多视图）。
         这条逻辑最容易出的错是**抢跑**（他没动就烧 GPU）和**误触发**（他已经说话了却还动手），
         所以布防/取消/到期三重判定都要卡死。
         """
@@ -1970,7 +1970,7 @@ class TestTunedServiceWiring(unittest.TestCase):
         self.assertIn("<div style='height:2px'></div>", A.ring_html(""))
 
     def test_stl_card_and_ring_do_not_leak_across_groups(self):
-        """STL 卡片与进度环不能"串"到别的对话组（宇凯 2026-09-23 报"点新建对话会串"）。
+        """STL 卡片与进度环不能"串"到别的对话组（用户 2026-09-23 报"点新建对话会串"）。
 
         曾经的实现：stl_file 不在 ui_outputs 里 → 只有导出那一次写它 →
         换组/新建后它还挂着上一组的文件 ✗；而且 gr.File 即使 value=None 也会画空框，
@@ -2012,7 +2012,7 @@ class TestTunedServiceWiring(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_reference_upload_becomes_modeling_input(self):
-        """上传参考图 → 直接成为本组建模输入（宇凯 2026-09-23："我要熊大，但图像只是给了一个卡通小熊"）。
+        """上传参考图 → 直接成为本组建模输入（用户 2026-09-23："我要熊大，但图像只是给了一个卡通小熊"）。
 
         IP 角色任何纯文字生图模型都只能猜 ✗，可靠路线是"照这张图画"。
         以前界面上**没有上传入口** ✗ —— 这条守的就是这个入口通了：
@@ -2051,7 +2051,7 @@ class TestTunedServiceWiring(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_reference_generation_builds_qwen21_workflow(self):
-        """参考图生图必须走 Qwen-Image-2.1 的专用工作流（宇凯 2026-09-23 的"我要熊大"）。
+        """参考图生图必须走 Qwen-Image-2.1 的专用工作流（用户 2026-09-23 的"我要熊大"）。
 
         实测结论：IP 角色纯文字生图只能画属性（Z-Image 6B / FLUX.2 Klein 9B 都出"标准卡通棕熊" ✗），
         只有"照图"才可靠。这条守的就是那条路的结构别被改坏：
@@ -2103,7 +2103,7 @@ class TestTunedServiceWiring(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_web_ref_supports_character_image_query_expansion(self):
-        """联网找参考图（agent 搜索）必须用多语查询扩写（宇凯 2026-09-24：IP 角色不能只搜中文名）。
+        """联网找参考图（agent 搜索）必须用多语查询扩写（用户 2026-09-24：IP 角色不能只搜中文名）。
 
         实测：Bing 对"熊大"返回的是腾讯视频截屏（动物"熊"），对"Briar Bear"才命中 IP。
         这是接口层限制，不是 web_ref 的 bug；web_ref 必须做查询扩写来最大化命中概率。

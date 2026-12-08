@@ -71,7 +71,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "Expand-Archive -LiteralPath '%FF_ZIP%' -DestinationPath '%FF_TMP%\boot' -Force"
 if not exist "%FF_TMP%\boot\install.ps1" (
   echo   [FAIL] 安装包解压失败（没找到 install.ps1）
-  echo          可能是下载/存储被拦；请把这个窗口截图发给宇凯。
+  echo          可能是下载/存储被拦；请把这个窗口截图发给用户。
   set FF_STEP_FAIL=1
   goto :ff_abort
 )
@@ -96,7 +96,7 @@ exit /b 0
 
 :fail
 echo.
-echo   安装没有完成（上一步有报错）。把这段文字发给宇凯即可。
+echo   安装没有完成（上一步有报错）。把这段文字发给用户即可。
 pause
 endlocal
 exit /b 1

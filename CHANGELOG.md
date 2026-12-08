@@ -2,6 +2,61 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.23 — 本地驱动 Agent：装 / 修 / 用都能被调用
+
+之前 Agent 只能读界面状态和可选项；安装、修复、改配置、升级都要人手动跑脚本，出问题也没法自己验证。这一版把「驱动」做成铸想自己的能力。
+
+### 新增 `tools/forgeform_agent.py`
+
+只接受固定子命令，每个命令输出**一个 JSON**（过程日志走 stderr），供本机 Agent / MCP / ZYKT Agent Pro 解析：
+
+| 子命令 | 作用 | 安全门 |
+|---|---|---|
+| `status` | 版本、7860/7861 端口、venv、Agent token | 只读 |
+| `doctor` | `doctor.py --json` 11 项 + `capability_doctor.py` 5 项 | 只读，约 10 s |
+| `setup` | 一键装齐：默认只出计划 | 真装必须 `--confirm` |
+| `update` | 检查更新：默认只检查 | 自动更新必须 `--auto --confirm` |
+| `repair` | ComfyUI / GPU / 队列 / 日志自愈 | 有副作用 |
+| `verify` | `tools/verify.py --fast` | 只读守门 |
+| `launch` | 启动创作空间并等 7860 | 会起进程 |
+| `config get/set` | 读/改 `config.json`，自动备份 | 密钥不可写、不回显 |
+
+### 安全边界
+
+- 不接受任意 shell；参数只有枚举/布尔/路径，命令写死在驱动里。
+- `setup` 默认 dry-run；`update` 默认 check-only；两者都必须显式 `confirm` 才动磁盘。
+- `config` 写前备份 `config.json.bak-agent-<时间>`；含 `key/token/secret/password` 的字段一律拒写，读时返回 `***`。
+- 与 Agent 通道一致：真实结果才返回 `ok`，缺依赖/未启动直接给原因。
+
+### 实测（2026-12-08，本机 V100）
+
+| 项 | 结果 |
+|---|---|
+| `doctor` | 9.6 s：11 项检查，1 项失败（ComfyUI 配置是占位符），5 项能力 1 就绪 / 2 部分 / 2 缺依赖 |
+| `update` | 6.8–18.9 s：当前 4.6.21，发现 4.6.22 |
+| `setup`（dry-run） | 3.3 s：本机已能出图/建模，不需要再装 |
+| `verify --fast` | **152/152 passed** |
+| `config set/get` | 1.0 → 0.2 → 恢复，自动备份已生成 |
+| Agent 真对话 | 2 步（doctor + update）给出准确缺口与版本结论 |
+
+### 测试
+
+- 新增 `tests/test_forgeform_agent.py`：status 形状、密钥脱敏、混合日志取最大 JSON、真装必须 confirm、dry-run 标志。
+- `python -c "import app; app.build()"` → BUILD_OK。
+- `tools/verify.py --fast` → 152/152。
+- `tools/gen_agent_skills.py --check` → 11 files OK。
+- 全量 pytest：**1113 passed / 4 skipped / 41 subtests**（251 s）。
+
+### 补充（2026-12-09）：端到端卸载检测修掉两处顺序 bug
+
+- `uninstall_full` 先 `rmtree` 安装目录、后复制 `uninstall_finisher.py`，脚本被自己删掉，
+  被占用的文件没有收尾进程 → 残留到重启。现在**先复制收尾脚本，再删目录**。
+- `purge('all')` 对 `%TEMP%` 里的收尾脚本、`%LOCALAPPDATA%\\ForgeForm` 也调
+  `_check_delete`，这些本来就在安装目录外，一抛 `ValueError` 整个 purge 提前中断。
+  现在只校验安装目录内的路径，外部路径由 `uninstall_full` 单独处理。
+- 隔离端到端实测：worker 退出后 finisher 删净安装目录；`LOCALAPPDATA\\ForgeForm`
+  一并删除；同级的 `OtherApp` 与安装目录外文件原样保留；12 条卸载回归全过。
+
 ## v4.6.22 — 修好「更新器永远更新不了」（DNS 兜底 handler 自己炸掉）
 
 现场：本机安装副本 4.6.16 上跑 `tools/bootstrap.py --auto-update` 必然失败：
@@ -267,7 +322,7 @@ STL 13.4 s / watertight=True / 包围盒 55.8×77.7×80.0 mm。
 
 ## v3.47.27 — 低配设备默认不做高清重绘
 
-- 宇凯明确要求：低显存/低内存设备默认不开高清重绘。
+- 用户明确要求：低显存/低内存设备默认不开高清重绘。
   实测（RTX 3060 Laptop 6 GB / 15.8 GB）：1024²、37 步、denoise 0.5 把虚拟内存打到 30.1/30.4 GB，
   一步 47 秒，整体近 2 小时，用户看到的是“假死”。
 - 新增 `pipeline.hd_redraw_policy()`：`runtime.low_memory` 或内存 <24 GB 或显存 <8 GB → 跳过，
@@ -421,7 +476,7 @@ STL 13.4 s / watertight=True / 包围盒 55.8×77.7×80.0 mm。
 
 ## v3.47.10 — 实时显卡读数 + 建模自动切底座/回正
 
-宇凯反馈三件事，一起做：
+用户反馈三件事，一起做：
 
 - **运算时看不见显卡状态**：创作空间顶部加了一条实时读数（`ui/hardware_panel.py`）——
   GPU 利用率、显存占用/总量、温度、功率（当前/上限）、核心频率、CPU、内存。

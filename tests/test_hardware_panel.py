@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""创作空间的实时硬件读数条（2026-12-04，宇凯：「运算时看不到显卡功率/显存/核心」）。"""
+"""创作空间的实时硬件读数条（2026-12-04，用户：「运算时看不到显卡功率/显存/核心」）。"""
 from __future__ import annotations
 
 from ui import hardware_panel as hw

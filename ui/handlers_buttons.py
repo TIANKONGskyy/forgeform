@@ -57,7 +57,7 @@ def on_btn_model(state: dict, D):
     from pathlib import Path
     image = (state or {}).get("selected") or (state or {}).get("ref_upload") or ""
     # ★ 2026-12-08：出了多张候选但还没选 → 不许建模。
-    #   宇凯的要求是"出图片后手动选择图片然后再建模"；自动拿第一张等于替他赌运气
+    #   用户的要求是"出图片后手动选择图片然后再建模"；自动拿第一张等于替他赌运气
     #   （6 GB 档 SD1.5 只有约 2/3 的图能过白底闸，选错就是白烧一轮建模时间）。
     if not image or not Path(image).is_file():
         cands = [c for c in ((state or {}).get("candidates") or []) if c]

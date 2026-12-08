@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""高清重绘开关（2026-12-05 宇凯明确要求：低配设备默认不开）。"""
+"""高清重绘开关（2026-12-05 用户明确要求：低配设备默认不开）。"""
 from __future__ import annotations
 
 from backend import pipeline

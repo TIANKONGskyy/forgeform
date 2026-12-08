@@ -361,7 +361,7 @@ def requests_multiple_subjects(text: str) -> bool:
 def _recognizable_structure_core(text: str) -> str:
     """给一句"结构可辨"的英文提示词片段。
 
-    为什么需要：宇凯 2026-12-05 反馈「简洁造型」被扩写成
+    为什么需要：用户 2026-12-05 反馈「简洁造型」被扩写成
     sleek/minimalist/clean lines，模型理解为"不要细节"，
     结果出的是抽象曲面，认不出主体。
 
