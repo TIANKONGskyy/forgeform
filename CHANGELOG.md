@@ -2,6 +2,38 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.24 — 开箱修复：3D 路由、医生误判、Ollama 启动、更新走站点
+
+### `backend.mode=comfyui` 不再对 `hunyuan_mini` 报 `Unknown 3D model:`
+
+`hunyuan_mini` 是 `hy3dgen` 直连模型（配置里是 `path`，没有 ComfyUI 的 `name`）。
+`comfyui` 模式直接拿 `ComfyUIClient`，`_build_3d_workflow` 匹配不到名字就抛错；
+只有 `auto` 能跑。现在 `comfyui` 模式也套一层 `HybridBackend`：带 `path` 的模型
+路由到直连，其余仍走 ComfyUI，用户显式选 comfyui 也能建模。
+
+### `doctor` 不再把“占位符”误判成“ComfyUI 没配置”
+
+config 里 `paths.comfyui` 还是 `${COMFYUI_DIR}` 时，先探 8188 `/system_stats`；
+服务活着就返回 ok，并提示把实际目录写进配置，不再给新手一个假红叉。
+
+### `start-all.ps1` 负责拉起 Ollama
+
+铸想对话依赖 Ollama，但脚本原来把 Ollama 标成 optional，服务不在时
+`on_submit` 只会回“本机没有可用的对话模型”。现在 11434 不在就
+`ollama serve`（`OLLAMA_MODELS=<repo>/models/ollama`），最多等 30 秒。
+
+### 更新检查/自动更新回退到 zykt.space
+
+GitHub Release 发不出去时，`check_update()` 会读
+`https://zykt.space/downloads/forgeform-latest.json`；站点版本更新就返回站点 tar，
+`auto_update()` 直接下载站点 tar 并走原 updater（保留 config/models/输出）。
+
+### 其他
+
+- `hunyuan_mini` 补 `name: Hunyuan3D 2 Mini`，界面不再显示裸 key。
+- 卸载两处顺序 bug 与外部路径校验修复并入本版（详见 v4.6.23 补充）。
+- 回归：全量 pytest、`verify.py --fast`、隔离卸载包级测试。
+
 ## v4.6.23 — 本地驱动 Agent：装 / 修 / 用都能被调用
 
 之前 Agent 只能读界面状态和可选项；安装、修复、改配置、升级都要人手动跑脚本，出问题也没法自己验证。这一版把「驱动」做成铸想自己的能力。

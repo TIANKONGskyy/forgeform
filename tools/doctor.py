@@ -101,8 +101,20 @@ def check_comfy() -> dict:
         # config.example.json 里写的是 ${COMFYUI_DIR} 这类占位符 —— 不是路径，
         # 直接报"目录不存在"会让新手以为配置错了（2026-11-28 实测装完第一眼就是这个）。
         if "${" in raw or raw.startswith("%"):
+            # ★ 2026-12-09：占位符不等于 ComfyUI 没跑。app 的 bootstrap 会自动
+            #   探测 8188 并把实际目录回填，doctor 只看 config 就会误报"还没配置"。
+            #   先探一下默认端口；活着就如实说"配置是占位符，但服务在"。
+            probe = f"http://127.0.0.1:{os.environ.get('FORGEFORM_COMFY_PORT', '8188')}"
+            try:
+                pr = requests.get(f"{probe}/system_stats", timeout=5)
+                if pr.status_code == 200:
+                    return {"name": "ComfyUI", "ok": True,
+                            "detail": f"{probe}（config 仍是占位符，已探测到服务）",
+                            "fix": "建议把 config.json → paths.comfyui 写成实际目录，避免下次误判"}
+            except Exception:
+                pass
             return {"name": "ComfyUI", "ok": False,
-                    "detail": "还没配置（config 里是占位符）",
+                    "detail": "还没配置（config 里是占位符，8188 也没探测到服务）",
                     "fix": "跑 python tools/bootstrap_models.py --only core 自动装好并写配置"}
         # config 里的 `paths.comfyui` 在本机写的是**安装目录**（D:\ComfyUI-New），
         # 不是 URL —— 直接拼 /system_stats 会报 InvalidSchema（2026-11-27 实测）。

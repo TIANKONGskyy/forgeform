@@ -47,8 +47,24 @@ def make_backend(config: dict):
     if mode == MODE_DIRECT:
         from .direct import DirectBackend
         return DirectBackend(config)
-    if mode == MODE_HYBRID:
-        from .hybrid import HybridBackend
-        return HybridBackend(config)
+    if mode in (MODE_HYBRID, MODE_COMFYUI):
+        # ★ 2026-12-09：comfyui 模式在**配置里存在带 path 的直连模型**时套一层
+        #   HybridBackend。像 hunyuan_mini 这种模型只能走 hy3dgen 直连，
+        #   ComfyUIClient 的 _build_3d_workflow 只认 name/checkpoint，会报
+        #   "Unknown 3D model:"。Hybrid.pick 看到 path 就路由到直连，
+        #   其余仍按 comfyui 走；没有 path 模型时保持原 ComfyUIClient 行为。
+        models = config.get("models") or {}
+        has_direct_model = any(
+            isinstance(m, dict) and m.get("path")
+            for stage in models.values() if isinstance(stage, dict)
+            for m in stage.values())
+        if mode == MODE_HYBRID or has_direct_model:
+            from .hybrid import HybridBackend
+            hb = HybridBackend(config)
+            if mode == MODE_COMFYUI:
+                hb.plan = {k: "comfyui" for k in hb.plan}
+            return hb
+        from ..comfy_client import ComfyUIClient
+        return ComfyUIClient(config)
     from ..comfy_client import ComfyUIClient
     return ComfyUIClient(config)

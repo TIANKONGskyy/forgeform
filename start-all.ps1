@@ -78,14 +78,31 @@ if ($ll) {
 }
 
 # ─────────────────────────────────────────────────────────
-# 1. Ollama (optional — NOT required for DSH; llama-server handles prompts)
-#    DSH can start regardless of Ollama state.
+# 1. Ollama (required by ForgeForm chat; DSH itself can run without it)
+#    2026-12-09: Do not treat it as optional. If 11434 is down, start ollama serve
+#    with this repo's models dir so the chat model is actually available.
 # ─────────────────────────────────────────────────────────
 $ollamaRunning = Test-Port 11434
+if (-not $ollamaRunning) {
+    $ollamaExe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
+    if (Test-Path $ollamaExe) {
+        $ollamaModels = Join-Path $FF_ROOT 'models\ollama'
+        if (Test-Path $ollamaModels) { $env:OLLAMA_MODELS = $ollamaModels }
+        Write-Host "  (1/4) Ollama 11434 [starting...]" -ForegroundColor Yellow
+        Start-Process -FilePath $ollamaExe -ArgumentList 'serve' `
+            -RedirectStandardOutput (Join-Path $logDir 'ollama-stdout.log') `
+            -RedirectStandardError (Join-Path $logDir 'ollama-stderr.log') `
+            -WindowStyle Hidden | Out-Null
+        for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 1
+            if (Test-Port 11434) { $ollamaRunning = $true; break }
+        }
+    }
+}
 if ($ollamaRunning) {
-    Write-Host "  (1/4) Ollama 11434 [online, optional]" -ForegroundColor Green
+    Write-Host "  (1/4) Ollama 11434 [online]" -ForegroundColor Green
 } else {
-    Write-Host "  (1/4) Ollama 11434 [offline, optional — DSH uses llama-server on 8080]" -ForegroundColor Yellow
+    Write-Host "  (1/4) Ollama 11434 [offline - chat will fall back to rules]" -ForegroundColor Red
 }
 
 # ─────────────────────────────────────────────────────────

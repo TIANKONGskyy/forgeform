@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -160,6 +161,43 @@ def _download_first(urls: list[str], dest: Path, log=print, timeout: int = 30) -
             continue
     return False, ""
 
+SITE_MANIFEST = "https://zykt.space/downloads/forgeform-latest.json"
+
+
+def _site_latest(cur: str, timeout: int = 5) -> dict | None:
+    """zykt.space 的发布清单。GitHub 发不出去时，站点是唯一可信的最新版来源。"""
+    try:
+        req = urllib.request.Request(SITE_MANIFEST, headers={"User-Agent": "ForgeForm-launcher"})
+        with _route_open(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        latest = str(d.get("version") or "").lstrip("v")
+        if not latest:
+            return None
+        assets = d.get("assets") or {}
+        tar = ""
+        zip_url = ""
+        for key in (f"forgeform-v{latest}.tar", f"forgeform-{latest}.tar"):
+            tar = (assets.get(key) or {}).get("url") or tar
+            if tar:
+                break
+        for key in (f"forgeform-v{latest}.zip", f"forgeform-{latest}.zip"):
+            zip_url = (assets.get(key) or {}).get("url") or zip_url
+            if zip_url:
+                break
+        if tar.startswith("/"):
+            tar = "https://zykt.space" + tar
+        if zip_url.startswith("/"):
+            zip_url = "https://zykt.space" + zip_url
+        return {
+            "ok": True, "has_network": True, "current": cur, "latest": latest,
+            "newer": _version_tuple(latest) > _version_tuple(cur),
+            "url": zip_url or tar,
+            "tar_url": tar, "zip_url": zip_url, "size_mb": 0.0, "source": "site",
+        }
+    except Exception:
+        return None
+
+
 def check_update(timeout: int = 3) -> dict:
     """查最新版。返回 {ok, has_network, latest, current, newer, url}。
 
@@ -205,6 +243,9 @@ def check_update(timeout: int = 3) -> dict:
     if result["payload"]:
         d = result["payload"]
         latest = (d.get("tag_name") or "").lstrip("v")
+        site = _site_latest(cur)
+        if site and _version_tuple(site["latest"]) > _version_tuple(latest):
+            return site
         return {
             "ok": True, "has_network": True,
             "current": cur, "latest": latest,
@@ -216,10 +257,16 @@ def check_update(timeout: int = 3) -> dict:
     tag = _release_url_via_redirect() or _release_tag_scrape()
     if tag:
         latest = tag.lstrip("v")
+        site = _site_latest(cur)
+        if site and _version_tuple(site["latest"]) > _version_tuple(latest):
+            return site
         return {"ok": True, "has_network": True, "current": cur, "latest": latest,
                 "newer": _version_tuple(latest) > _version_tuple(cur),
                 "url": f"https://github.com/{REPO}/releases/tag/v{latest}",
                 "size_mb": 0.0, "via": "redirect"}
+    site = _site_latest(cur)
+    if site:
+        return site
     last = result["err"] or "timeout"
     return {"ok": False, "has_network": False, "current": cur,
             "latest": cur, "newer": False, "error": last}
@@ -313,7 +360,18 @@ def auto_update(quiet: bool = False, *, ignore_pin: bool = False) -> dict:
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
         from tools.fetch_update import fetch, safe_extract
-        tmp = fetch(REPO, tag, ROOT / 'runtime' / 'update-downloads')
+        if upd.get("source") == "site" and (upd.get("zip_url") or upd.get("tar_url")):
+            # GitHub 发不出去时走站点 zip；safe_extract 只支持 zip。
+            dl_url = upd.get("zip_url") or upd.get("tar_url")
+            suffix = ".zip" if str(dl_url).endswith(".zip") else ".tar"
+            dest = ROOT / 'runtime' / 'update-downloads' / f"forgeform-{upd['latest']}{suffix}"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            req = urllib.request.Request(dl_url, headers={"User-Agent": "ForgeForm-updater"})
+            with _route_open(req, timeout=120) as r, open(dest, "wb") as f:
+                shutil.copyfileobj(r, f)
+            tmp = dest
+        else:
+            tmp = fetch(REPO, tag, ROOT / 'runtime' / 'update-downloads')
     except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError) as exc:
         return {"ok": False, "error": f"下载或官方校验失败: {exc}"}
 

@@ -709,6 +709,10 @@ def test_doctor_treats_placeholder_comfyui_as_unconfigured(tmp_path: Path, monke
     monkeypatch.setattr(mod, "ROOT", tmp_path)
     (tmp_path / "config.json").write_text('{"paths": {"comfyui": "${COMFYUI_DIR}"}}',
                                           encoding="utf-8")
+    # 2026-12-09：doctor 现在会先探 8188；这里显式模拟服务没起，
+    # 仍然要给出"还没配置"的可执行提示。
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("down")))
     r = mod.check_comfy()
     assert r["ok"] is False
     assert "还没配置" in r["detail"]
@@ -723,6 +727,9 @@ def test_agent_provider_available_false_without_services(monkeypatch):
     monkeypatch.setattr(agent, "_provider", lambda: "remote")
     from backend import describer
     monkeypatch.setattr(describer, "remote_ready", lambda: False)
+    # provider=remote 没配时实现会降级查本地 Ollama；这里也要模拟“本地没模型”，
+    # 否则跑测试的机器只要 Ollama 在线就会把这条断言打成 True。
+    monkeypatch.setattr(describer, "resolve_model", lambda: None)
 
     assert agent.provider_available() is False
     assert agent.warm_up() is False
