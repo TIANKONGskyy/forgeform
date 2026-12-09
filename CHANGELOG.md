@@ -2,6 +2,23 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.25 — provider=openai 接线：紫枢/任意 OpenAI 兼容服务可用
+
+之前 `agent.provider=openai` 在 `_call_ollama` / `_stream_model` 里没有分支，
+会静默落回 Ollama：配置改了、日志看着正常，实际没走新服务。本版把这条链路补齐：
+
+- `_remote_cfg()` 支持 `agent.openai_url` / `agent.openai_model`，
+  环境变量 `FF_LLM_URL` / `FF_LLM_MODEL` 可覆盖，默认 `127.0.0.1:8090/v1`。
+- 非流式、流式、`provider_available()`、`is_ready()`、`warm_up()` 全部接 OpenAI 路由；
+  服务不在/没模型时仍回退 Ollama，不会转圈。
+- `/load` / `/unload` / `/metrics` 按服务根路径处理（`base_url` 常带 `/v1`）。
+- `max_tokens` 默认 4096：Qwen3.5 这类思考模型会先烧 reasoning，
+  1200 会在正文前耗尽，表现为流式一直空、最后回落 Ollama。
+- 新增 `tests/test_openai_provider.py` 4 条；全量 1117 passed / 4 skipped。
+
+> 紫枢（ff-llm）本体不在本仓库：笔记本的 39 文件补丁在信箱上传失败（404）。
+> 本版只保证铸想这一侧的 OpenAI 接线；服务/引擎/gguf 到位后可直接接。
+
 ## v4.6.24 — 开箱修复：3D 路由、医生误判、Ollama 启动、更新走站点
 
 ### `backend.mode=comfyui` 不再对 `hunyuan_mini` 报 `Unknown 3D model:`
