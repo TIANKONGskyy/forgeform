@@ -319,6 +319,14 @@ def is_ready() -> bool:
     注意 provider=tuned 时**不是** Ollama —— 早期版本这里查的是 Ollama 并顺手预热了它，
     结果白占 12.9GB 把微调模型（11GB）挤出 20GB 显存（实测被换到系统内存、生成变慢）。
     """
+    if _provider() == "openai":
+        try:
+            from . import describer as _d
+            base = (_d._remote_cfg().get("base_url") or "").rstrip("/")
+            with urllib.request.urlopen(base + "/models", timeout=3) as r:
+                return r.status == 200
+        except Exception:
+            return False
     if _provider() == "tuned":
         try:
             with urllib.request.urlopen(f"{tuned_url()}/health", timeout=5) as r:
@@ -352,6 +360,19 @@ def provider_available() -> bool:
         #   _call_ollama 实际会降级走本地 Ollama —— 这里也要按"本地可用"判断，
         #   否则日志写"provider=remote 本机不可用（这是正常的）"，而实际是
         #   "本机没装对话模型"，用户被这句话误导。
+        prov = "ollama"
+    if prov == "openai":
+        try:
+            import urllib.request as _u
+            from . import describer as _d
+            base = (_d._remote_cfg().get("base_url") or "").rstrip("/")
+            if base:
+                with _u.urlopen(base + "/models", timeout=3) as r:
+                    if r.status == 200:
+                        return True
+        except Exception:
+            pass
+        # 紫枢没起来：真实走向是本地 Ollama 降级，按 Ollama 可用性判断。
         prov = "ollama"
     if prov == "strata":
         try:
@@ -398,6 +419,18 @@ def warm_up(timeout: int = 300) -> bool:
     if gpu_state.is_generating():
         print("[agent] ComfyUI 正在出图/建模，跳过对话模型预热（避免抢显存）")
         return False
+    if _provider() == "openai":
+        try:
+            from . import describer as _d
+            base = (_d._remote_cfg().get("base_url") or "").rstrip("/")
+            # ff-llm 的管理接口在根上（/load、/unload、/metrics），
+            # 推理接口才在 /v1 下；base_url 通常配成 .../v1。
+            root = base[:-3] if base.endswith("/v1") else base
+            _post(root + "/load", {}, min(timeout, 120))
+            return True
+        except Exception as e:
+            print(f"[agent] 紫枢 /load 失败（将降级 Ollama）: {e!r}", flush=True)
+            return False
     if _provider() == "strata":
         _free_comfy_models()            # ComfyUI 让出显存
         describer.ollama_stop()         # 旧的 27B 也卸掉，否则 19GB 挤着
@@ -783,6 +816,17 @@ def _stream_model(prompt: str, timeout: int = 600, status: dict = None,
     # 2026-12-03 补：原来这里漏了 remote，聊天只走 Ollama /api/generate，
     # 而其它功能（提示词扩写）走 remote —— 同一份配置下"只有聊天变呆"就是这么来的。
     _prov = _provider()
+    if _prov == "openai":
+        st = status if status is not None else {}
+        got_any = False
+        for acc in describer._stream_remote(
+                prompt, timeout, st, json_mode=True,
+                json_schema=json_schema if _use_schema() else None):
+            got_any = True
+            yield acc
+        if got_any:
+            return
+        print("[agent] provider=openai 没返回内容，降级本地 Ollama", flush=True)
     if _prov == "remote" or (_prov in ("", "auto") and describer.remote_ready()):
         st = status if status is not None else {}
         got_any = False

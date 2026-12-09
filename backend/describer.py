@@ -281,6 +281,12 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
         if out:
             return out
         # 远程不通就继续走本地降级（没装本地时最终会返回安全模板，不会崩）
+    if prov == "openai":
+        # 紫枢（ff-llm）：本地 OpenAI 兼容服务。没起来/没模型时继续走 Ollama 降级。
+        out = _call_remote(prompt, timeout=timeout, json_mode=json_mode,
+                           json_schema=json_schema)
+        if out:
+            return out
     if prov == "strata":
         return _call_strata(prompt, timeout=timeout, json_mode=json_mode,
                         json_schema=json_schema)
@@ -378,7 +384,24 @@ Use a centered, fully visible composition on a plain white background suitable a
 
 # ── 远程 OpenAI 兼容通道（2026-11-27：不装本地模型也能对话）───────────────
 def _remote_cfg() -> dict:
-    """config.json → models.llm.remote = {base_url, model, api_key_env, timeout}"""
+    """OpenAI 兼容后端配置。
+
+    provider=openai（紫枢/ff-llm）：agent.openai_url + agent.openai_model，
+    环境变量 FF_LLM_URL / FF_LLM_MODEL 可覆盖；没写就是 127.0.0.1:8090/v1。
+    provider=remote：models.llm.remote = {base_url, model, ...}。
+    """
+    cfg = _agent_cfg_light()
+    if (cfg.get("provider") or "") == "openai":
+        base = (os.environ.get("FF_LLM_URL") or cfg.get("openai_url")
+                or "http://127.0.0.1:8090/v1")
+        model = (os.environ.get("FF_LLM_MODEL") or cfg.get("openai_model")
+                 or (LLM_CFG.get("default_model") if isinstance(LLM_CFG, dict) else "")
+                 or "qwen3.5:4b-q4_K_M")
+        return {"base_url": str(base).rstrip("/"), "model": str(model),
+                "timeout": cfg.get("openai_timeout", 180), "temperature": 0.4,
+                # 思考型模型（Qwen3.5）会先烧 reasoning；1200 会在正文前耗尽，
+                # 表现为流式一直空、最后回落 Ollama。给足预算。
+                "max_tokens": cfg.get("openai_max_tokens", 4096)}
     return (LLM_CFG.get("remote") or {}) if isinstance(LLM_CFG, dict) else {}
 
 
