@@ -545,6 +545,10 @@ def _strip_think_tags(text: str) -> str:
 # ★ 只在缺的时候补
 #   提示词里已经写了 white background / isolated 之类就不再重复。
 _BG_SUFFIX = ", isolated on a pure white background, evenly lit, shadowless lighting"
+# CLIP 文本编码器只吃 77 token；85 个词时白底在末尾会被整段截掉（笔记本 #122 实测）。
+# 48 个词 + 5 个词的后缀，给 77 token 留足余量。
+_CLIP_SAFE_WORDS = 48
+_VIEW_CLAUSE = "three-quarter view from slightly above"
 # Remove only explicit, comma-delimited background clauses; leave subject colour
 # and material descriptions intact. The model is still responsible for rendering.
 _BACKGROUND_CLAUSE = re.compile(
@@ -552,6 +556,29 @@ _BACKGROUND_CLAUSE = re.compile(
     r"(?:an?\s+|the\s+)?(?:pure\s+|plain\s+|seamless\s+|clean\s+|light\s+|"
     r"dark\s+|white\s+|black\s+|gr[ae]y\s+|colou?red\s+|transparent\s+)*"
     r"background(?:\s+only)?(?=\s*(?:,|$))", re.I)
+
+
+def _ensure_reference_view(prompt: str) -> str:
+    """正面平视会让图生 3D 只建出半片（齿轮→半圆饼，笔记本 #122 实测）。
+
+    有深度线索就不动；否则确定性加一句 3/4 俯视，放在最前，保证 CLIP 能看到。
+    """
+    if not prompt:
+        return prompt
+    if re.search(r"three-quarter|3\s*/\s*4|side view|profile|斜视|侧面|四分之三", prompt, re.I):
+        return prompt
+    return f"{_VIEW_CLAUSE}, {prompt}"
+
+
+def _clip_fit(prompt: str) -> str:
+    """把提示词压进 CLIP 77 token 预算，并保证白底/光照留在窗口内。"""
+    text = re.sub(r"^\s*a single realistic 3d reference image of\s+", "", prompt or "", flags=re.I)
+    if text.lower().endswith(_BG_SUFFIX.lower()):
+        text = text[:-len(_BG_SUFFIX)].rstrip(" ,.")
+    words = text.split()
+    if len(words) > _CLIP_SAFE_WORDS:
+        text = " ".join(words[:_CLIP_SAFE_WORDS]).rstrip(" ,.") + "…"
+    return text.rstrip(" ,.") + _BG_SUFFIX
 
 
 def _ensure_clean_background(prompt: str) -> str:
@@ -563,8 +590,7 @@ def _ensure_clean_background(prompt: str) -> str:
         text = text[:-len(_BG_SUFFIX)]
     text = _BACKGROUND_CLAUSE.sub("", text)
     text = re.sub(r"\s*,\s*,+", ", ", text).strip(" ,.")
-    # Reserve room for the background when the prompt reaches model length limits.
-    return text[:900 - len(_BG_SUFFIX)].rstrip(" ,.") + _BG_SUFFIX
+    return _clip_fit(text)
 
 
 def _remove_unrequested_abstraction(prompt: str, request: str) -> str:
@@ -656,7 +682,8 @@ def _clean_image_prompt(raw: str, force_single: bool = True) -> str:
         return ""
     if len(t) < 5:                             # 允许用户只需的简短、具体描述
         return ""
-    return _ensure_clean_background(_strip_negations(t, force_single=force_single))
+    t = _strip_negations(t, force_single=force_single)
+    return _ensure_clean_background(_ensure_reference_view(t))
 
 
 # ══════════════════════════════════════════════════════════════════════

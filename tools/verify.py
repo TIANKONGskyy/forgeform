@@ -304,9 +304,10 @@ def check_prompt_and_preview() -> None:
     # ── 提示词：清理函数的边界（这是"草率"回归的第一道闸）──
     # 2026-11-13：`_clean_image_prompt` 出口会补干净背景（isolated on white…），
     # 所以这里只验"前缀被去掉"，不要求整串完全相等
+    clean_probe = D._clean_image_prompt('Prompt: a matte blue phone stand, studio light, 8k')
     ck("clean_strips_prompt_prefix",
-       D._clean_image_prompt('Prompt: a matte blue phone stand, studio light, 8k')
-       .startswith("a single matte blue phone stand, studio light, 8k"))
+       "a single matte blue phone stand" in clean_probe
+       and not clean_probe.lower().startswith("prompt"))
     ck("clean_adds_white_background",
        "white background" in D._clean_image_prompt(
            'Prompt: a matte blue phone stand, studio light, 8k'))

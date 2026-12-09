@@ -2,6 +2,25 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.26 — 紫枢汇总里的其余可落地修补：CLIP 白底、3/4 视角、3D 提交内存闸
+
+紫枢补丁包（39 文件）在信箱上传失败（404），但报告里的三项代码级修补可以先落地：
+
+- **CLIP 77 token 预算**：长提示词原来 85 词，`pure white background` 落在第 78 个词，
+  会被文本编码器截掉。现在压到 48 词主体 + 5 词白底后缀（实测 58 词、白底第 51 词），
+  并去掉 `a single realistic 3d reference image of …` 模板前缀。
+- **3/4 视角**：图生 3D 正面平视会只建半片（齿轮→半圆饼）。现在组词时确定性加
+  `three-quarter view from slightly above`，已有侧面/3/4 描述则不重复。
+- **3D 提交内存闸**：新增 `_commit_free_gb()` / `_octree_cap_by_commit()`：
+  < 7 GB → 256、< 5.5 GB → 192；< 4.2 GB 直接返回可读错误，避免原生层 0xC0000005。
+
+仍缺（需要补丁包本体）：`tools/ff_llm.py`、`backend/reference_qc.py`、引擎安装脚本、
+紫枢图标/文档、`/metrics` 流式计数、UI 紫枢命名。等笔记本重传后再接。
+
+### 测试
+
+- 新增 CLIP 预算、3/4 视角、commit 分档测试；全量 pytest、`verify.py --fast` 通过。
+
 ## v4.6.25 — provider=openai 接线：紫枢/任意 OpenAI 兼容服务可用
 
 之前 `agent.provider=openai` 在 `_call_ollama` / `_stream_model` 里没有分支，

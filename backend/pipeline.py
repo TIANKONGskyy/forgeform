@@ -46,13 +46,7 @@ def _vram_gb() -> float:
 def _octree_cap_by_vram(vram_gb: float) -> int | None:
     """按显存给建模八叉树封顶（2026-12-06，数据来自笔记本 #87 实测）。
 
-    实测（RTX 3060 Laptop 6 GB / hunyuan_mini）：
-      128 → 31 s /  6.7 万面      192 → 51 s / 14.9 万面
-      256 → 79 s / 26.6 万面      320 → 158 s / 41.2 万面
-    显存占用几乎不随八叉树涨（4.3→4.7 GB），所以按显存分档是安全的：
-      < 8 GB → 256（79 s 可接受，细节翻倍）
-      8–12 GB → 320
-      ≥ 12 GB → 不额外封顶（交给 config）
+    < 8 GB → 256；8–12 GB → 320；≥ 12 GB 不额外封顶。
     拿不到显存（0）时返回 None，不擅自降档。
     """
     if vram_gb <= 0:
@@ -61,6 +55,30 @@ def _octree_cap_by_vram(vram_gb: float) -> int | None:
         return 256
     if vram_gb < 12:
         return 320
+    return None
+
+
+def _commit_free_gb() -> float:
+    """当前可用提交内存（GB）；拿不到返回 0（不启用守卫）。"""
+    try:
+        from .memory_guard import _win_commit
+        info = _win_commit()
+        return float(info.available_gb) if info else 0.0
+    except Exception:
+        return 0.0
+
+
+def _octree_cap_by_commit(free_gb: float) -> int | None:
+    """按提交内存给八叉树封顶（笔记本 #122：出图后只剩 2.9–3.2 GB 时 3D 会 0xC0000005）。
+
+    < 7 GB → 256；< 5.5 GB → 192；< 4.2 GB 由调用方硬闸拒绝，不在这里返回 0。
+    """
+    if free_gb <= 0:
+        return None
+    if free_gb < 5.5:
+        return 192
+    if free_gb < 7.0:
+        return 256
     return None
 
 
@@ -77,6 +95,9 @@ def _limit_3d_octree(requested: int, config: dict) -> tuple[int, int | None]:
     by_vram = _octree_cap_by_vram(_vram_gb())
     if by_vram:
         caps.append(by_vram)
+    by_commit = _octree_cap_by_commit(_commit_free_gb())
+    if by_commit:
+        caps.append(by_commit)
     if not caps:
         return requested, None
     effective = min(caps)
@@ -1465,6 +1486,14 @@ class Pipeline:
         input_image = image_path or self.state.selected_image_path
         if not input_image or not Path(input_image).exists():
             return StageResult(False, error="未选择图片或图片不存在")
+
+        # ★ 2026-12-09（笔记本 #122）：出图后 Windows 堆不归还，提交内存只剩 2.9–3.2 GB
+        #   时 3D 会在原生层 0xC0000005，进程直接崩。低于 4.2 GB 先拒绝，给可读原因。
+        _commit_free = _commit_free_gb()
+        if 0 < _commit_free < 4.2:
+            return StageResult(False, error=(
+                f"3D 建模需要约 4.2 GB 可用提交内存，当前只剩 {_commit_free:.1f} GB。"
+                "请先关掉大程序/重启创作空间，或改用 192 档重试。"))
 
         # ★ 2026-12-06（本机）：建模前先把**出图模型彻底卸掉再回收**。
         #   实测：连续出几张图后进程私有内存涨到 8.5 GB，提交内存只剩 3 GB，

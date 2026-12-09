@@ -14,6 +14,22 @@ def test_white_background_survives_prompt_length_limit():
     assert result.endswith("isolated on a pure white background, evenly lit, shadowless lighting")
 
 
+def test_clip_budget_keeps_white_background_in_window():
+    """CLIP 77 token：长提示词不能把白底挤到窗口外（笔记本 #122）。"""
+    result = _clean_image_prompt("a detailed robot arm, " + "cylindrical link, " * 40)
+    words = result.split()
+    assert len(words) <= 60
+    white_at = len(result[:result.lower().find("pure white")].split())
+    assert 0 < white_at < 60
+
+
+def test_three_quarter_view_is_added_for_3d_reference():
+    result = _clean_image_prompt("a gear with six teeth")
+    assert result.startswith("three-quarter view from slightly above")
+    # 已经写了视角就不重复加
+    assert _clean_image_prompt("three-quarter view of a gear").count("three-quarter") == 1
+
+
 def test_cloud_generation_gets_same_white_background(monkeypatch):
     from backend.pipeline import Pipeline
     pipe = object.__new__(Pipeline)
