@@ -46,4 +46,15 @@ def test_vram_ledger_is_shared_file(tmp_path, monkeypatch):
     assert json.loads(state.read_text(encoding="utf-8"))["leases"]["image"]["model"] == "sd15"
     assert vram.next_evict(6.0) == "chat"
     vram.release("chat")
-    assert vram.snapshot()["leases"] == {"image": {"gb": 3.0, "model": "sd15"}}
+    s2 = vram.snapshot()
+    assert s2["leases"]["image"]["model"] == "sd15" and "chat" not in s2["leases"]
+
+
+def test_stale_lease_is_ignored(tmp_path, monkeypatch):
+    state = tmp_path / "vram.json"
+    monkeypatch.setattr(vram, "STATE", state)
+    monkeypatch.setattr(vram, "budget_gb", lambda: 10.0)
+    state.write_text(json.dumps({"leases": {"image": {"gb": 6.0, "model": "old", "at": 0}}}),
+                     encoding="utf-8")
+    assert vram.snapshot()["leases"] == {}
+    assert vram.snapshot()["free_gb"] == 10.0

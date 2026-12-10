@@ -10,11 +10,14 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "runtime" / "xingshu-vram.json"
 EVICT_ORDER = ("chat", "image", "mesh")
+# 进程崩溃/测试中断留下的租约不能永久占着账本；超过 6 小时视为失效。
+LEASE_TTL_S = 6 * 3600
 
 
 def _total_gb() -> float:
@@ -62,6 +65,14 @@ def _write(data: dict) -> None:
 def snapshot() -> dict:
     data = _read()
     leases = data.get("leases") or {}
+    now = time.time()
+    stale = [k for k, v in leases.items()
+             if now - float(v.get("at") or 0) > LEASE_TTL_S]
+    if stale:
+        for k in stale:
+            leases.pop(k, None)
+        data["leases"] = leases
+        _write(data)
     used = round(sum(float(v.get("gb") or 0) for v in leases.values()), 2)
     total = budget_gb()
     return {"budget_gb": total, "used_gb": used,
@@ -74,7 +85,8 @@ def lease(kind: str, gb: float, model: str = "") -> dict:
     """登记占用；不负责真正加载/卸载。返回最新快照。"""
     data = _read()
     leases = data.setdefault("leases", {})
-    leases[kind] = {"gb": round(float(gb or 0), 2), "model": model or ""}
+    leases[kind] = {"gb": round(float(gb or 0), 2), "model": model or "",
+                    "at": round(time.time(), 3)}
     _write(data)
     return snapshot()
 
