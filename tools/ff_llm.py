@@ -96,16 +96,19 @@ def _pick_device() -> str:
     cli = _bin().with_name("llama-cli.exe")
     dev = ""
     try:
-        out = subprocess.run([str(cli), "--list-devices"], capture_output=True, text=True,
-                             timeout=60).stdout
+        out = subprocess.run([str(cli), "--list-devices"], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=60).stdout
         want = ("nvidia", "geforce", "rtx", "radeon", "arc")
         best = None
         for line in out.splitlines():
             s = line.strip()
             if ":" not in s:
                 continue
-            name = s.split(":", 1)[1].strip()
-            dev_id = s.split(":", 1)[0].strip()
+            dev_id, name = s.split(":", 1)[0].strip(), s.split(":", 1)[1].strip()
+            # 设备行形如 `CUDA0: Tesla ...` / `Vulkan1: NVIDIA ...`；
+            # 帮助文本里的 `Available devices:` 没有名字，必须跳过。
+            if not name or not (dev_id.upper().startswith(("CUDA", "VULKAN", "METAL", "ROCM"))):
+                continue
             if best is None:
                 best = (dev_id, name)
             if any(w in name.lower() for w in want):
@@ -205,7 +208,9 @@ def load(model_id: str = "", ctx: int = 4096) -> dict:
                 raise RuntimeError(f"llama-server 退出（code {proc.returncode}），见 logs/xingshu-server.log")
             if _alive():
                 _state.update(proc=proc, model=alias, started_at=time.time(),
-                              last_used=time.time())
+                              last_used=time.time(),
+                              requests=0, stream_requests=0,
+                              completion_tokens=0, prompt_tokens=0, last_ttft_ms=0)
                 return {"ok": True, "model": alias, "port": _llama_port}
             time.sleep(0.3)
         proc.terminate()
@@ -258,6 +263,11 @@ def _prepare(payload: dict) -> dict:
     kw.setdefault("enable_thinking", False)
     p["chat_template_kwargs"] = kw
     p.setdefault("temperature", 0.3)
+    if p.get("stream"):
+        # 让 llama.cpp 在最后一帧带 usage，否则 /metrics 的 token 数永远是 0。
+        opt = dict(p.get("stream_options") or {})
+        opt.setdefault("include_usage", True)
+        p["stream_options"] = opt
     return p
 
 
@@ -293,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
                 "stream_requests": _state["stream_requests"],
                 "completion_tokens": ct, "prompt_tokens": pt,
                 "last_ttft_ms": _state["last_ttft_ms"],
-                "tok_per_s": round(ct / up, 1) if up > 2 else 0,
+                "tok_per_s": round(ct / up, 1) if up > 0.5 else 0,
                 "engine": "llama.cpp", "ngl": _gpu_ngl(),
             })
         return self._json({"error": "not found"}, 404)

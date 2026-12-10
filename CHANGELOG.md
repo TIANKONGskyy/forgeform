@@ -2,6 +2,23 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.29 — 星枢引擎安装 + 2B 实测修复
+
+- `tools/install_llama_gpu.ps1`：自动选 CUDA（NVIDIA）/Vulkan；CUDA 用 `cuda-12.4` 资产；
+  GitHub 直连失败时依次走 `gh-proxy.com` / `ghfast.top`；curl 加 `--ssl-no-revoke`；
+  脚本改纯英文，避免 PowerShell 5.1 按 GBK 读 UTF-8 中文导致 ParserError。
+- `tools/ff_llm.py`：
+  - `_pick_device` 只认 `CUDA*/Vulkan*/Metal*/ROCm*` 设备行，跳过帮助文本
+    `Available devices:`；V100 实测正确选 `CUDA0`（之前把帮助文本当设备名，`--device` 直接报错）。
+  - 流式请求补 `stream_options.include_usage`，`/metrics` 的 `completion_tokens` 不再恒为 0。
+  - `/load` 重置计数器，`tok_per_s` 不再被空闲时间稀释。
+- 本机实测（V100 32G / qwen3.5-2b-q4_K_M.gguf）：
+  - 首次冷启 `/load` 39.3 s（CUDA 初始化 + 磁盘冷读），之后 unload→load 2.1–2.7 s；
+  - 首问 0.1–0.2 s；warm 53 token / 0.28 s（约 190 tok/s），28 token / 0.16 s；
+  - 流式 TTFT 0.08 s，126 字 / 0.37 s；
+  - `/unload` 0.22 s，显存 2793→1075 MiB（释放约 1.7 GB）。
+- 引擎和 gguf 不进安装包：`runtime/llama-cuda` 约 377 MB、`models/llm/*.gguf` 1.19 GB。
+
 ## v4.6.28 — 合并星枢 39 文件补丁（rebase 到 4.6.27）
 
 笔记本补丁包 `forgeform-patch-20261210.zip` 已到信箱并合入。不是整文件覆盖，是按
