@@ -114,15 +114,18 @@ def push(token: str) -> dict:
     return {"ok": ok, "output": out[-600:]}
 
 
-def make_release(token: str) -> dict:
-    """在 Gitee 建 Release 并上传本地打包的 zip。"""
+def make_release(token: str, asset_path: str = "") -> dict:
+    """在 Gitee 建 Release 并上传本地 zip。"""
     ver = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     tag = f"v{ver}"
-    zips = sorted(ROOT.glob("*.zip"))
-    if not zips:
-        print(f"  ✗ 仓库根目录没有 zip；先打一个包")
+    if asset_path:
+        asset = Path(asset_path)
+    else:
+        zips = sorted(ROOT.glob("*.zip"))
+        asset = zips[0] if zips else None
+    if not asset or not asset.is_file():
+        print("  ✗ 没找到 zip；用 --asset 指定发布包")
         return {"ok": False, "error": "没有 zip"}
-    asset = zips[0]
     print(f"  Release {tag}，附件 {asset.name}（{asset.stat().st_size / 1024 / 1024:.2f} MB）")
     created = _req("POST", f"/repos/{OWNER}/{REPO}/releases", token, {
         "tag_name": tag, "target_commitish": "main", "name": f"铸想 ForgeForm {tag}",
@@ -136,8 +139,27 @@ def make_release(token: str) -> dict:
         created = got
     rid = created.get("id")
     print(f"  release id={rid}")
-    # 附件上传要用 multipart，这里给出手动路径（Gitee 的 API 上传比较挑）
-    print("  → 附件请手动上传到 Gitee Release 页面（API 上传对 Content-Type 要求较严）")
+
+    # Gitee 附件上传是 multipart；requests 比手写 boundary 稳。
+    try:
+        import requests
+        with asset.open("rb") as fh:
+            r = requests.post(
+                f"{API}/repos/{OWNER}/{REPO}/releases/{rid}/attach_files",
+                params={"access_token": token},
+                files={"file": (asset.name, fh, "application/zip")},
+                timeout=180,
+            )
+        if r.status_code in (200, 201):
+            info = r.json() if r.content else {}
+            print(f"  ✓ 附件已上传：{info.get('browser_download_url') or asset.name}")
+            return {"ok": True, "release_id": rid, "tag": tag,
+                    "asset": info.get("browser_download_url") or asset.name}
+        print(f"  ! 附件上传返回 HTTP {r.status_code}：{r.text[:200]}")
+        print("  → 请手动把 zip 拖到 Gitee Release 页面")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"  ! 附件上传失败：{type(e).__name__}: {e}")
+        print("  → 请手动把 zip 拖到 Gitee Release 页面")
     return {"ok": True, "release_id": rid, "tag": tag}
 
 
@@ -147,6 +169,7 @@ def main() -> int:
     ap.add_argument("--create", action="store_true", help="首次：建仓库")
     ap.add_argument("--push", action="store_true", help="只推送代码")
     ap.add_argument("--release", action="store_true", help="再建一个 Release")
+    ap.add_argument("--asset", default="", help="Release 附件 zip（默认仓库根目录第一个 zip）")
     args = ap.parse_args()
 
     token = _token(args)
@@ -161,7 +184,7 @@ def main() -> int:
     result["push"] = push(token)
 
     if args.release:
-        result["release"] = make_release(token)
+        result["release"] = make_release(token, args.asset)
 
     print("\n" + "=" * 60)
     print(f"仓库地址: https://gitee.com/{OWNER}/{REPO}")
