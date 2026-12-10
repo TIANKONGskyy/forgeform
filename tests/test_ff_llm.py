@@ -12,6 +12,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -30,6 +32,16 @@ def test_models_are_scanned_from_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "MODELS_DIR", tmp_path)
     ids = [m["id"] for m in mod.models()]
     assert ids == ["a", "b"], ids
+
+
+def test_unknown_model_is_rejected(tmp_path, monkeypatch):
+    """显式指定不存在的模型必须报错，不能偷偷加载第一个（实测 /load 返回 200 的 bug）。"""
+    mod = _load_ff_llm()
+    (tmp_path / "only.gguf").write_bytes(b"x")
+    monkeypatch.setattr(mod, "MODELS_DIR", tmp_path)
+    assert mod._model_path("only").name == "only.gguf"
+    with pytest.raises(RuntimeError, match="模型不存在"):
+        mod._model_path("missing")
 
 
 def test_prepare_turns_thinking_off_by_default():

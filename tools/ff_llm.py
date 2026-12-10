@@ -133,11 +133,12 @@ def models() -> list[dict]:
 
 
 def _model_path(model_id: str) -> Path:
-    for m in models():
-        if m["id"] == model_id:
-            return Path(m["path"])
-    # 没指定/不存在：用第一个（只有一个模型时最省事）
     allm = models()
+    if model_id:
+        for m in allm:
+            if m["id"] == model_id:
+                return Path(m["path"])
+        raise RuntimeError(f"模型不存在：{model_id!r}（models/llm 下没有同名 .gguf）")
     if not allm:
         raise RuntimeError(f"models/llm 下没有 .gguf（{MODELS_DIR}）")
     return Path(allm[0]["path"])
