@@ -3,6 +3,8 @@ import json
 import time
 import shutil
 import hashlib
+import functools
+import threading
 import requests
 import re
 from pathlib import Path
@@ -14,6 +16,27 @@ from .env import normalize_config_paths
 from .prompt_enhancer import enhance_local as llm_enhance, split_sections, is_ollama_running
 
 logger = get_logger("pipeline")
+
+_RELEASE_TIMERS: dict = {}
+
+
+def _auto_release(kind: str, delay: float = 8.0):
+    """任务返回后延迟几秒释放本进程的图片/3D 模型（星枢“不用即卸”）。"""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(self, *args, **kwargs):
+            old = _RELEASE_TIMERS.pop(kind, None)
+            if old:
+                old.cancel()
+            try:
+                return fn(self, *args, **kwargs)
+            finally:
+                timer = threading.Timer(delay, self._release_owned, args=(kind,))
+                timer.daemon = True
+                _RELEASE_TIMERS[kind] = timer
+                timer.start()
+        return wrapper
+    return deco
 
 
 _VRAM_GB_CACHE: dict = {"v": None}
@@ -549,6 +572,21 @@ class Pipeline:
                     error=f"云端出图失败: {type(exc).__name__}: {exc}"))
         return outs
 
+    def _release_owned(self, kind: str) -> None:
+        """只释放本 Pipeline 自己拥有的图片/3D 模型，不碰共享服务。"""
+        try:
+            bk = getattr(self, "comfy", None)
+            direct = getattr(bk, "_direct", None) or bk
+            fn = getattr(direct, "release_image_models" if kind == "image"
+                         else "release_3d_models", None)
+            if callable(fn):
+                fn()
+            from .xingshu import vram
+            vram.release(kind)
+        except Exception:
+            pass
+
+    @_auto_release("image")
     def generate_images(self, prompt: str, count: int = 1,
                        model_key: str = "flux", quality_name: str = "标准",
                        resolution: str = "1024×1024", seed: int = -1,
@@ -1604,6 +1642,7 @@ class Pipeline:
         except Exception as e:
             return StageResult(False, error=f"多视图建模异常: {type(e).__name__}: {e}")
 
+    @_auto_release("mesh")
     def generate_3d(self, model_key: str = "hunyuan3d", quality_name: str = "标准",
                     image_path: str = None, _fallback_tried: bool = False,
                     max_facenum: int = 0, octree_override: int = 0,

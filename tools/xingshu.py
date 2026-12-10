@@ -20,6 +20,13 @@ def main(argv=None) -> int:
     p_tier = sub.add_parser("tier", help="按显存给出档位")
     p_tier.add_argument("--vram", type=float, default=0)
     p_tier.add_argument("--all", action="store_true")
+    sub.add_parser("models", help="列出单个模型")
+    p_dl = sub.add_parser("download", help="下载单个模型")
+    p_dl.add_argument("kind", choices=("llm", "image", "3d"))
+    p_dl.add_argument("key")
+    p_del = sub.add_parser("delete", help="删除单个模型")
+    p_del.add_argument("kind", choices=("llm", "image", "3d"))
+    p_del.add_argument("key")
     sub.add_parser("vram", help="显存档本")
     ns = ap.parse_args(argv)
 
@@ -34,7 +41,21 @@ def main(argv=None) -> int:
             t = tier_for(v)
             print(f"{v} GB → {t['name']}：语言 {t['llm']} · 图片 {t['image']} · 建模 {t['mesh']}")
             print(f"          预算：{t['llm_gb']} / {t['image_gb']} / {t['mesh_gb']} GB")
-    else:
+    elif ns.cmd == "models":
+        from backend import model_manager as mm
+        for r in mm.list_models():
+            print(f"{'✓' if r['installed'] else '·'} {r['kind']}/{r['key']}  "
+                  f"{r['name']}  {r['size_gb']:.1f} GB")
+    elif ns.cmd == "download":
+        from backend import model_manager as mm
+        r = mm.download_model(ns.kind, ns.key)
+        print("完成" if r.get("ok") else "失败：" + (r.get("tail") or "")[-200:])
+    elif ns.cmd == "delete":
+        from backend import model_manager as mm
+        r = mm.delete(ns.kind, ns.key)
+        print(f"已删除，释放 {r.get('freed_gb')} GB" if r.get("ok")
+              else "删除失败：" + str(r.get("error")))
+    elif ns.cmd == "vram":
         from backend.xingshu.vram import snapshot
         print(json.dumps(snapshot(), ensure_ascii=False, indent=2))
     return 0

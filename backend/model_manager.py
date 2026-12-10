@@ -41,7 +41,29 @@ _PATHS = {
 }
 
 # These suites install a known model and may also install shared dependencies.
-_DOWNLOAD_SUITES = {("image", "z_image"): "image", ("3d", "hunyuan_mini"): "direct"}
+_DOWNLOAD_SUITES = {("llm", "qwen3.5-2b-q4_K_M"): "xingshu",
+                    ("image", "z_image"): "image", ("3d", "hunyuan_mini"): "direct"}
+
+
+def download_model(kind: str, key: str) -> dict:
+    """单模型下载：LLM 走星枢，图/形走 bootstrap 套件。"""
+    import subprocess
+    import sys
+    if kind == "llm":
+        if key != "qwen3.5-2b-q4_K_M":
+            raise ValueError(f"llm/{key} 暂无独立下载源；当前只支持 qwen3.5-2b-q4_K_M")
+        p = subprocess.run([sys.executable, str(ROOT / "tools" / "fetch_xingshu.py"),
+                            "--model-only", "--no-verify"],
+                           capture_output=True, text=True, errors="replace",
+                           encoding="utf-8", timeout=3600)
+        return {"ok": p.returncode == 0, "suite": "xingshu",
+                "tail": (p.stdout or "")[-800:]}
+    suite = download_suite(kind, key)
+    p = subprocess.run([sys.executable, str(ROOT / "tools" / "bootstrap_models.py"),
+                        "--only", suite], capture_output=True, text=True,
+                       errors="replace", encoding="utf-8", timeout=7200)
+    return {"ok": p.returncode == 0, "suite": suite,
+            "tail": (p.stdout or "")[-800:]}
 
 
 def download_suite(kind: str, key: str) -> str:
@@ -106,6 +128,9 @@ def _comfy_root(cfg: dict) -> Path:
 
 def _weight_files(cfg: dict, kind: str, key: str) -> list[Path]:
     """这个模型自己占的权重文件。"""
+    if kind == "llm":
+        p = ROOT / "models" / "llm" / f"{key}.gguf"
+        return [p] if p.is_file() else [q for q in (p, Path(str(p) + ".part")) if q.is_file()]
     out: list[Path] = []
     comfy = _comfy_root(cfg)
     slot0 = ((cfg.get("models") or {}).get(kind) or {}).get(key) or {}
@@ -162,7 +187,17 @@ def list_models() -> list[dict]:
     from .model_info import display_name
     cfg = _cfg()
     rows: list[dict] = []
-    for kind in ("image", "3d"):
+    for kind in ("llm", "image", "3d"):
+        if kind == "llm":
+            for p in sorted((ROOT / "models" / "llm").glob("*.gguf")):
+                key = p.stem
+                rows.append({
+                    "key": key, "kind": "llm", "name": key, "backend": "星枢/llama.cpp",
+                    "installed": True, "incomplete": False,
+                    "size_gb": round(p.stat().st_size / 1024 ** 3, 2),
+                    "paths": [str(p)], "active": (self_active("llm") == key),
+                })
+            continue
         for key, slot in ((cfg.get("models") or {}).get(kind) or {}).items():
             if not isinstance(slot, dict):
                 continue
@@ -185,6 +220,8 @@ def list_models() -> list[dict]:
 
 def active(kind: str) -> str:
     cfg = _cfg()
+    if kind == "llm":
+        return str(((cfg.get("agent") or {}).get("openai_model")) or "")
     stage = ((cfg.get("stages") or {}).get(kind) or {}).get("default_model")
     return str(stage or (((cfg.get("models") or {}).get("active") or {}).get(kind)) or "")
 
@@ -201,6 +238,16 @@ def switch(kind: str, key: str) -> dict:
     if kind == '3d' and str(key).lower().startswith('trellis'):
         raise RuntimeError('TRELLIS 运行时尚未接入，暂不能设为默认模型')
     cfg = _cfg()
+    if kind == "llm":
+        p = ROOT / "models" / "llm" / f"{key}.gguf"
+        if not p.is_file():
+            raise KeyError(f"没有这个模型：llm/{key}")
+        agent = cfg.setdefault("agent", {})
+        agent.update({"enabled": True, "provider": "openai",
+                      "openai_url": agent.get("openai_url") or "http://127.0.0.1:8090/v1",
+                      "openai_model": key})
+        _save(cfg)
+        return {"ok": True, "kind": "llm", "key": key}
     if not isinstance((((cfg.get("models") or {}).get(kind)) or {}).get(key), dict):
         raise KeyError(f"没有这个模型：{kind}/{key}")
     good, partial = _complete_files(_weight_files(cfg, kind, key))
@@ -230,7 +277,7 @@ def delete(kind: str, key: str) -> dict:
     # A checkpoint may be referenced by several model entries. Refuse deletion
     # if any other entry resolves to the same file or an overlapping directory.
     resolved = [p.resolve() for p in files]
-    for other_kind in ("image", "3d"):
+    for other_kind in ("llm", "image", "3d"):
         for other_key in ((cfg.get("models") or {}).get(other_kind) or {}):
             if (other_kind, other_key) == (kind, key):
                 continue
@@ -251,23 +298,30 @@ def delete(kind: str, key: str) -> dict:
             return {"ok": False, "error": f"删不掉 {p.name}: {e}", "removed": removed}
     # 切到别的可用模型，避免 active 指向已删的
     if active(kind) == key:
-        models = cfg.setdefault("models", {})
-        remaining = [k for k in ((cfg.get("models") or {}).get(kind) or {})
-                     if k != key and _complete_files(_weight_files(cfg, kind, k))[0]
-                     and not _complete_files(_weight_files(cfg, kind, k))[1]]
-        if remaining:
-            models.setdefault("active", {})[kind] = remaining[0]
-            cfg.setdefault("stages", {}).setdefault(kind, {})["default_model"] = remaining[0]
+        if kind == "llm":
+            (cfg.setdefault("agent", {})).pop("openai_model", None)
+            _save(cfg)
         else:
-            (models.get("active") or {}).pop(kind, None)
-            ((cfg.get("stages") or {}).get(kind) or {}).pop("default_model", None)
-        _save(cfg)
+            models = cfg.setdefault("models", {})
+            remaining = [k for k in ((cfg.get("models") or {}).get(kind) or {})
+                         if k != key and _complete_files(_weight_files(cfg, kind, k))[0]
+                         and not _complete_files(_weight_files(cfg, kind, k))[1]]
+            if remaining:
+                models.setdefault("active", {})[kind] = remaining[0]
+                cfg.setdefault("stages", {}).setdefault(kind, {})["default_model"] = remaining[0]
+            else:
+                (models.get("active") or {}).pop(kind, None)
+                ((cfg.get("stages") or {}).get(kind) or {}).pop("default_model", None)
+            _save(cfg)
     return {"ok": True, "freed_gb": round(freed, 2), "removed": removed}
 
 
 def usable(kind: str) -> str:
     """第一个权重真的就位的模型键；没有就返回空串。"""
     cfg = _cfg()
+    if kind == "llm":
+        key = active("llm")
+        return key if (ROOT / "models" / "llm" / f"{key}.gguf").is_file() else ""
     keys = list((((cfg.get("models") or {}).get(kind)) or {}))
     preferred = str(((cfg.get("stages") or {}).get(kind) or {}).get("default_model")
                     or (((cfg.get("models") or {}).get("active") or {}).get(kind)) or "")

@@ -101,6 +101,15 @@ def do_download(choice: str, progress=None) -> str:
         kind, key = parse_choice(choice)
     except Exception as e:
         return f"✗ {e}"
+    if kind == "llm":
+        if progress:
+            progress(0, desc=f"下载星枢 {key}（1.19 GB，不装 Ollama）…")
+        try:
+            r = mm.download_model(kind, key)
+        except Exception as e:
+            return f"✗ 下载失败：{e}"
+        return ("✓ 星枢模型下载完成" if r.get("ok")
+                else f"✗ 下载失败：{(r.get('tail') or '')[-160:]}")
     try:
         suite = mm.download_suite(kind, key)
     except ValueError as e:

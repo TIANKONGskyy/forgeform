@@ -112,7 +112,15 @@ def run_downloads(p, yes: bool) -> bool:
             print("跳过下载。")
             return False
     for d in p.downloads:
-        # 按 kind 分派：LLM 走 ollama pull，框架走提示，模型走自带下载器
+        # 按 kind 分派：星枢 LLM 走 fetch_xingshu，旧 Ollama 项保留兼容
+        if d.kind == "llm" and d.plugin_id == "xingshu":
+            print(f"\n$ python tools/fetch_xingshu.py --model-only  # {d.repo}")
+            rc = subprocess.call([sys.executable, str(ROOT / "tools" / "fetch_xingshu.py"),
+                                  "--model-only", "--no-verify"])
+            if rc != 0:
+                print(f"  星枢模型下载失败（exit {rc}）。可以重跑续传。")
+                return False
+            continue
         if d.kind == "llm":
             exe = shutil.which("ollama")
             if not exe:
@@ -127,6 +135,14 @@ def run_downloads(p, yes: bool) -> bool:
                 return False
             continue
 
+        if d.kind == "framework" and d.plugin_id == "xingshu":
+            print("\n$ powershell -File tools/install_llama_gpu.ps1")
+            rc = subprocess.call(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                  "-File", str(ROOT / "tools" / "install_llama_gpu.ps1")])
+            if rc != 0:
+                print("  星枢引擎安装失败；可重跑 tools/install_llama_gpu.ps1。")
+                return False
+            continue
         if d.kind == "framework":
             print(f"\n  需要手动装（{d.size_gb:.1f} GB）：{d.repo}")
             print(f"    {d.note}")

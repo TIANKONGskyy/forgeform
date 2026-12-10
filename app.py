@@ -1651,14 +1651,9 @@ def register_model_manager(sa) -> None:
         import sys
         kind, key = str(payload.get("kind")), str(payload.get("key"))
         try:
-            suite = mm.download_suite(kind, key)
+            return mm.download_model(kind, key)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        proc = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "tools" / "bootstrap_models.py"),
-                               "--only", suite], capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=7200)
-        return {"ok": proc.returncode == 0, "suite": suite,
-                "tail": (proc.stdout or "")[-800:]}
 
 
 def register_model_library(sa) -> None:

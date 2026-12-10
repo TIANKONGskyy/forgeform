@@ -30,9 +30,9 @@ import urllib.request
 from pathlib import Path
 
 #: 队列空多久之后释放（分钟）。可用 config.json 的 comfyui_idle.free_after_minutes 覆盖。
-DEFAULT_IDLE_MINUTES = 10
+DEFAULT_IDLE_MINUTES = 1
 #: 轮询间隔（秒）。60 秒足够 —— 释放早晚一分钟没有实际差别，没必要打得勤。
-POLL_SECONDS = 60
+POLL_SECONDS = 15
 
 _thread: threading.Thread | None = None
 _lock = threading.Lock()

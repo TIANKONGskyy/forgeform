@@ -57,7 +57,7 @@ _state = {
     "last_ttft_ms": 0,
 }
 _lock = threading.RLock()
-_idle_sec = 300.0
+_idle_sec = 15.0
 _llama_port = 8091
 
 
@@ -422,7 +422,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="铸想本地对话推理服务（llama.cpp 内核）")
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--llama-port", type=int, default=8091)
-    ap.add_argument("--idle", type=float, default=300, help="空闲多少秒卸载模型（0=不卸）")
+    ap.add_argument("--idle", type=float, default=15, help="空闲多少秒卸载模型（0=不卸，默认 15 秒）")
     args = ap.parse_args(argv)
     _llama_port = args.llama_port
     _idle_sec = args.idle

@@ -2,6 +2,21 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.34 — 不用即卸 + 单模型管理
+
+- 卸载策略：
+  - 星枢语言模型默认空闲 **15 秒**卸载（原 300 秒）；
+  - ComfyUI 空闲 **1 分钟**释放显存（原 10 分钟），轮询 15 秒；
+  - 铸想直连出图/建模任务返回后 **8 秒**自动释放本进程模型（图片→`release_image_models`，
+    3D→`release_3d_models`），不再等下一次任务。
+- 模型管理扩展到语言模型：
+  - `backend/model_manager` 的 `list_models/download/delete/switch/usable` 支持 `llm`；
+  - UI「模型管理」下拉包含 `llm/qwen3.5-2b-q4_K_M`，可单独下载/删除/设为默认；
+  - `/api/models/download` 与 `/api/models/{kind}/{key}` 支持单模型；
+  - 新增 `python tools/xingshu.py models|download|delete`。
+- 默认推荐仍包含整套：`auto_setup`/Starter 计划会带星枢引擎 + 2B + 图片 + 建模。
+- `tools/setup.py` 的 LLM 分支也改走 `fetch_xingshu`，不再要求 Ollama。
+
 ## v4.6.33 — 星枢运行时：统一能力 / 模型目录 / 显存档本
 
 - 新增 `backend/xingshu/`：
