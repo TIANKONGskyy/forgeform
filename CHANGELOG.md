@@ -2,6 +2,19 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.35 — 卸载检查：先结束星枢内核再删目录
+
+- 发现：`uninstall_finisher.py` 只结束 python/powershell/cmd，**没结束 `llama-server.exe`**；
+  星枢模型加载时该进程占着 `runtime/llama-cuda`，卸载会删不净或留下 8091 孤儿。
+- 修复：kill 列表加入 `llama-server.exe` / `llama-cli.exe`（仍只匹配命令行含安装目录的进程，
+  不碰外部共享服务）；新增回归断言。
+- 安装侧检查结论：
+  - `tools/setup.py` 的 LLM 分支已改 `fetch_xingshu`（4.6.34）；
+  - `boot/install.ps1` 仍只装代码/依赖，首次启动后还需跑 `python tools\fetch_xingshu.py`
+    或 `auto_setup`（这是当前最大的安装缺口）；
+  - 默认 Starter 已包含星枢引擎 + 2B + 图片 + 建模，不再下载 Ollama。
+- 卸载侧其余：外部 ComfyUI / hy3dgen 目录不删（设计如此）；包级卸载 4.6.34 实测 `UNINSTALL_PACKAGE_OK`。
+
 ## v4.6.34 — 不用即卸 + 单模型管理
 
 - 卸载策略：

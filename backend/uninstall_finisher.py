@@ -35,7 +35,7 @@ for ($i = 0; $i -lt 6 -and $walk -gt 0; $i++) {
     } catch { break }
 }
 
-Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='pythonw.exe' or Name='powershell.exe' or Name='cmd.exe'" |
+Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='pythonw.exe' or Name='powershell.exe' or Name='cmd.exe' or Name='llama-server.exe' or Name='llama-cli.exe'" |
   Where-Object {
       $_.ProcessId -and
       ($exclude -notcontains [int]$_.ProcessId) -and

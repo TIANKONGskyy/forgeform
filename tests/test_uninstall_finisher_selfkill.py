@@ -57,3 +57,4 @@ def test_finisher_ps_kill_excludes_self_and_parent():
     src = FINISHER.read_text(encoding="utf-8")
     assert "FF_PARENT" in src, "kill 脚本必须知道父进程 PID，否则会自杀"
     assert "uninstall_finisher" in src, "必须排除收尾脚本自身这条命令"
+    assert "llama-server.exe" in src, "必须结束星枢内核，否则 runtime 目录被占用、卸载删不净"
