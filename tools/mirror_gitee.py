@@ -36,7 +36,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OWNER = "TIANKONGskyy"
+OWNER = "zyktspace"
 REPO = "forgeform"
 API = "https://gitee.com/api/v5"
 
@@ -94,22 +94,19 @@ def ensure_repo(token: str) -> dict:
 
 
 def push(token: str) -> dict:
-    remote = f"https://{OWNER}:{token}@gitee.com/{OWNER}/{REPO}.git"
-    subs = [
-        (["git", "remote", "add", "gitee", remote], True),
-        (["git", "remote", "set-url", "gitee", remote], True),
-    ]
-    for cmd, _ in subs:
-        r = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, errors="replace")
-        if r.returncode == 0:
-            break
+    """推 main + tags；token 只用于本次命令，不写进 .git/config。"""
+    import base64
+    remote = f"https://gitee.com/{OWNER}/{REPO}.git"
+    auth = base64.b64encode(f"{OWNER}:{token}".encode()).decode()
     print("  git push gitee main --tags …")
-    r = subprocess.run(["git", "push", "gitee", "main", "--tags", "--force"],
+    r = subprocess.run(["git", "-c", f"http.extraheader=Authorization: Basic {auth}",
+                        "push", remote, "main", "--tags", "--force"],
                        cwd=str(ROOT), capture_output=True, text=True, errors="replace", timeout=600)
     out = (r.stdout or "") + (r.stderr or "")
     ok = r.returncode == 0
     print(f"  {'✓ 推送成功' if ok else '✗ 推送失败'}")
     if not ok:
+        # 错误里可能带 URL，但不应带 token；只显示尾部
         print("   " + out[-400:])
     return {"ok": ok, "output": out[-600:]}
 
