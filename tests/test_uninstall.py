@@ -89,6 +89,27 @@ class TestPurgeRemovesEverything:
             name = ".venv" if gone == ".venue" else gone
             assert not (root / name).exists(), f"{name} 没被删掉"
 
+    def test_temp_leftover_does_not_abort_the_whole_purge(self, sandbox, monkeypatch):
+        """%TEMP% 里残留 uninstall 脚本时，purge 不能一行都不删就报错。
+
+        实测（2026-12-08）：上一次卸载/更新留下的 `forgeform-uninstall-<pid>.py`
+        还在 %TEMP%，purge 开头那句统一的 `_check_delete()` 会因为它"在安装目录之外"
+        抛 ValueError → 整个 purge 在删任何东西之前就失败 → 用户看到"卸载完成"，
+        而 .venv / models / 输出全都在。
+        """
+        root, outside = sandbox
+        tmp = root.parent / "FakeTemp"
+        tmp.mkdir()
+        leftover = tmp / "forgeform-uninstall-1234.py"
+        leftover.write_text("# leftover", encoding="utf-8")
+        monkeypatch.setattr(studio_mod.tempfile, "gettempdir", lambda: str(tmp))
+        st = studio_mod.Studio(root=str(root))
+        st.purge("all")
+        assert not (root / ".venv").exists(), "purge 被临时脚本中断了"
+        assert not (root / "models").exists()
+        assert not leftover.exists(), "白名单内的临时脚本应当被清掉"
+        assert outside.is_dir()
+
     def test_external_dir_untouched(self, sandbox):
         """用户指定的外部模型目录绝不能被碰。"""
         root, outside = sandbox

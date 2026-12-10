@@ -117,9 +117,14 @@ def build_sidebar(state: dict) -> str:
             _llm_name = _agent.get("model") or (_llm.get("remote") or {}).get("model")
         elif _agent.get("provider") == "strata":
             _llm_name = _agent.get("strata_model")
+        elif _agent.get("provider") == "openai":
+            # 星枢（自建 llama.cpp 服务）：侧栏要显示真实模型名，不是"未配置"
+            _llm_name = _agent.get("openai_model") or "星枢"
         else:
             _llm_name = _agent.get("model") or _llm.get("default_model")
         _cl = {"name": _llm_name or "未配置", "backend": _agent.get("provider") or "未配置"}
+        _llm_head = ("对话 · 星枢 XingShu" if _agent.get("provider") == "openai"
+                     else "对话 · LLM")
 
         def _row(label, val):
             if not val:
@@ -145,7 +150,7 @@ def build_sidebar(state: dict) -> str:
             + _row("框架", _mi.get("backend", ""))
             + _row("耗时", _mi.get("timing", ""))
             + _row("许可", _mi.get("license", ""))
-            + '<div class="mi-head" style="margin-top:10px">对话 · LLM</div>'
+            + '<div class="mi-head" style="margin-top:10px">' + _escape(_llm_head) + '</div>'
             + _row("厂商", _cl.get("vendor", ""))
             + _row("模型", _cl.get("family", "") or _cl.get("name", ""))
             + _row("架构", _cl.get("arch", ""))

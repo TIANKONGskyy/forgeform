@@ -710,7 +710,7 @@ class TestPromptEnhanceAndPreview(unittest.TestCase):
         m._append_conversation = lambda *a, **k: None
         m._do_generate_images = lambda st: {"project": st, "reply": "", "images": []}
         m._apply_param_values = lambda st, a: None
-        m._record_requirement = lambda *a, **k: None
+        m._record_requirement = lambda *a, **k: []
         m._execute_plan({"understanding": ["x"], "reply": "r",
                          "actions": [{"name": "new_conversation", "args": {}},
                                      {"name": "set_requirement", "args": {"text": "一个新花瓶"}}]},
@@ -1318,6 +1318,16 @@ class TestTunedServiceWiring(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(patch('backend.gpu_state.is_generating',return_value=False))
+        # ★ 2026-12-09：产品默认关闭「自动建模」（用户：必须手动点）。
+        #   本类测的是**开启时**的布防/到期/取消逻辑，所以测试里显式打开，
+        #   跑完恢复原文件，不污染用户的 config.json。
+        import json as _json
+        cfg_path = ROOT / "config.json"
+        _orig = cfg_path.read_text(encoding="utf-8")
+        _data = _json.loads(_orig)
+        _data.setdefault("autopilot", {})["enabled"] = True
+        cfg_path.write_text(_json.dumps(_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.addCleanup(lambda: cfg_path.write_text(_orig, encoding="utf-8"))
 
     def _checker(self):
         import backend.startup as SU

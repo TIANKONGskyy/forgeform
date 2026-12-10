@@ -2,6 +2,29 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.28 — 合并星枢 39 文件补丁（rebase 到 4.6.27）
+
+笔记本补丁包 `forgeform-patch-20261210.zip` 已到信箱并合入。不是整文件覆盖，是按
+4.6.22 基线 diff 后 rebase 到 4.6.27，保留 4.6.23–27 已有的修复：
+
+- 新增 `tools/ff_llm.py`（星枢服务：llama.cpp OpenAI 兼容、`/load`、`/unload`、`/metrics`）、
+  `install_llama_gpu.ps1`、启动脚本、`backend/reference_qc.py`。
+- `provider=openai` 默认；无引擎/gguf 自动回退 Ollama；星枢可自己拉起。
+- 对话需求兜底：短名词也记需求；模型改写丢主体时回退原文。
+- CLIP 预算重写：白底/光照固定在窗口内；3/4 视角；3D 提交内存闸（<7→256、<5.5→192、<4.2 拒绝）。
+- 3D `max_3d_octree` 192→384；VRAM 档 <8 GB→384、8–12 GB→512。
+- 卸载三处：finisher 先复制、收尾进程 cwd 在临时目录、`%TEMP%` 脚本跳过外部路径校验。
+- UI：侧栏「对话 · 星枢 XingShu」、图标、按钮 GPU 忙提示。
+
+引擎和 gguf 不进安装包：新装无 `runtime/llama*` 或 `models/llm/*.gguf` 时，
+星枢不可用会回退 Ollama，不会转圈。
+
+### 测试
+
+- 全量 pytest：**1151 passed / 5 skipped / 41 subtests**
+- `tools/verify.py --fast`：**152/152**
+- `app.build()`：通过
+
 ## v4.6.27 — 推理服务更名：紫枢 → 星枢
 
 本地推理服务（代码代号 `ff-llm`）中文名从 **紫枢** 改为 **星枢**：

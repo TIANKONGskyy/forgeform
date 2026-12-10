@@ -124,6 +124,59 @@ def _enhance_detail(img: Image.Image, clip_limit: float = 2.2,
     return result
 
 
+def _fade_mirror(img: Image.Image, min_ncc: float = 0.85) -> tuple[Image.Image, dict | None]:
+    """把"地面镜面倒影"软擦掉（2026-12-09）。
+
+    为什么需要：出图侧即使写了 white background，SD 仍常画一块反光地面；
+    2mini 会把倒影当成实体。实测潜艇那张：镜像轴 y=259／NCC 0.918，
+    重建出来机身下面多一个和机身一样长的大圆盘，trim/pose 都判不出来
+    （圆盘三角形只占 1.1%，低于"底部尖峰"阈值）。
+
+    做法：在 alpha 里找一条水平对称轴（下半段 ≈ 上半段的镜像），
+    沿轴做**渐隐**（不是硬裁 —— 硬裁会留一条直边，模型会把直边重建成方形底板）。
+    """
+    if img.mode != "RGBA":
+        return img, None
+    alpha = np.asarray(img.getchannel("A"), dtype=np.uint8)
+    ys, xs = np.where(alpha > 16)
+    if len(ys) < 200:
+        return img, None
+    top, bot = int(ys.min()), int(ys.max())
+    h = bot - top + 1
+    if h < 80 or h > alpha.shape[0] * 0.98:
+        return img, None
+    gray = np.asarray(img.convert("L"), dtype=np.float32) / 255.0
+    mask = alpha > 128
+    # 主判据：**轮廓宽度**的上下对称（倒影的剪影几乎是主体的镜像）。
+    # 实测潜艇那张：宽度 NCC 0.987 命中的正是水线；亮度 NCC 只有 0.53
+    # （倒影被压暗了），所以亮度不能当主判据。
+    width = mask.sum(axis=1).astype(np.float32)
+    best, best_y = 0.0, None
+    for y in range(top + int(h * 0.35), top + int(h * 0.90)):
+        k = min(y - top, bot - y, int(h * 0.25))
+        if k < 15:
+            continue
+        p = width[y - k:y][::-1]
+        q = width[y:y + k]
+        p = p - p.mean(); q = q - q.mean()
+        denom = (np.linalg.norm(p) * np.linalg.norm(q)) or 1e-6
+        ncc = float(p @ q) / denom
+        if ncc > best:
+            best, best_y = ncc, y
+    if best_y is None or best < min_ncc:
+        return img, {"ncc": round(best, 3), "axis": None}
+    band = max(6, int(h * 0.08))
+    ramp = np.ones(alpha.shape[0], dtype=np.float32)
+    ramp[best_y:] = 0.0
+    y0 = max(0, best_y - band)
+    ramp[y0:best_y] = np.linspace(1.0, 0.0, best_y - y0, endpoint=False, dtype=np.float32)
+    new_alpha = (alpha.astype(np.float32) * ramp[:, None]).astype(np.uint8)
+    out = img.copy()
+    out.putalpha(Image.fromarray(new_alpha))
+    return out, {"ncc": round(best, 3), "axis": int(best_y),
+                 "removed_rows": int((ramp < 0.5).sum())}
+
+
 def prepare(img_path: str, out_path: str | None = None, size: int = 1024,
             do_remove_bg: bool = True, do_sharpen: bool = True,
             do_enhance: bool = True, clean_fragments: bool = False,
@@ -165,11 +218,18 @@ def prepare(img_path: str, out_path: str | None = None, size: int = 1024,
                 img.putalpha(Image.fromarray(np.where(remove, 0, alpha).astype(np.uint8)))
                 steps.append("清除孤立小碎片")
 
+    # ★ 2026-12-09：去背景之后、紧裁之前，把地面镜面倒影软擦掉。
+    #   放在 rembg 之后是因为这时才有可信的 alpha；放在紧裁之前是因为
+    #   倒影会把 bbox 拉到图片下半部分，裁出来的主体偏小。
+    faded, _mirror = _fade_mirror(img)
+    if _mirror and _mirror.get("axis") is not None:
+        img = faded
+        steps.append(f"擦除地面倒影（镜像轴 y={_mirror['axis']}，NCC {_mirror['ncc']}）")
+
     cropped = _tight_crop(img)
     if cropped.size != img.size:
         img = cropped
         steps.append(f"紧裁 {before[0]}×{before[1]} → {img.width}×{img.height}")
-
     if img.size != (size, size):
         img = _square(img, size)
         steps.append(f"补方+缩放到 {size}²")

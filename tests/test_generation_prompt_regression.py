@@ -7,7 +7,7 @@ def test_framing_survives_long_prompt_and_white_background():
     assert 'centered composition' in result
     assert 'entire subject visible' in result
     assert len(result) <= 900
-    assert result.endswith(describer._BG_SUFFIX)
+    assert result.endswith(describer._BG_SUFFIX) or result.endswith(describer._SHORT_BG_SUFFIX)
 
 
 def test_custom_negative_preserves_builtin_defect_guard():

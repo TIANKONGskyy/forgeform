@@ -120,6 +120,21 @@ _CMD_VERBS = ("出", "生成", "建模", "打印", "导出", "开始", "重新",
               "好了", "可以了", "下一个")
 _CMD_MAX_LEN = 14
 _REQ_PHASES = ("empty", "confirm", "refining", "selecting")
+# 产出型动作：模型有时不先记需求、直接安排出图/建模，执行层会以
+# "用户没明确要生成"把这一步挡回去（见 conversation._execute_plan）。
+# 这种回合也要先把需求记下来，否则回复说"需求已记录"、状态里却是空的。
+_GEN_HINTS = ("生成图片", "出图", "生图", "画一张", "生成一张", "改图", "修改图片",
+              "建模", "生成模型", "开始建", "做3D", "3D建模", "生成3D")
+_GEN_ACTIONS = {"generate_image", "generate_3d", "modify_image", "enhance_image"}
+_GREETINGS = {"你好", "您好", "hi", "hello", "嗨", "在吗", "在不在", "谢谢", "多谢",
+              "好的", "好", "嗯", "ok", "okay", "收到", "辛苦了", "早上好", "晚上好"}
+# 2-5 个字的短句里，「随便/都行/算了」这类不是需求，记进 state 只会污染提示词
+_SHORT_NOISE = ("随便", "都行", "你定", "你看着办", "看着办", "不知道", "不确定",
+                "算了", "不用", "没事", "再见", "等等", "等下")
+
+
+def _is_greeting(text: str) -> bool:
+    return (text or "").strip().lower().rstrip("!！。.,，~～ ") in _GREETINGS
 
 
 def looks_like_question(text: str) -> bool:
@@ -146,12 +161,24 @@ def guard_requirement_recorded(state: dict, user_text: str, actions: list) -> li
     if (state or {}).get("phase") not in _REQ_PHASES:
         return actions
     names = {a.get("name") for a in actions}
-    if names - {"answer"}:                       # 已经有别的动作了，说明它记了或动了
-        return actions
     text = (user_text or "").strip()
-    if len(text) < 6 or looks_like_question(text) or looks_like_command(text):
+    # 2026-12-08：以前只要模型给了别的动作就完全不管，于是
+    #   「魔法书」→ 模型直接排 generate_3d（没记需求）→ 执行层以"用户没明确要生成"
+    #   把建模挡回去 → 状态还是空的，用户看到"只聊天、不出图"。
+    # 现在：只排了产出型动作、而用户这句话里根本没有"生成/建模"字样时，也要补记需求。
+    only_generate = bool(names) and names <= ({"answer"} | _GEN_ACTIONS)
+    asks_generate = any(h in text for h in _GEN_HINTS)
+    if names - {"answer"} and not (only_generate and not asks_generate):
         return actions
-    print(f"[agent] 兜底记录需求（模型只回了话没记）: {text[:30]!r}")
+    if "set_requirement" in names:               # 模型自己记了，别重复
+        return actions
+    # 长度下限从 6 放宽到 2：用户常用**一个名词**当需求（"魔法书""猫咪""笔筒"），
+    # 这些短句原先被直接跳过，等于把用户的话丢了。
+    if len(text) < 2 or looks_like_question(text) or looks_like_command(text) or _is_greeting(text):
+        return actions
+    if len(text) <= 5 and any(w in text for w in _SHORT_NOISE):
+        return actions
+    print(f"[agent] 兜底记录需求（模型没记）: {text[:30]!r}")
     return [{"name": "set_requirement", "args": {"text": text}}] + list(actions)
 
 
@@ -349,6 +376,14 @@ def provider_available() -> bool:
     prov = _provider()
     if prov in ("off", "none"):
         return False
+    # provider=openai：引擎和 gguf 在位就算可用 —— 服务没起也能自己拉起（_ensure_ff_llm），
+    # 不能因为"8090 暂时没人听"就说"本机没有可用的对话模型"（那句话会让人以为要重装）。
+    if str(_agent_cfg().get("provider") or "").lower() == "openai":
+        try:
+            from . import describer as _d
+            return _d.openai_available()
+        except Exception:
+            return False
     if prov == "remote":
         try:
             from . import describer
@@ -377,7 +412,12 @@ def provider_available() -> bool:
     if prov == "strata":
         try:
             import urllib.request as _u
-            url = (_agent_cfg().get("strata_url") or "").rstrip("/")
+            from . import describer as _d
+            if str(_agent_cfg().get("provider") or "").lower() == "openai":
+                # provider=openai 走的是 ff-llm，探活地址在 openai_url 而不是 strata_url
+                url = _d._strata_cfg()[0]
+            else:
+                url = (_agent_cfg().get("strata_url") or "").rstrip("/")
             if not url:
                 return False
             with _u.urlopen(url + "/models", timeout=3) as r:
@@ -766,8 +806,30 @@ def _agent_cfg() -> dict:
         return {}
 
 
+_FALLBACK_LOGGED = False
+
+
 def _provider() -> str:
-    return _agent_cfg().get("provider", "ollama")
+    p = str(_agent_cfg().get("provider", "ollama") or "ollama").lower()
+    # ★ 2026-12-09：provider=openai 指的是铸想自己的 ff-llm（内核 llama.cpp），
+    #   它和 Strata 走的是**同一套 OpenAI 兼容链路** —— 这里统一映射成 strata，
+    #   探活/预热/调用/流式都不用再写一遍分支。
+    if p != "openai":
+        return p
+    # ★ 2026-12-10：openai 已是默认。新装机器上引擎/gguf 可能还没就位（或被杀软删了），
+    #   这时不能死等 → 回退 Ollama，保证"装上就能说话"，只提示一次。
+    try:
+        from . import describer
+        if describer.openai_available():
+            return "strata"
+    except Exception as e:            # noqa: BLE001
+        print(f"[agent] 检查星枢可用性失败（按回退处理）: {e!r}")
+    global _FALLBACK_LOGGED
+    if not _FALLBACK_LOGGED:
+        _FALLBACK_LOGGED = True
+        print("[agent] provider=openai 但本机没有 llama.cpp 引擎或 models/llm/*.gguf "
+              "→ 本次回退 Ollama", flush=True)
+    return "ollama"
 
 
 def tuned_url() -> str:

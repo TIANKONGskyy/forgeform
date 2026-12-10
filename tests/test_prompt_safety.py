@@ -267,3 +267,52 @@ class TestUnknownCharacterSpecRule(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestClipBudget(unittest.TestCase):
+    """2026-12-10 星枢实测抓到的回归：压 CLIP 预算时把白底指令砍掉了。
+
+    现场：手机支架那条提示词 472 字符（69 词），压完 282 字符（48 词），
+    里面**没有 "pure white background"** —— 因为旧实现只保"最后 2 段"，
+    而背景句后面还有 "evenly lit, shadowless lighting" 两句，背景正好被切掉。
+    Clip 77 token 是硬上限，但"白底"是整条 3D 链路的必要指令（丢了就会长出水/地板）。
+    """
+
+    def setUp(self):
+        import backend.describer as d
+        self.f = d.fit_clip_budget
+
+    LONG = (
+        "a single realistic 3d reference image of a mobile phone stand, centered composition, "
+        "entire subject visible, generous margins around the subject, clearly defined structural ribs, "
+        "flat base, stable geometry, featuring a metallic silver stand with a curved base and a vertical arm, "
+        "holding a black smartphone in a vertical orientation, visible screw holes and hinge mechanism, "
+        "clearly readable silhouette, isolated on a pure white background, evenly lit, shadowless lighting"
+    )
+
+    def test_白底与光照必须留着(self):
+        out = self.f(self.LONG)
+        self.assertIn("pure white background", out)
+        self.assertIn("shadowless lighting", out)
+        self.assertLessEqual(len(out.split()), 46, out)
+
+    def test_主体与关键属性都不能丢(self):
+        out = self.f(self.LONG)
+        self.assertIn("mobile phone stand", out)
+        # 属性句（拿着手机）比构图样板句重要，不能被挤掉
+        self.assertIn("holding a black smartphone", out)
+        # 样板句应当被丢掉
+        self.assertNotIn("centered composition", out)
+        self.assertNotIn("entire subject visible", out)
+
+    def test_模板前缀不占预算(self):
+        out = self.f("a single realistic 3d reference image of a wall clock")
+        self.assertEqual(out, "a wall clock")
+        self.assertEqual(self.f("a single 3d printed gear"), "3d printed gear")
+
+    def test_没有背景句时退回保头保尾(self):
+        p = ("a single toy robot, centered composition, red body, blue arms, "
+             "large head, small feet, glowing eyes, metallic texture, glossy finish")
+        out = self.f(p, max_words=12)
+        self.assertTrue(out.startswith("toy robot"), out)
+        self.assertGreaterEqual(len(out.split(",")), 3, out)

@@ -13,6 +13,27 @@ from backend import project_manager as pm
 from .pure import ring_html
 
 
+def _busy_note(action: str) -> str:
+    """显卡正被别的重活占着时，给一句人话，而不是让用户等到深处报错。
+
+    2026-12-09 现场：出图 5 秒后自动建模已经开跑（autopilot），用户又手动点「生成建模」，
+    报的是 `3D 建模失败：显卡正被「mesh」占用，请等待当前任务结束` —— 看上去就是"建模用不了"。
+    实际上模型正在生成，等十几秒就好。这里在入口先挡住，并把"为什么"说清楚。
+    """
+    try:
+        from backend import gpu_guard
+        st = gpu_guard.status()
+    except Exception:
+        return ""
+    kind = st.get("holder")
+    if not kind:
+        return ""
+    label = {"mesh": "3D 建模", "image": "出图", "multiview": "多视图",
+             "paint": "贴图", "rig": "绑骨骼", "motion": "动作"}.get(kind, kind)
+    return (f"显卡正在跑「{label}」（已 {st.get('busy_s', 0):.0f} 秒），"
+            f"等它出结果再点「{action}」。刚出图后会自动建模一次，那几秒点「生成建模」也会被挡。")
+
+
 def on_btn_refine(state: dict, D):
     """继续细化要求（2026-09-25 修：同步函数 → generator，否则 Gradio 不响应）"""
     if state is None:
@@ -28,6 +49,10 @@ def on_btn_generate(state: dict, D):
     """
     if not (state or {}).get("base_prompt") and not (state or {}).get("user_prompt"):
         yield state, *D._update_ui_with_note(state or {}, "请先在对话中描述想要生成的图片。")
+        return
+    _busy = _busy_note("生成图片")
+    if _busy:
+        yield state, *D._update_ui_with_note(state or {}, _busy)
         return
     import backend.timings as T
     state["phase"] = "generating"
@@ -67,6 +92,10 @@ def on_btn_model(state: dict, D):
                 f"上面有 {len(cands)} 张候选图，**先点一张**要用的，再点「生成建模」。")
             return
         yield state, *D._update_ui_with_note(state or {}, "请先生成图片或添加参考图，再开始建模。")
+        return
+    _busy = _busy_note("生成建模")
+    if _busy:
+        yield state, *D._update_ui_with_note(state or {}, _busy)
         return
     # 用户自己按了建模 → 撤掉「自动继续」布防，否则心跳到点会再跑一次（双跑 = 白烧 GPU）
     D.conv.cancel_autopilot(state, "用户手动点了生成建模")

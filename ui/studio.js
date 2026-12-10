@@ -19,6 +19,7 @@ function page(id){
   if(id==='models'){catalog();refreshDelModel();if(typeof refreshKeys==='function')refreshKeys();}
   if(id==='overview'){hwStart();}else{hwStop();}
   if(id==='assets'){syncAssetsFrame();}
+  if(id==='create'){autoEnterCreate();}
 }
 document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>page(b.dataset.page)));
 // 深链接挪到文件末尾再执行。
@@ -78,11 +79,25 @@ function syncAssetsFrame(){
   const source=$('workspace'), target=$('assets-frame'), empty=$('assets-empty');
   if(!source || !target || !source.dataset.appBase){if(empty)empty.hidden=false;return;}
   const theme=document.body.classList.contains('light')?'light':'dark';
-  const url=source.dataset.appBase+'/?__theme='+theme+'&__view=assets';
+  const url=source.dataset.appBase+'/?__theme='+theme+'&__view=assets&__embed=1';
   if(target.dataset.appBase!==source.dataset.appBase){target.src=url;target.dataset.appBase=source.dataset.appBase;}
   target.hidden=false;empty.hidden=true;
 }
 let workspaceProbing = false;
+let autoEnterTried = false;
+// ★ 2026-12-09：点「创作空间」就等于要用它 —— 不再先弹一个"打开创作空间"的按钮。
+//   环境没装好时不动（那种情况该去「安装与环境」），装好了就自动起本地服务。
+async function autoEnterCreate(){
+  if (autoEnterTried || launchPending) return;
+  autoEnterTried = true;
+  try{
+    const s = await api('status');
+    if (s.ready) return;
+    if (!s.runtime_ready) return;
+    launchPending = true;
+    await action('launch',{});
+  }catch(_e){ launchPending = false; }
+}
 async function syncWorkspace(s) {
   const frame = $('workspace'), empty = $('create-empty'), wrap = $('ws-wrap');
   if (!frame || !empty || !wrap) return;
@@ -105,7 +120,7 @@ async function syncWorkspace(s) {
     const config = await response.json();
     if (!Array.isArray(config.components) || !Array.isArray(config.dependencies)) return;
     const theme = document.body.classList.contains('light') ? 'light' : 'dark';
-    const url = base + '/?__theme=' + theme;
+    const url = base + '/?__theme=' + theme + '&__embed=1';
     frame.dataset.appBase = base;
     if (!$('assets').hidden) syncAssetsFrame();
     if (window.__wsWait) window.__wsWait(url);

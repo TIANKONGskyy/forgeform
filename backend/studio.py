@@ -1923,6 +1923,19 @@ class Studio:
         data = data or {}
         stop_ollama = bool(data.get('remove_ollama_models'))
         self._stop_app_for_update()
+        # ★★ 2026-12-08：收尾脚本必须在**删任何东西之前**复制到安装目录之外。★★
+        #   原来先 rmtree 再复制 backend/uninstall_finisher.py —— 那时脚本已经没了，
+        #   收尾进程根本起不来，被占用的 .venv / 日志 / runtime/installation-lock.log
+        #   就永久留在这台机器上（用户看到"卸载完成，文件还在"）。
+        runner = None
+        try:
+            import tempfile
+            _fin = self.root / 'backend' / 'uninstall_finisher.py'
+            if _fin.is_file():
+                runner = Path(tempfile.gettempdir()) / f'forgeform-uninstall-{os.getpid()}.py'
+                shutil.copyfile(str(_fin), str(runner))
+        except OSError as exc:
+            self.log('卸载收尾脚本复制失败：' + str(exc))
         report = []
         try:
             res = self.purge('all')
@@ -1989,24 +2002,13 @@ class Studio:
                 self.log(f'停止 Ollama 服务失败（可能本来就没在跑）：{exc}')
         root_path = Path(str(self.root)).resolve()
         self.log(f'卸载完成：{report}')
-        # ★★ 2026-12-09：先把收尾脚本复制到安装目录之外，再删目录。★★
-        #   原来顺序反了：先 rmtree 把 backend/uninstall_finisher.py 一起删掉，
-        #   后面再去复制就永远找不到 → 被占用的文件没有收尾进程，残留到重启。
-        finisher = self.root / 'backend' / 'uninstall_finisher.py'
-        runner = None
-        try:
-            import tempfile
-            if finisher.is_file():
-                runner = Path(tempfile.gettempdir()) / f'forgeform-uninstall-{os.getpid()}.py'
-                shutil.copyfile(str(finisher), str(runner))
-        except OSError as exc:
-            self.log('卸载收尾脚本复制失败：' + str(exc))
         # 最后删安装目录本身（当前进程在该目录内，先尝试删，剩下的交给一个延迟任务）
         try:
             shutil.rmtree(root_path, ignore_errors=True)
         except OSError as exc:
             self.log('删安装目录时有文件被占用：' + str(exc))
         # 交给独立的收尾进程：等我们退出后，再把安装目录彻底删掉。
+        # （脚本已在函数开头复制到 %TEMP%；这里只负责启动。）
         if runner and runner.is_file():
             try:
                 flags = 0
@@ -2015,6 +2017,9 @@ class Studio:
                              | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
                 subprocess.Popen([sys.executable, str(runner), str(root_path), str(os.getpid())],
                                  close_fds=True, creationflags=flags,
+                                 # ★ cwd 必须在安装目录之外：收尾进程若以"正在被删的目录"
+                                 #   为当前目录，Windows 不允许删除它，目录只会剩个空壳。
+                                 cwd=str(Path(tempfile.gettempdir())),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.log('卸载收尾已安排：将先结束所有铸想进程，再删 ' + str(root_path))
             except OSError as exc:
@@ -2024,6 +2029,10 @@ class Studio:
         #   config.json.bak*、.secrets、注册表条目，以及被占用的 install_dir）。
         #   现在逐项复查，把真正没删掉的列出来，并且**不再谎报成功**。
         leftovers = self._uninstall_leftovers(root_path)
+        # 安装目录本身此刻必然还在（进程就在里面跑），由刚排好的收尾任务删，
+        # 不算"没卸载干净"，否则每次成功的卸载都会报一条假残留。
+        if leftovers and runner and runner.is_file() and leftovers == [str(root_path)]:
+            leftovers = []
         if leftovers:
             self.log('以下内容仍存在（可能被占用或需要管理员权限）：'
                      + '；'.join(leftovers[:12]))
@@ -2084,14 +2093,14 @@ class Studio:
             raise ValueError('未知清理范围')
         selected = {'all': None, 'runtime': {'venv'}, 'models': {'models'}, 'outputs': {'outputs', 'logs', 'temp', 'projects'}}[scope]
         for item in self.purge_plan()['items']:
+            # ★ 2026-12-08：%TEMP% 里的收尾脚本不能过 _check_delete —— 它在安装目录之外，
+            #   `_check_delete` 会抛「拒绝删除外部目录」，而这一句在**删任何东西之前**，
+            #   于是整个 purge 一行没删就失败：用户看到"卸载完成"，.venv / models 全在。
+            #   这些名字已在 `_temp_leftovers()` 里按白名单匹配过，跳过校验是安全的。
+            if item['key'] == 'temp_leftover':
+                continue
             if selected is None or item['key'] in selected:
-                p_ = Path(item['path'])
-                # 只校验安装目录内的路径；%TEMP% 收尾脚本、%LOCALAPPDATA%\ForgeForm
-                # 本来就在 root 外，由 uninstall_full 单独处理。以前这里一律
-                # _check_delete，临时目录里只要有一个残留脚本就抛 ValueError，
-                # 整个 purge 提前中断 —— 一键卸载看起来"没删"。
-                if self._safe_local(p_):
-                    self._check_delete(p_)
+                self._check_delete(Path(item['path']))
         removed = []
         if scope in ('all', 'runtime'):
             for key in ('.venv', '.desktop-venv', 'runtime'):

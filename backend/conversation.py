@@ -280,6 +280,14 @@ def _auto_style_phrases(text: str) -> list[str]:
 _NUM_UNIT_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:mm|cm|毫米|厘米|°|度|%)", re.I)
 
 
+def _cand_label(idx: int) -> str:
+    """候选图编号：0→A、1→B…；超过 26 张就直接用数字（别让 'ABC'[3] 抛 IndexError）。"""
+    i = int(idx)
+    if 0 <= i < 26:
+        return chr(ord('A') + i)
+    return str(i + 1)
+
+
 def _numbers_preserved(user_text: str, rewritten: str) -> bool:
     """用户原文里的「数字+单位」是否都原样出现在模型改写后的文本里。
 
@@ -291,6 +299,32 @@ def _numbers_preserved(user_text: str, rewritten: str) -> bool:
 
     need = _norm(user_text)
     return need.issubset(_norm(rewritten)) if need else True
+
+
+# 需求里这些字属于"动作/客套/量词"，不承载"要做什么东西"，比对主体时忽略
+_REQ_FILLER = set("生成做一个建模型图片要帮我的了个请把它给能可以想设计打印3d　 ，。！？、,.：:；;"
+                  "现在开始重新再来一下这个那个")
+
+
+def _requirement_keeps_subject(user_text: str, rewritten: str) -> bool:
+    """模型改写后的需求，还看得出用户说的**东西**吗？
+
+    2026-12-09 实测（真机）：用户输入「潜水艇」，模型给的 set_requirement 文本是
+    「生成一个 3D 模型」—— 主体整个没了。于是出图提示词变成
+    “realistic 3d character model”，画出来一个白色人台，3D 也就跟着是个人台。
+    用户看到的就是"文字输入没用 / 生图乱画 / 建模不对"。
+
+    判据：把两边去掉动作词、标点后取字符集，用户原话里至少一半的字要还在。
+    同义扩写（"我要一个蓝色手机支架" → "蓝色手机支架"）能过；
+    换成另一件事（"潜水艇" → "生成一个 3D 模型"）过不了，直接回退用户原文。
+    """
+    u = {ch for ch in (user_text or "").lower() if ch not in _REQ_FILLER and not ch.isspace()}
+    m = {ch for ch in (rewritten or "").lower() if ch not in _REQ_FILLER and not ch.isspace()}
+    if not u:
+        return True
+    if not m:
+        return False
+    return len(u & m) >= max(1, len(u) // 2)
 
 
 def _merge_requirement(base: str, extra: str) -> str:
@@ -626,6 +660,56 @@ class ConversationManager:
             yield ev
         yield {"result": self._execute_plan(plan, text) if plan else None}
 
+    def _record_requirement(self, st: dict, text: str, txt: str | None = None) -> list[str]:
+        """把用户这句话记进工作流需求：新需求覆盖，补充细节则追加。
+
+        2026-12-08 从 `_execute_plan` 的 set_requirement 分支抽出来。原因：
+        小模型经常**跳过记录需求、直接排 generate_image / generate_3d**，
+        而执行层会因为"用户没明确说要生成"把生成挡回去 —— 那一轮回复写着
+        「需求已记录」，状态里却还是空的（phase=empty、base_prompt 没有）。
+        用户接着点「生成图片」，自然什么也出不来，观感就是"只聊天、不出图"。
+        现在被挡回的生成动作也会先调这里，保证"说过的需求一定落进状态"。
+        """
+        txt = (txt or text or '').strip()
+        # ★ 2026-10-19：模型改写需求时**不许动用户给的数字**。
+        #   实测 qwen3.8 把「壁厚3mm，高100mm」写成「壁厚100mm，高100mm」，
+        #   后面出图和 3D 全按 100mm 壁厚走。数字是硬约束，以用户原文为准。
+        if text and txt != text and not _numbers_preserved(text, txt):
+            print(f"[DSH] 需求数字被模型改写，回退用户原文: {txt!r} → {text!r}", flush=True)
+            txt = text
+        if _is_requirement_followup(st):
+            # 同上：补充/修改也不许模型改用户数字（实测有 3mm→100mm 的前科）
+            if text and txt != text and not _numbers_preserved(text, txt):
+                print(f"[DSH] 补充需求数字被改写，回退用户原文: {txt!r} → {text!r}", flush=True)
+                txt = text
+            changes = _apply_refinement(st, txt)
+            st.setdefault("req_notes", []).append(txt)
+            return ["已更新：" + "；".join(changes)] if changes else []
+        # ★ 2026-12-09：新需求里"东西"不能被模型换掉（实机：「潜水艇」→「生成一个 3D 模型」）。
+        #   但用户这句话本身就是命令（"出图"/"重新生成"）时，模型给的说法更有信息量，保留它的。
+        if text and txt != text and not _requirement_keeps_subject(text, txt):
+            if agent.looks_like_command(text):
+                print(f"[DSH] 用户这句是命令，需求文本保留模型的写法: {text!r} → {txt!r}", flush=True)
+            else:
+                print(f"[DSH] 模型把需求主体丢了，回退用户原文: {txt!r} → {text!r}", flush=True)
+                txt = text
+        resolved = ic.resolve_entity(txt)
+        st["base_prompt"] = resolved
+        st["refinements"] = []
+        st["req_notes"] = [resolved]
+        st["user_prompt"] = resolved
+        st["understood"] = resolved
+        size_mm = _extract_size_mm(resolved) or 120
+        st["auto_params"] = {
+            "style": _auto_style(resolved), "size_mm": size_mm,
+            "color": _extract_color_explicit(resolved) or "未指定（可后续补充）",
+            "model": _auto_model(resolved), "resolution": _HD_RES, "steps": "8步",
+        }
+        st["stl_size"] = size_mm
+        if st.get("phase") in (None, "empty"):
+            st["phase"] = "confirm"
+        return []
+
     def _execute_plan(self, pl: dict, text: str) -> dict:
         """按序执行计划里的动作，并把各步结果拼成一条回复。"""
         st = self.current_project
@@ -655,6 +739,8 @@ class ConversationManager:
         # 只认 set_requirement：纯咨询(answer)、问问题、改参数都不算，
         # 否则用户聊两句就烧一次 GPU。
         _want_auto_image = False
+        # 本轮是不是第一次把需求记进这个组（决定要不要提示"点生成图片"）
+        _recorded_new = False
 
         for act in pl["actions"]:
             name, a = act["name"], act["args"]
@@ -663,39 +749,10 @@ class ConversationManager:
             acting = True
 
             if name == "set_requirement":
-                txt = a.get("text") or text
-                # ★ 2026-10-19：模型改写需求时**不许动用户给的数字**。
-                #   实测 qwen3.8 把「壁厚3mm，高100mm」写成「壁厚100mm，高100mm」，
-                #   后面出图和 3D 全按 100mm 壁厚走。数字是硬约束，以用户原文为准。
-                if text and txt != text and not _numbers_preserved(text, txt):
-                    print(f"[DSH] 需求数字被模型改写，回退用户原文: {txt!r} → {text!r}", flush=True)
-                    txt = text
                 _want_auto_image = True          # 在描述要做的东西 → 待会儿自动出图
-                if _is_requirement_followup(st):
-                    # 同上：补充/修改也不许模型改用户数字（实测有 3mm→100mm 的前科）
-                    if text and txt != text and not _numbers_preserved(text, txt):
-                        print(f"[DSH] 补充需求数字被改写，回退用户原文: {txt!r} → {text!r}", flush=True)
-                        txt = text
-                    changes = _apply_refinement(st, txt)
-                    st.setdefault("req_notes", []).append(txt)
-                    if changes:
-                        reply_parts.append("已更新：" + "；".join(changes))
-                else:
-                    resolved = ic.resolve_entity(txt)
-                    st["base_prompt"] = resolved
-                    st["refinements"] = []
-                    st["req_notes"] = [resolved]
-                    st["user_prompt"] = resolved
-                    st["understood"] = resolved
-                    size_mm = _extract_size_mm(resolved) or 120
-                    st["auto_params"] = {
-                        "style": _auto_style(resolved), "size_mm": size_mm,
-                        "color": _extract_color_explicit(resolved) or "未指定（可后续补充）",
-                        "model": _auto_model(resolved), "resolution": _HD_RES, "steps": "8步",
-                    }
-                    st["stl_size"] = size_mm
-                    if st.get("phase") in (None, "empty"):
-                        st["phase"] = "confirm"
+                had_req = bool(st.get("base_prompt") or st.get("user_prompt"))
+                reply_parts.extend(self._record_requirement(st, text, a.get("text")))
+                _recorded_new = _recorded_new or (not had_req and bool(st.get("base_prompt")))
                 pm.save_project(st)
 
             elif name == "set_param":
@@ -715,6 +772,12 @@ class ConversationManager:
                 # 2026-10-21：需求对话结束后**不自动出图**，必须用户点按钮或明确说"生成图片"。
                 if not any(k in (text or "") for k in
                            ("生成图片", "出图", "生图", "画一张", "生成一张", "改图", "修改图片")):
+                    # 模型跳过记录、直接要出图 → 先把这句话记进需求，
+                    # 否则"需求已记录"是假的，用户点按钮也出不来东西。
+                    if not (st.get("base_prompt") or st.get("user_prompt")):
+                        reply_parts.extend(self._record_requirement(st, text))
+                        _recorded_new = _recorded_new or bool(st.get("base_prompt"))
+                        pm.save_project(st)
                     reply_parts.append("需求已记录。确认后点「🎨 生成图片」，或直接说「生成图片」。")
                     continue
                 last = self._do_generate_images(st)
@@ -743,6 +806,10 @@ class ConversationManager:
                 # 2026-10-21：只有用户明确说建模/点按钮才建模，需求对话不自动跑 3D。
                 if not any(k in (text or "") for k in
                            ("建模", "生成模型", "开始建", "做3D", "3D建模", "生成3D")):
+                    if not (st.get("base_prompt") or st.get("user_prompt")):
+                        reply_parts.extend(self._record_requirement(st, text))
+                        _recorded_new = _recorded_new or bool(st.get("base_prompt"))
+                        pm.save_project(st)
                     reply_parts.append("需求已记录。确认后点「🧊 生成建模」。")
                     continue
                 # 还没有图 → 先出图再建模（用户说"开始建模"时通常就是这个意思）
@@ -839,6 +906,11 @@ class ConversationManager:
         # 后置：执行器可能已把 state 换成新项目（建模完自动新建组）
         final_state = (last or {}).get("project") or st
         reply = "\n\n".join(p for p in reply_parts if p).strip()
+        # ★ 2026-12-08：这一轮刚把需求记下来、又没出图 → 明确告诉用户下一步点哪。
+        #   否则小模型的回复常常只是一句反问（"请问你要生成吗？"），用户以为它只会聊天。
+        if _recorded_new and not images and "需求已记录" not in reply:
+            _hint = "需求已记录。确认后点「🎨 生成图片」，或直接说「生成图片」。"
+            reply = f"{reply}\n\n{_hint}" if reply else _hint
         if not reply:
             reply = "好的。" if not acting else "已执行。"
         self._append_conversation(final_state, "user", text, reply, images=images)
@@ -1553,7 +1625,9 @@ class ConversationManager:
 
         # 多张候选时不布防自动建模 —— 用户要先挑一张，自动跑就等于替他做决定。
         # （原来无条件 arm_autopilot，5 秒后自动建模。）
+        _armed = False
         if n_cand_now == 1 and self.arm_autopilot(state, "图片已生成"):
+            _armed = True
             print(f"[DSH] 自动继续已布防：{self.autopilot_cfg()['delay_sec']:.0f}s 后若无修改需求"
                   f" → 自动用 {self.autopilot_cfg()['model']} 建模")
 
@@ -1596,6 +1670,12 @@ class ConversationManager:
                 "选好后点「🧊 生成建模」进入 3D，或点「🔧 修改图片」重新生成。")
         else:
             pick_line = "满意的话点「🧊 生成建模」进入 3D，或点「🔧 修改图片」重新生成。"
+            if _armed:
+                # ★ 2026-12-09：自动建模是"静默"布防的，用户看到图就直接点建模，
+                #   结果撞上已经开跑的自动建模，只看到"显卡正被「mesh」占用"——
+                #   观感就是"建模用不了"。提前把倒计时说出来。
+                pick_line += (f"\n\n⏱ {self.autopilot_cfg()['delay_sec']:.0f} 秒后会**自动开始建模**；"
+                              "想立刻开始就点「🧊 生成建模」，看到它已经在建模时就别点了。")
         reply = (
             f"🎨 **图片生成完毕！**\n\n"
             f"风格：{style} ｜ 颜色：{color_txt} ｜ 预计打印尺寸：{size_txt:g}mm\n"
@@ -1677,7 +1757,7 @@ class ConversationManager:
 
         style = state.get("auto_params", {}).get("style", "写实")
         reply = (
-            f"你选择了**图 {'ABC'[idx]}**（{style}风格）。\n\n"
+            f"你选择了**第 {idx + 1} 张**（图 {_cand_label(idx)}，{style}风格）。\n\n"
             "接下来：点「修改图片」调整这张图，或点「生成建模」直接进入 3D 建模。"
         )
 
@@ -1748,10 +1828,39 @@ class ConversationManager:
         if not selected_img or not Path(selected_img).exists():
             # 尝试用第一张候选图
             cands = state.get("candidates", [])
-            if cands:
-                selected_img = cands[0]
-            else:
-                return {"project": state, "reply": "没有选中图片，请先生成图片。", "images": []}
+            # ★ 2026-12-09：多张候选时**不许自动拿第一张**（用户的要求：出图后自己挑）。
+            #   原来这里静默取 cands[0]，UI 那个"先点一张"的闸就形同虚设 ——
+            #   agent 通道/外部 API 一样会替用户赌一张。
+            alive = [c for c in cands if c and Path(c).exists()]
+            if len(alive) > 1:
+                return {"project": state, "images": [],
+                        "reply": f"上面有 {len(alive)} 张候选图，**先点一张**要用的，"
+                                 "再点「🧊 生成建模」。"}
+            if not alive:
+                return {"project": state, "images": [],
+                        "reply": "没有可用的候选图（文件可能已被删除），"
+                                 "请点「🎨 生成图片」重新生成。"}
+            selected_img = alive[0]
+
+        # ★ 2026-12-09：建模前先给参考图做一次"体检"（用户：检测可以有，但不要自动重出图）。
+        #   实测教训：一张正交工程图（两条视图 + 画框 + 分栏线）被 2mini 整张建成了板；
+        #   灰底水面那张建出一根大鳍。这里只拦**硬伤**（边框/多主体），
+        #   水面倒影、背景不白只提示（预处理会软擦，仍可建）。
+        _qc_note = ""
+        try:
+            from .reference_qc import check_reference
+            _qc = check_reference(selected_img)
+            if _qc.get("severe"):
+                print("[DSH] 🔎 参考图体检不通过：" + "；".join(_qc["severe"]), flush=True)
+                return {"project": state, "images": [],
+                        "reply": "🔎 这张参考图不适合直接建模：" + "；".join(_qc["severe"])
+                                 + "。\n\n请点「🎨 生成图片」重出一张（单主体、纯白底、"
+                                   "不要画框/分栏/多视图），或上传一张干净的产品图再点「🧊 生成建模」。"}
+            if _qc.get("warnings"):
+                print("[DSH] 🔎 参考图体检：" + "；".join(_qc["warnings"]), flush=True)
+                _qc_note = "（参考图体检：" + "；".join(_qc["warnings"]) + "，仍按你的要求继续）\n\n"
+        except Exception as _e:
+            print(f"[DSH] 参考图体检跳过：{_e!r}", flush=True)
 
         # ★★ 2026-10-19 修「同一组被建模两次、最终没有 GLB」★★
         #
@@ -1897,6 +2006,7 @@ class ConversationManager:
                                "单图重建的体素分辨率限制，换更清晰的正视图通常比调档位有效。\n")
 
                 reply = (
+                    f"{_qc_note}"
                     f"🧊 **3D建模完成！**\n\n"
                     f"已用 **{td_key}** 从你选中的图片重建出 3D 模型"
                     f"（耗时 {_elapsed:.0f}s；本次输出为形状网格）。\n\n"
@@ -1953,10 +2063,11 @@ class ConversationManager:
                 _err = str(getattr(result, 'error', '') or '')
                 from .memory_guard import friendly_memory_hint as _mh
                 reply = _mh(_err) or ("3D 建模未返回有效结果：" + (_err or "请重试。"))
+                reply = _qc_note + reply
                 state["phase"] = "selecting"
         except Exception as e:
             from .memory_guard import friendly_memory_hint as _mh
-            reply = _mh(str(e)) or f"3D 建模失败：{e}"
+            reply = _qc_note + (_mh(str(e)) or f"3D 建模失败：{e}")
             state["phase"] = "selecting"
 
         pm.save_project(state)

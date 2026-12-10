@@ -186,6 +186,23 @@ THEME_JS = r"""() => {
     document.documentElement.style.colorScheme = theme;
   };
   setTheme(new URLSearchParams(location.search).get('__theme'));
+  // ★ 2026-12-09：并进铸想本体（用户："创作空间没有完整融入，里面有个独立的区域"）。
+  //   Studio 用 iframe 嵌入时带 __embed=1，这里把 Gradio 自己的外壳（页脚、
+  //   外层留白、最大宽度）去掉，只留创作区本身 —— 看起来就是一个应用，不是框里套框。
+  if (new URLSearchParams(location.search).get('__embed') === '1') {
+    document.body.dataset.ffEmbed = '1';
+    const embedCss = document.createElement('style');
+    embedCss.id = 'ff-embed-css';
+    embedCss.textContent = `
+      html, body { margin: 0 !important; padding: 0 !important; background: transparent !important; }
+      .gradio-container { max-width: none !important; width: 100% !important; padding: 0 !important; }
+      gradio-app > .gradio-container { padding-left: 0 !important; padding-right: 0 !important; }
+      footer { display: none !important; }
+      .contain { max-width: none !important; }
+      .main-wrap { max-width: none !important; }
+    `;
+    document.head.appendChild(embedCss);
+  }
   const assetView = new URLSearchParams(location.search).get('__view') === 'assets';
   document.body.dataset.ffView = assetView ? 'assets' : 'workspace';
   if (assetView) {

@@ -5,13 +5,15 @@
   },
   "agent": {
     "enabled": true,
-    "provider": "remote",
+    "provider": "openai",
     "tuned_url": "http://127.0.0.1:8082",
     "prompt_style": "compact",
     "strata_url": "http://127.0.0.1:8091/v1",
     "strata_model": "qwen3.8-flash-next-iq3_s",
-    "_doc": "provider: remote=OpenAI 兼容远程（models.llm.remote，推荐，不装本地模型）；ollama=本地 Ollama；strata=本地 Strata 服务；off=纯规则模式。没配 remote 会自动降级到规则模板，不会崩。",
-    "model": ""
+    "_doc": "provider: openai=铸想自建 ff-llm（内核 llama.cpp，模型放 models/llm/*.gguf，默认；本机没有引擎或 gguf 时自动回退 ollama）；remote=OpenAI 兼容远程（models.llm.remote）；ollama=本地 Ollama；strata=本地 Strata 服务；off=纯规则模式。没配 remote 会自动降级到规则模板，不会崩。",
+    "model": "",
+    "openai_url": "http://127.0.0.1:8090/v1",
+    "openai_model": "qwen3.5-2b-q4_k_m"
   },
   "app": {
     "name": "铸想 ForgeForm",
@@ -239,10 +241,10 @@
     "max_batch_size": 4
   },
   "autopilot": {
-    "enabled": true,
+    "enabled": false,
     "delay_sec": 5,
     "model": "hunyuan21",
-    "note": "图片就绪后 N 秒内用户没提修改需求 → 自动进入建模。默认 hunyuan21 + 快速档（octree 256=官方蓝图值，实测 160s）；手动点「生成建模」仍是标准档（512，细节多但可能十几分钟）。实测对比：multiview 反而更糊（仰躺+四肢成块）故不用；任何用户介入都会取消。",
+    "note": "2026-12-09 默认关闭自动建模：建模必须由用户手动点「生成建模」。",
     "quality": "快速"
   }
 }

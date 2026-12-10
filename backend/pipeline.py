@@ -44,34 +44,69 @@ def _vram_gb() -> float:
 
 
 def _octree_cap_by_vram(vram_gb: float) -> int | None:
-    """按显存给建模八叉树封顶（2026-12-06，数据来自笔记本 #87 实测）。
+    """按显存给建模八叉树封顶（2026-12-06 首版；2026-12-09 按实测上调）。
 
-    < 8 GB → 256；8–12 GB → 320；≥ 12 GB 不额外封顶。
+    实测（RTX 3060 Laptop 6 GB / hunyuan_mini / 同一张参考图，2026-12-09 扫档）：
+      192 →  37 s / 17.9 万面 / 峰值 3.73 GB / 水密
+      256 →  47 s / 32.5 万面 / 峰值 3.80 GB / 水密
+      384 → 175 s / 73.8 万面 / 峰值 4.32 GB / 有 8 个连通块、不水密
+      512 → 517 s / 125.3 万面 / 峰值 5.34 GB / 26 个连通块
+    显存占用几乎不随八叉树涨（3.7→5.3 GB），所以 <8 GB 完全可以跑 384；
+    512 也能跑（5.34 GB），但一张要 8 分半，只适合"终稿"手动选，不做默认。
+
+    分档：
+      < 8 GB → 384（默认"快速"仍是 256，用户选"标准"才到 384）
+      8–12 GB → 512
+      ≥ 12 GB → 不额外封顶（交给 config）
     拿不到显存（0）时返回 None，不擅自降档。
     """
     if vram_gb <= 0:
         return None
     if vram_gb < 8:
-        return 256
+        return 384
     if vram_gb < 12:
-        return 320
+        return 512
     return None
 
 
 def _commit_free_gb() -> float:
-    """当前可用提交内存（GB）；拿不到返回 0（不启用守卫）。"""
+    """本机还能提交多少内存（GB）。0 = 读不到。
+
+    ★ 2026-12-10 实测：15.8 GB 内存 + 4.3 GB 页面文件 → 提交上限只有 20 GB。
+      hunyuan 3D 要 7.6 GB，前面出图刚释放、系统还没回收干净时只剩 3.0 GB →
+      python311.dll 直接 0xc0000005（访问违例）崩掉，日志停在"3D 生成…"那行，
+      用户看到的是"建模没反应"。这不是模型问题，是**提交内存不够**。
+    """
     try:
-        from .memory_guard import _win_commit
-        info = _win_commit()
-        return float(info.available_gb) if info else 0.0
+        import ctypes
+
+        class _MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong),
+                        ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong),
+                        ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong),
+                        ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong),
+                        ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+        st = _MEMORYSTATUSEX()
+        st.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return 0.0
+        return st.ullAvailPageFile / 1024 ** 3
     except Exception:
         return 0.0
 
 
 def _octree_cap_by_commit(free_gb: float) -> int | None:
-    """按提交内存给八叉树封顶（笔记本 #122：出图后只剩 2.9–3.2 GB 时 3D 会 0xC0000005）。
+    """按"可用提交内存"给八叉树封顶 —— 防止 3D 直接把进程打崩。
 
-    < 7 GB → 256；< 5.5 GB → 192；< 4.2 GB 由调用方硬闸拒绝，不在这里返回 0。
+    实测参考：octree 384 的进程提交峰值约 7.6 GB，256 约 6.4 GB，192 约 5.6 GB。
+      可用 < 7.0 GB → 256
+      可用 < 5.5 GB → 192
+    拿不到数值（0）时返回 None，不擅自降档。
     """
     if free_gb <= 0:
         return None
@@ -98,10 +133,58 @@ def _limit_3d_octree(requested: int, config: dict) -> tuple[int, int | None]:
     by_commit = _octree_cap_by_commit(_commit_free_gb())
     if by_commit:
         caps.append(by_commit)
+        try:
+            print(f"[3d] 可用提交内存偏低 → 八叉树封顶 {by_commit}", flush=True)
+        except Exception:
+            pass
     if not caps:
         return requested, None
     effective = min(caps)
     return min(requested, effective), effective
+
+
+def _heal_fragments(path: str) -> dict:
+    """把 3D 产物的碎块并回主体并补洞（2026-12-09）。
+
+    为什么需要：384 octree 以上，hunyuan-2mini 会把细连接（舵面、螺旋桨、薄壁）
+    解析成独立壳体 —— 实测 384 出 8 块、512 出 26 块，`is_watertight` 变 False。
+    以前只有导 STL 时才修，用户看到的 GLB 和预览都是"零件散着"。
+
+    做法：保留面数 >= max(200, 最大块 1%) 的块 → 合并 → pymeshfix 补洞写回。
+    少于 1% 的当碎屑丢掉（和 `_drop_debris` 同一套判据）。
+    """
+    import trimesh
+    mesh = trimesh.load(path, force="mesh")
+    if len(mesh.faces) == 0:
+        return {"changed": False, "reason": "空网格"}
+    # 用**面邻接**算连通块，不用 mesh.split()：80 万面以上时 split 会递归爆栈
+    # （实测 RecursionError: maximum recursion depth exceeded）。
+    try:
+        import numpy as np
+        comps = trimesh.graph.connected_components(
+            mesh.face_adjacency, nodes=np.arange(len(mesh.faces)), min_len=1)
+    except Exception as exc:                        # noqa: BLE001
+        return {"changed": False, "reason": f"连通块计算失败: {exc!r}"}
+    if len(comps) <= 1 and mesh.is_watertight:
+        return {"changed": False, "components_in": len(comps), "watertight": True}
+    comps = sorted(comps, key=len, reverse=True)
+    keep = [c for c in comps if len(c) >= max(200, len(comps[0]) * 0.01)]
+    if not keep:                                    # 极小网格：至少保住最大的那块
+        keep = [comps[0]]
+    keep_faces = np.concatenate(keep) if len(keep) > 1 else keep[0]
+    merged = mesh.submesh([keep_faces], append=True)
+    faces_in = len(merged.faces)
+    try:
+        import pymeshfix
+        fixer = pymeshfix.MeshFix(merged.vertices, merged.faces)
+        fixer.repair()
+        healed = trimesh.Trimesh(vertices=fixer.points, faces=fixer.faces, process=False)
+    except Exception as exc:                        # noqa: BLE001
+        return {"changed": False, "reason": f"pymeshfix 失败: {exc!r}"}
+    healed.export(path)
+    return {"changed": True, "components_in": len(comps), "kept": len(keep),
+            "faces_in": faces_in, "faces_out": len(healed.faces),
+            "watertight": bool(healed.is_watertight)}
 
 
 def _limit_image_dimensions(width: int, height: int, config: dict) -> tuple[int, int]:
@@ -191,6 +274,19 @@ def _release_chat_gpu() -> None:
                 print("[pipeline] 未能确认 Ollama 模型已释放，请检查显存占用")
         except Exception as exc:
             print(f"[pipeline] 卸载 Ollama 模型失败（不影响生成）：{exc}")
+        return
+        return
+    if provider == "openai":
+        # 2026-12-09：ff-llm（llama.cpp 内核）—— 同步卸载，立刻还显存。
+        if gpu_state.is_chatting():
+            print("[pipeline] 对话还在回答，等它结束后再让出显存…")
+            if not gpu_state.wait_chat_idle(30):
+                raise RuntimeError("对话还在回答，请等这一轮结束后再点生成")
+        try:
+            if describer.openai_unload():
+                print("[pipeline] 已卸载本地对话模型（星枢 → llama.cpp），腾出显存给生成")
+        except Exception as exc:
+            print(f"[pipeline] 卸载本地对话模型失败（不影响生成）：{exc}")
         return
     if provider != "strata":
         return
@@ -553,7 +649,8 @@ class Pipeline:
         #   否则日志和实际不一致，下次排查又会被误导。
         # ══════════════════════════════════════════════════════════
         try:
-            from .describer import _ensure_clean_background, _strip_negations
+            from .describer import (_ensure_clean_background, ensure_view_clause,
+                                    fit_clip_budget, fit_negative_budget, _strip_negations)
             from .prompt_enhance import requests_multiple_subjects
             prompt = visual_reference_prompt(prompt)
             _before = prompt
@@ -568,6 +665,16 @@ class Pipeline:
                 prompt = _ensure_clean_background(prompt)
             if prompt != _bg_before:
                 print(f"[prompt] 🧼 补干净背景: +{len(prompt) - len(_bg_before)} 字符")
+            # ★ 2026-12-09：压进 CLIP 77 token。超长时 CLIP 从**尾部**截断，
+            #   而"纯白背景/无阴影"恰好写在尾部 → 模型拿不到白底要求。
+            # ★ 2026-12-10：图生 3D 需要"看得出厚度"的斜视参考。正面平视只能挤出半片，
+            #   实测齿轮变半圆饼、台灯变半开圆筒（潜水艇侧视就没问题）。
+            if not reference_image:
+                prompt = ensure_view_clause(prompt)
+            _fit_before = prompt
+            prompt = fit_clip_budget(prompt)
+            if prompt != _fit_before:
+                print(f"[prompt] ✂️ 压进 CLIP 预算: {len(_fit_before)} → {len(prompt)} 字符")
         except Exception as _e:
             print(f"[prompt] ⚠️ 兜底清理异常（忽略）: {_e!r}")
 
@@ -576,6 +683,11 @@ class Pipeline:
         # 负向提示词回退
         if not negative:
             negative = self.config.get("stages", {}).get("image", {}).get("default_negative", "")
+        try:
+            from .describer import fit_negative_budget as _fit_neg
+            negative = _fit_neg(negative)
+        except Exception:
+            pass
 
         # 解析分辨率
         res_map = self.get_resolutions()
@@ -1236,6 +1348,20 @@ class Pipeline:
         except Exception as _e:
             self._log(f"[pose] 跳过（{type(_e).__name__}: {_e}）")
 
+        # ★ 2026-12-09：高 octree 产物会散成多个壳体（细连接被解析断），
+        #   以前只在导 STL 时才修 —— GLB/预览是散的。这里先并块+补洞，
+        #   让它出厂就是"一个水密实体"。实测 384 的 8 块（其中 7 块 <700 面）
+        #   合并后 736,690 面、水密，pymeshfix 耗时 8.9 s。
+        try:
+            _heal = _heal_fragments(output_path)
+            if _heal.get("changed"):
+                self._log(
+                    f"🧩 碎块合并+补洞: {_heal['components_in']} 块 → {_heal['kept']} 块，"
+                    f"{_heal['faces_in']:,} → {_heal['faces_out']:,} 面，"
+                    f"水密={'是' if _heal['watertight'] else '否'}")
+        except Exception as _e:
+            self._log(f"[heal] 跳过（{type(_e).__name__}: {_e}）")
+
         parts, faces = self._mesh_parts(output_path)
         flat, flat_msg = self._mesh_is_flat_slab(output_path)
         bad = parts < 0 or parts > 200 or faces < 100 or flat
@@ -1487,14 +1613,6 @@ class Pipeline:
         if not input_image or not Path(input_image).exists():
             return StageResult(False, error="未选择图片或图片不存在")
 
-        # ★ 2026-12-09（笔记本 #122）：出图后 Windows 堆不归还，提交内存只剩 2.9–3.2 GB
-        #   时 3D 会在原生层 0xC0000005，进程直接崩。低于 4.2 GB 先拒绝，给可读原因。
-        _commit_free = _commit_free_gb()
-        if 0 < _commit_free < 4.2:
-            return StageResult(False, error=(
-                f"3D 建模需要约 4.2 GB 可用提交内存，当前只剩 {_commit_free:.1f} GB。"
-                "请先关掉大程序/重启创作空间，或改用 192 档重试。"))
-
         # ★ 2026-12-06（本机）：建模前先把**出图模型彻底卸掉再回收**。
         #   实测：连续出几张图后进程私有内存涨到 8.5 GB，提交内存只剩 3 GB，
         #   建模需要 7.6 GB → 直接被内存守卫挡住（用户看到的就是"卡在建模"）。
@@ -1671,6 +1789,18 @@ class Pipeline:
                           "模型细节会减少，可在配置中调整。")
             if int(max_facenum or 0) > 0:
                 params["max_facenum"] = int(max_facenum)
+            # ★ 2026-12-10 硬闸：提交内存真的不够就**别开跑**。
+            #   实测（星枢连测三件）：出图后进程仍占着约 7 GB 提交内存（Windows 堆不归还），
+            #   可用只剩 3.2 GB，而 3D 要 5.6–7.6 GB → python311.dll 0xc0000005 直接崩，
+            #   整个铸想跟着没了。降八叉树救不了这种量级的缺口，只能拒绝并说清原因。
+            _free_commit = _commit_free_gb()
+            if _free_commit and _free_commit < 4.2:
+                self._log(f"⛔ 内存不足：可用提交内存 {_free_commit:.1f} GB（3D 需要约 5.6 GB），已停止建模")
+                return StageResult(
+                    False,
+                    error=(f"内存不足：现在只剩 {_free_commit:.1f} GB 可用提交内存，"
+                           "3D 建模需要约 5.6 GB。先关掉浏览器或别的占内存程序再点「生成建模」；"
+                           "想根治可以把页面文件调大到 12–16 GB。"))
             self._log(f"🧊 3D 精度档: {quality_name} → octree={params['octree_resolution']} "
                       f"guidance={params['guidance_scale']}"
                       + (f" 面数上限={params['max_facenum']:,}" if params.get("max_facenum") else " 面数=按档自动"))

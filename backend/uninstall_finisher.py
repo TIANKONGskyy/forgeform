@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 PS_KILL = r"""
@@ -72,6 +73,13 @@ def _alive(pid: int) -> bool:
 
 
 def main(root: str, pid: int) -> int:
+    # ★ 2026-12-08：先把工作目录挪出安装目录。Windows 不允许删除"某个进程的当前目录"，
+    #   而收尾进程通常是从安装目录里被拉起来的 —— 不 chdir 的话目录只会被删成空壳，
+    #   重试 30 次也删不掉（用户看到"卸载完成，但文件夹还在"）。
+    try:
+        os.chdir(tempfile.gettempdir())
+    except OSError:
+        pass
     # 1) 等开发那个 Studio 进程退出（最多 30 秒）
     deadline = time.time() + 30
     while time.time() < deadline and _alive(pid):
@@ -96,4 +104,13 @@ def main(root: str, pid: int) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1], int(sys.argv[2])))
+    _rc = 1
+    try:
+        _rc = main(sys.argv[1], int(sys.argv[2]))
+    finally:
+        # 别在 %TEMP% 里留一个 forgeform-uninstall-*.py（下次会被当成"残留"）
+        try:
+            os.remove(os.path.abspath(__file__))
+        except OSError:
+            pass
+    raise SystemExit(_rc)

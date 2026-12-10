@@ -281,13 +281,7 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
         if out:
             return out
         # 远程不通就继续走本地降级（没装本地时最终会返回安全模板，不会崩）
-    if prov == "openai":
-        # 星枢（ff-llm）：本地 OpenAI 兼容服务。没起来/没模型时继续走 Ollama 降级。
-        out = _call_remote(prompt, timeout=timeout, json_mode=json_mode,
-                           json_schema=json_schema)
-        if out:
-            return out
-    if prov == "strata":
+    if prov == "strata" or _openai_route():
         return _call_strata(prompt, timeout=timeout, json_mode=json_mode,
                         json_schema=json_schema)
     if not resolve_model():
@@ -384,24 +378,7 @@ Use a centered, fully visible composition on a plain white background suitable a
 
 # ── 远程 OpenAI 兼容通道（2026-11-27：不装本地模型也能对话）───────────────
 def _remote_cfg() -> dict:
-    """OpenAI 兼容后端配置。
-
-    provider=openai（星枢/ff-llm）：agent.openai_url + agent.openai_model，
-    环境变量 FF_LLM_URL / FF_LLM_MODEL 可覆盖；没写就是 127.0.0.1:8090/v1。
-    provider=remote：models.llm.remote = {base_url, model, ...}。
-    """
-    cfg = _agent_cfg_light()
-    if (cfg.get("provider") or "") == "openai":
-        base = (os.environ.get("FF_LLM_URL") or cfg.get("openai_url")
-                or "http://127.0.0.1:8090/v1")
-        model = (os.environ.get("FF_LLM_MODEL") or cfg.get("openai_model")
-                 or (LLM_CFG.get("default_model") if isinstance(LLM_CFG, dict) else "")
-                 or "qwen3.5:4b-q4_K_M")
-        return {"base_url": str(base).rstrip("/"), "model": str(model),
-                "timeout": cfg.get("openai_timeout", 180), "temperature": 0.4,
-                # 思考型模型（Qwen3.5）会先烧 reasoning；1200 会在正文前耗尽，
-                # 表现为流式一直空、最后回落 Ollama。给足预算。
-                "max_tokens": cfg.get("openai_max_tokens", 4096)}
+    """config.json → models.llm.remote = {base_url, model, api_key_env, timeout}"""
     return (LLM_CFG.get("remote") or {}) if isinstance(LLM_CFG, dict) else {}
 
 
@@ -544,11 +521,19 @@ def _strip_think_tags(text: str) -> str:
 #
 # ★ 只在缺的时候补
 #   提示词里已经写了 white background / isolated 之类就不再重复。
-_BG_SUFFIX = ", isolated on a pure white background, evenly lit, shadowless lighting"
-# CLIP 文本编码器只吃 77 token；85 个词时白底在末尾会被整段截掉（笔记本 #122 实测）。
-# 48 个词 + 5 个词的后缀，给 77 token 留足余量。
-_CLIP_SAFE_WORDS = 48
-_VIEW_CLAUSE = "three-quarter view from slightly above"
+#
+# ★ 2026-12-09：加 "cut out" / "product cutout" 这类**正向**说法。
+#   起因：潜艇那张参考图带镜面倒影，2mini 把倒影重建成一个直径和机身一样长的大圆盘，
+#   trim/pose 都判不出来（圆盘三角形只占 1.1%，低于"底部尖峰"阈值）。
+#   负向词（reflection / floor / ground）放在 config.stages.image.default_negative 里，
+#   不放进正向句 —— 这里只补"这是一张抠图/悬浮产品图"的正向描述。
+_BG_SUFFIX = (", isolated on a pure white background, product cutout with no background "
+              "surface, evenly lit, shadowless lighting")
+# 2026-12-09：统一收口用的短后缀 + "背景类分句"识别（含常见拼写错误 bacround）
+_SHORT_BG_SUFFIX = ", isolated on a pure white background, evenly lit, shadowless lighting"
+_BG_SEG = re.compile(r"(background|bacround|backdrop|cutout|on a in|standing on a)", re.I)
+_LIGHTING_SEGS = {"evenly lit", "shadowless lighting", "studio lighting", "soft lighting",
+                  "shadowless studio lighting"}
 # Remove only explicit, comma-delimited background clauses; leave subject colour
 # and material descriptions intact. The model is still responsible for rendering.
 _BACKGROUND_CLAUSE = re.compile(
@@ -558,39 +543,155 @@ _BACKGROUND_CLAUSE = re.compile(
     r"background(?:\s+only)?(?=\s*(?:,|$))", re.I)
 
 
-def _ensure_reference_view(prompt: str) -> str:
-    """正面平视会让图生 3D 只建出半片（齿轮→半圆饼，笔记本 #122 实测）。
+# ★★ 2026-12-09：CLIP 77 token 上限 —— 尾部指令会被截掉 ★★
+#
+# SD1.5/SDXL 的 CLIP 文本编码器只吃 77 个 token（实测 501 字符 ≈ 140 token）。
+# 超出的部分不是"忽略"，而是**从尾部整段截掉** —— 而尾部正是
+# 「isolated on a pure white background, evenly lit, shadowless lighting」这类
+# 背景指令。于是模型拿不到"白底"要求，自由发挥出水面/地板/灰底，
+# 3D 再把这些背景当成几何（实测：潜艇被建出一个大圆盘）。
+#
+# 今天（12-09）的日志里 4 张图报了 8 条 "truncated because CLIP can only handle 77 tokens"。
+# 修法：送进去之前按词数压到 44 词（≈77 token），**保留开头（主体）和结尾（背景/画质）**，
+# 砍中间那些重复的样板话。
+CLIP_SAFE_WORDS = 44
 
-    有深度线索就不动；否则确定性加一句 3/4 俯视，放在最前，保证 CLIP 能看到。
+# 视角相关（判断"是否已经写了视角"，避免重复补）
+_VIEW_RE = re.compile(
+    r"(three[- ]quarter|3/4\s*view|isometric|orthographic|from\s+(?:the\s+|a\s+)?"
+    r"(?:left|right|side|front|back|top|above|below)|front\s+view|side\s+view|top\s+view)",
+    re.I)
+
+# 这些是"构图/画质样板句"，占预算但不带主体信息。压预算时整段丢掉。
+_CLIP_FILLER_SEGS = {
+    "centered composition", "entire subject visible",
+    "generous margins around the subject", "clear silhouette",
+    "well-defined recognizable shape", "distinct parts",
+    "clearly readable silhouette", "full body view", "visible face and hands",
+    "no extra limbs or accessories", "no extra limbs", "a single full body", "full body",
+}
+
+
+def ensure_view_clause(prompt: str) -> str:
+    """给参考图加一句 3D 视角（斜 3/4 视），没有就补在最前面。
+
+    ★ 2026-12-10 实测（星枢就位后连测三件）：
+      齿轮 → SDXL 画成正对镜头的轮毂 → Hunyuan 建出**半圆饼**（只有前半片）；
+      台灯 → 正视图 → 灯罩变成半开圆筒；
+      而侧视/斜视的潜水艇两次都干净。
+      这是图生 3D 的通病：**正面平视没有深度线索，模型只能"沿视线挤出半片"**。
+      所以不指望 2B 模型自己想起来，这里确定性地补一句（放最前面，CLIP 权重最高）。
     """
     if not prompt:
         return prompt
-    if re.search(r"three-quarter|3\s*/\s*4|side view|profile|斜视|侧面|四分之三", prompt, re.I):
+    if _VIEW_RE.search(prompt):
         return prompt
-    return f"{_VIEW_CLAUSE}, {prompt}"
+    return "three-quarter view from slightly above, " + prompt.strip()
 
 
-def _clip_fit(prompt: str) -> str:
-    """把提示词压进 CLIP 77 token 预算，并保证白底/光照留在窗口内。"""
-    text = re.sub(r"^\s*a single realistic 3d reference image of\s+", "", prompt or "", flags=re.I)
-    if text.lower().endswith(_BG_SUFFIX.lower()):
-        text = text[:-len(_BG_SUFFIX)].rstrip(" ,.")
-    words = text.split()
-    if len(words) > _CLIP_SAFE_WORDS:
-        text = " ".join(words[:_CLIP_SAFE_WORDS]).rstrip(" ,.") + "…"
-    return text.rstrip(" ,.") + _BG_SUFFIX
+def fit_clip_budget(prompt: str, max_words: int = CLIP_SAFE_WORDS,
+                    head_ratio: float = 0.66) -> str:
+    """把提示词压进 CLIP 的 77 token 预算。
+
+    2026-12-09 实测教训：先按"保留头尾、砍中间"写过一版，结果把**主体**砍掉了 ——
+    这批提示词的开头是一串构图样板句（a single full body, centered composition,
+    entire subject visible, ...），真正的 "3d rendered character of a wizard"
+    在中间，位置裁切正好切在它身上。
+    现在改成**按段处理**：
+      ① 去重（同一句出现两次只留一次）；
+      ② 丢掉构图/画质样板段；
+      ③ 仍然超预算，才按段从中间砍（头尾都留）。
+
+    ★ 2026-12-10 修（星枢实测抓到的）：③ 只按"最后 N 段"保尾，而背景句
+      "isolated on a pure white background" 后面还有 "evenly lit, shadowless lighting"
+      两句 —— 结果背景指令被砍掉、光留了光照。实测手机支架那条 472 字符的提示词，
+      提交给模型的 282 字符里**没有白底**，白底只能靠后处理抠图兜。
+      现在尾段按**内容**挑（背景 + 光照，`_BG_SEG` / `_LIGHTING_SEGS`），永远保留，
+      主体段按顺序从头填，填到预算为止。
+    """
+    text = prompt or ""
+    # 模板自带的前缀（"a single realistic 3d reference image of …"）是样板话，占 7 个词却
+    # 不带主体信息 —— 先摘掉，省下来的预算留给真正的属性（"holding a black smartphone"）。
+    text = re.sub(r"^\s*a\s+single\s+(?:realistic\s+)?(?:3d\s+)?reference\s+image\s+of\s+",
+                  "", text, flags=re.I)
+    text = re.sub(r"^\s*a\s+single\s+", "", text, flags=re.I)
+    if len(text.split()) <= max_words:
+        return text
+    segs = [s.strip() for s in text.split(",") if s.strip()]
+    kept, seen = [], set()
+    for seg in segs:
+        key = seg.lower().strip(" .")
+        if key in seen:
+            continue
+        seen.add(key)
+        if key in _CLIP_FILLER_SEGS:
+            continue
+        kept.append(seg)
+    text = ", ".join(kept)
+    if len(text.split()) <= max_words:
+        return text
+
+    def _is_tail(seg: str) -> bool:
+        key = seg.lower().strip(" .")
+        # _LIGHTING_SEGS 是"精确短语"集合，不是正则
+        return bool(_BG_SEG.search(seg) or key in _LIGHTING_SEGS
+                    or any(p in key for p in _LIGHTING_SEGS))
+
+    tail = [s for s in kept if _is_tail(s)]
+    body = [s for s in kept if not _is_tail(s)]
+    if not tail:                       # 模型没写背景/光照：退回旧的保头保尾
+        head_n = max(3, int(len(kept) * head_ratio))
+        tail_n = max(2, len(kept) - head_n - 2)
+        return ", ".join(kept[:head_n] + kept[-tail_n:])
+    budget = max(6, max_words - sum(len(s.split()) for s in tail))
+    out, used = [], 0
+    for seg in body:
+        w = len(seg.split())
+        if out and used + w > budget:
+            break
+        out.append(seg)
+        used += w
+    return ", ".join(out + tail)
+
+
+def fit_negative_budget(negative: str, max_words: int = CLIP_SAFE_WORDS) -> str:
+    """负向词同样只吃 77 token：按逗号分项累加，超预算的尾部项直接不要。"""
+    items = [x.strip() for x in (negative or "").split(",") if x.strip()]
+    out, total = [], 0
+    for item in items:
+        n = len(item.split())
+        if total + n > max_words:
+            break
+        out.append(item)
+        total += n
+    return ", ".join(out)
+
+
+def _canonicalize_background(prompt: str) -> str:
+    """把背景相关分句全部清掉，只在结尾补**一句** canonical 白底描述。
+
+    2026-12-09 实测：模型扩写偶尔会写出 "standing on a in white bacround" 这种残句，
+    `_BACKGROUND_CLAUSE` 匹配不到（拼写错了），于是旧逻辑又追加一遍后缀 ——
+    最终提示词里出现两三份互相矛盾的背景描述，CLIP 还只吃前 77 token。
+    这里统一：凡是提到背景/地面/抠图的分句全删，最后补一句短的。
+    """
+    segs = [s.strip() for s in (prompt or "").split(",") if s.strip()]
+    kept = [s for s in segs if not _BG_SEG.search(s)
+            and s.lower().strip(" .") not in _LIGHTING_SEGS]
+    text = ", ".join(kept).strip(" ,.")
+    # 保留原来的 900 字符上限（下游还有 CLIP 预算再压一层，这里只是别让字符串无限长）
+    room = max(0, 900 - len(_SHORT_BG_SUFFIX))
+    text = text[:room].rstrip(" ,.")
+    return (text + _SHORT_BG_SUFFIX).strip() if text else (prompt or "")
 
 
 def _ensure_clean_background(prompt: str) -> str:
     """Require an explicit white background for generated 3D reference images."""
     if not prompt:
         return prompt
-    text = prompt
-    if text.lower().endswith(_BG_SUFFIX.lower()):
-        text = text[:-len(_BG_SUFFIX)]
-    text = _BACKGROUND_CLAUSE.sub("", text)
-    text = re.sub(r"\s*,\s*,+", ", ", text).strip(" ,.")
-    return _clip_fit(text)
+    # 2026-12-09：统一走 canonicalize —— 背景分句全清、只补一句短后缀，
+    # 避免出现两三份互相矛盾/带拼写错误的背景描述占掉 CLIP 预算。
+    return _canonicalize_background(prompt)
 
 
 def _remove_unrequested_abstraction(prompt: str, request: str) -> str:
@@ -682,8 +783,7 @@ def _clean_image_prompt(raw: str, force_single: bool = True) -> str:
         return ""
     if len(t) < 5:                             # 允许用户只需的简短、具体描述
         return ""
-    t = _strip_negations(t, force_single=force_single)
-    return _ensure_clean_background(_ensure_reference_view(t))
+    return _ensure_clean_background(_strip_negations(t, force_single=force_single))
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -705,12 +805,15 @@ def _clean_image_prompt(raw: str, force_single: bool = True) -> str:
 _NEG_PATTERNS = (
     r"\b(?:no|without|zero|free\s+of|free\s+from)\s+"
     r"(?:any\s+)?(?:limbs?|arms?|hands?|legs?|feet|wheels?|holes?|gaps?|"
+    r"reflections?|floors?|grounds?|tables?|"
     r"backgrounds?|text|logos?|watermarks?|shadows?|people|persons?|humans?)\b",
     r"\b(?:limbs?|arms?|hands?|legs?)-free\b",
+    # 2026-12-09：模型爱写 "no extra limbs or objects"，旧的否定表只认 "no limbs"
+    r"\b(?:no|without)\s+extra\s+(?:limbs?|arms?|hands?|legs?|objects?|items?|accessories)\b",
     r"\b(?:removed?|remove|excluding|omit(?:ted)?)\s+"
-    r"(?:the\s+)?(?:limbs?|arms?|hands?|legs?|wheels?|backgrounds?)\b",
+    r"(?:the\s+)?(?:limbs?|arms?|hands?|legs?|wheels?|reflections?|floors?|backgrounds?)\b",
     # 中文残留（万一没翻译干净）
-    r"(?:去掉|不要|没有|无)\s*(?:四肢|手脚|手臂|腿|轮子|背景|文字)",
+    r"(?:去掉|不要|没有|无)\s*(?:四肢|手脚|手臂|腿|轮子|背景|文字|倒影|阴影|地面|地板)",
 )
 
 
@@ -747,6 +850,14 @@ def _strip_negations(prompt: str, force_single: bool = True) -> str:
     # 清理删完留下的空分句 / 重复分隔符
     parts = [p.strip(" .;") for p in re.split(r",", out)]
     parts = [p for p in parts if p and not re.fullmatch(r"(?:and|or|with|the|a|an)", p, re.I)]
+    # 2026-12-09：删掉 "no reflections" 之后会留下 "or reflections" 这种残句，
+    # 实测它会原样进提示词（模型读到 reflections 又要画反光）。这里按"靶词"再清一遍。
+    _residue = re.compile(
+        r"^(?:or|and)\s+(?:limbs?|arms?|hands?|legs?|feet|wheels?|holes?|gaps?|"
+        r"objects?|items?|accessories|"
+        r"reflections?|floors?|grounds?|water|sea|ocean|lakes?|rivers?|waves?|"
+        r"shadows?|backgrounds?|tables?|mirrors?|text|logos?|watermarks?)$", re.I)
+    parts = [p for p in parts if not _residue.match(p)]
     out = ", ".join(parts)
     out = re.sub(r"\s{2,}", " ", out).strip(" ,.")
     if force_single:
@@ -1611,12 +1722,174 @@ def _safe_english_template(zh: str) -> str:
 STRATA_DEFAULT_URL = "http://127.0.0.1:8091/v1"
 STRATA_DEFAULT_MODEL = "qwen3.8-flash-next-iq3_s"
 
+# ★ 2026-12-09：ff-llm（铸想自己的对话服务，内核 llama.cpp）。
+#   provider=openai 时复用整条 OpenAI 兼容链路，只是把地址/模型换成 ff-llm。
+OPENAI_DEFAULT_URL = "http://127.0.0.1:8090/v1"
+OPENAI_DEFAULT_MODEL = "qwen3.5-2b-q4_k_m"
+
+
+def openai_engine() -> "Path | None":
+    """星枢要用的 llama-server.exe（CUDA → Vulkan → CPU，谁在就用谁）。"""
+    root = Path(__file__).resolve().parent.parent
+    for sub in ("llama-cuda", "llama-vulkan", "llama"):
+        p = root / "runtime" / sub / "llama-server.exe"
+        if p.is_file():
+            return p
+    return None
+
+
+def openai_available() -> bool:
+    """provider=openai 在这台机器上到底能不能跑。
+
+    ★ 2026-12-10：把 openai 设为默认之后必须有这个判断 ——
+      新装机器上 `runtime/llama*/` 和 `models/llm/*.gguf` 都可能还没有，
+      此时 provider=openai 会一直 ConnectionRefused，用户只会看到"对话坏了"。
+      明确判定不可用 → agent 自动回退 Ollama，一安装就能说话。
+    """
+    root = Path(__file__).resolve().parent.parent
+    d = root / "models" / "llm"
+    if not (d.is_dir() and any(d.glob("*.gguf"))):
+        return False
+    if openai_engine() is not None:
+        return True
+    # 没有引擎目录，但服务可能被用户/外部脚本拉起来了 —— 探一下再下结论
+    return _openai_alive()
+
+
+def _openai_route() -> bool:
+    """这一轮该走自建 llama.cpp 通道吗（provider=openai 且引擎/权重在位）。
+
+    ★ 2026-12-10 修 P0：之前若干处直接写 `provider == "strata"`，
+      于是 provider=openai 时**非流式与流式都退回 Ollama** ——
+      界面上看不出区别（同一个 2B 模型），但"换内核"其实没生效。
+    """
+    return _is_openai_provider() and openai_available()
+
+
+def _is_openai_provider() -> bool:
+    return str(_agent_cfg_light().get("provider") or "").lower() == "openai"
+
 
 def _strata_cfg() -> tuple[str, str]:
     cfg = _agent_cfg_light()
+    if _is_openai_provider():
+        base = str(os.environ.get("FF_LLM_URL") or cfg.get("openai_url") or OPENAI_DEFAULT_URL).rstrip("/")
+        model = str(os.environ.get("FF_LLM_MODEL") or cfg.get("openai_model") or OPENAI_DEFAULT_MODEL)
+        return base, model
     base = str(cfg.get("strata_url") or STRATA_DEFAULT_URL).rstrip("/")
     model = str(cfg.get("strata_model") or STRATA_DEFAULT_MODEL)
     return base, model
+
+
+def _openai_root() -> str:
+    base, _m = _strata_cfg()
+    return base[:-3] if base.endswith("/v1") else base
+
+
+def _openai_alive() -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(_openai_root() + "/health", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _openai_loaded() -> bool:
+    """星枢的 /health 里 loaded 才代表权重真在内存里。
+
+    只看 HTTP 200 会把"服务起来了但模型空闲卸载了"当成已就绪 → 每轮都不预热，
+    第一句话吃 5 秒冷加载还没提示。所以这里严格读 loaded。
+    """
+    import urllib.request
+    try:
+        with urllib.request.urlopen(_openai_root() + "/health", timeout=2) as r:
+            return bool(json.loads(r.read().decode("utf-8", "ignore")).get("loaded"))
+    except Exception:
+        return False
+
+
+def _openai_spawn() -> bool:
+    """铸想自己把星枢拉起来（用户不用另开窗口）。"""
+    import subprocess
+    import sys
+    import time
+    script = Path(__file__).resolve().parent.parent / "tools" / "ff_llm.py"
+    if not script.is_file():
+        print(f"[DSH] 找不到 {script}，无法启动星枢")
+        return False
+    log_dir = Path(__file__).resolve().parent.parent / "logs"
+    log_dir.mkdir(exist_ok=True)
+    log = open(log_dir / "xingshu.log", "ab")
+    try:
+        subprocess.Popen([sys.executable, str(script)],
+                         cwd=str(script.parent.parent), stdout=log, stderr=subprocess.STDOUT,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError as exc:
+        print(f"[DSH] 启动星枢失败: {exc!r}")
+        return False
+    for _ in range(80):
+        if _openai_alive():
+            print("[DSH] 星枢已启动")
+            return True
+        time.sleep(0.25)
+    print("[DSH] 星枢启动超时")
+    return False
+
+
+_FF_LLM_CHECK = {"at": 0.0, "ok": False}
+
+
+def _ensure_ff_llm() -> None:
+    """provider=openai 时保证服务在跑（UI 会先 warm_up，但 agent 通道/直调也要能自愈）。
+
+    结果缓存 10 秒，避免每次请求都探活。
+    """
+    if not _is_openai_provider():
+        return
+    import time as _t
+    if _t.time() - _FF_LLM_CHECK["at"] < 10 and _FF_LLM_CHECK["ok"]:
+        return
+    ok = _openai_alive()
+    if not ok:
+        ok = _openai_spawn() and _openai_start(60)
+    _FF_LLM_CHECK.update(at=_t.time(), ok=bool(ok))
+
+
+def _openai_start(timeout: int = 120) -> bool:
+    """让星枢把模型加载起来（同步等 ready）。provider=openai 专用。"""
+    import urllib.request
+    base, model = _strata_cfg()
+    root = base[:-3] if base.endswith("/v1") else base
+    try:
+        req = urllib.request.Request(root + "/load",
+                                     data=json.dumps({"model": model}).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"},
+                                     method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            ok = bool(json.loads(r.read().decode("utf-8", "ignore")).get("ok"))
+        if ok:
+            print(f"[DSH] 星枢已加载模型 {model}")
+        return ok
+    except Exception as exc:                        # noqa: BLE001
+        print(f"[DSH] 星枢加载失败: {exc!r}")
+        return False
+
+
+def openai_unload() -> bool:
+    """让星枢**同步**卸载模型（返回 True 表示确实卸了/本来就没加载）。"""
+    import urllib.request
+    base, _m = _strata_cfg()
+    root = base[:-3] if base.endswith("/v1") else base
+    try:
+        req = urllib.request.Request(root + "/unload", data=b"{}",
+                                     headers={"Content-Type": "application/json"},
+                                     method="POST")
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return bool(json.loads(r.read().decode("utf-8", "ignore")).get("ok"))
+    except Exception as exc:                        # noqa: BLE001
+        print(f"[DSH] 星枢卸载失败: {exc!r}")
+        return False
 
 
 def _strata_request(prompt: str, timeout: int, stream: bool,
@@ -1625,6 +1898,7 @@ def _strata_request(prompt: str, timeout: int, stream: bool,
     # 2026-12-06 修（P0）：原来这里用了未传入的 json_schema → NameError，
     # 一旦 provider=strata 且开结构化输出，所有请求都进 except，表现为"铸想突然变哑"。
     import urllib.request
+    _ensure_ff_llm()
     base, model = _strata_cfg()
     body = {
         "model": model,
@@ -1764,7 +2038,7 @@ def ollama_stop(model: str = None) -> bool:
                              "keep_alive": 0, "options": {"num_predict": 1}}).encode("utf-8"),
             headers={"Content-Type": "application/json"}, method="POST")
         urllib.request.urlopen(req, timeout=15).read()
-        print(f"[DSH] 已让 Ollama 卸载 {m}（给 Strata 腾显存）")
+        print(f"[DSH] 已让 Ollama 卸载 {m}（给对话服务腾显存）")
         return True
     except Exception as e:
         print(f"[DSH] 卸载 Ollama 失败（可能本来就没加载）: {e!r}")
@@ -1838,6 +2112,11 @@ def strata_start(timeout: int = 240, shared: bool | None = False) -> bool:
     None：自动——启动前整卡已用 >6GB 就选 19GB 配置，否则 24GB。
     """
     import subprocess, time
+    if _is_openai_provider():
+        # 星枢没起就拉起来（它很轻：一个 python 服务 + llama-server 子进程）
+        if not _openai_alive():
+            _openai_spawn()
+        return _openai_start(timeout)
     if _strata_alive():
         return True
     py = STRATA_ROOT / "python" / "python.exe"
@@ -1889,6 +2168,9 @@ def unload_ollama() -> bool:
     if _agent_cfg_light().get("provider") == "strata":
         print("[DSH] provider=strata：模型常驻 Strata，不在 Ollama，跳过卸载")
         return False
+    if _openai_route():
+        # 自建 llama.cpp：有同步 /unload（实测 0.19s），出图前直接还显存
+        return openai_unload()
     try:
         import urllib.request
         req = urllib.request.Request(
@@ -1928,6 +2210,10 @@ def warm_up_ollama(timeout: int = 240) -> bool:
         return False
     if _agent_cfg_light().get("provider") == "strata":
         return _strata_alive()
+    if _openai_route():
+        # 服务在 → 把权重加载进显存（冷启动 ≈5s）；已在则 /load 是空操作
+        _ensure_ff_llm()
+        return _openai_start(timeout=max(60, timeout)) if not _openai_loaded() else True
     if not resolve_model():
         return False
     try:
@@ -1954,8 +2240,12 @@ def warm_up_ollama(timeout: int = 240) -> bool:
 
 def is_model_resident() -> bool:
     """检查模型是否已驻留内存（未驻留 → 下次调用会冷启动）"""
-    if _agent_cfg_light().get("provider") == "strata":
+    prov = str(_agent_cfg_light().get("provider") or "").strip().lower()
+    if prov == "strata":
         return _strata_alive()
+    if prov == "openai":
+        # 自建 llama.cpp：服务在跑 ≠ 模型在显存里（空闲会自动卸载）
+        return _openai_loaded() if openai_available() else False
     if not resolve_model():
         return False
     try:
@@ -1978,7 +2268,7 @@ def _stream_once(prompt: str, model: str, think, num_predict: int,
         print("[DSH] 微调训练进行中，跳过流式对话模型调用")
         yield "[训练进行中，对话模型暂时不可用]"
         return
-    if _agent_cfg_light().get("provider") == "strata":
+    if _agent_cfg_light().get("provider") == "strata" or _openai_route():
         yield from _stream_strata(prompt, timeout, status, json_mode=json_mode)
         return
     model = resolve_model()
