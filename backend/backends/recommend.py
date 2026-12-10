@@ -60,7 +60,9 @@ class Download:
 
     def command(self) -> str:
         if self.kind == "llm":
-            # 走 Ollama 拉，比自己下 GGUF 省事（自动管量化、模板、上下文）
+            if self.plugin_id == "xingshu":
+                return f"python tools/fetch_xingshu.py --model-only  # {self.repo}"
+            # 旧路径：Ollama
             return f"ollama pull {self.repo}"
         if self.kind == "framework":
             return self.note
@@ -293,17 +295,18 @@ def pick_llm(vram_gb: float, ram_gb: float) -> tuple[str, float, str]:
 
 
 def _llm_download(vram_gb: float, ram_gb: float) -> Download:
-    name, gb, why = pick_llm(vram_gb, ram_gb)
-    return Download("llm", "chat", name, size_gb=gb,
-                    note=f"{why}（{gb} GB，ollama pull 一条命令）")
+    """默认对话模型：星枢 2B GGUF（不再走 Ollama pull）。"""
+    return Download("llm", "xingshu", "qwen3.5-2b-q4_K_M",
+                    dest="models/llm/qwen3.5-2b-q4_K_M.gguf", size_gb=1.2,
+                    note="星枢 2B（GGUF 直取，约 1.19 GB；不安装 Ollama）")
 
 
 def _ollama_install_download() -> Download:
+    """默认推理引擎：llama.cpp（星枢），旧函数名保留给历史调用。"""
     return Download(
-        "framework", "ollama", "https://ollama.com/download/OllamaSetup.exe",
-        size_gb=2.0,
-        note="未安装时自动准备 Ollama（安装包约 2 GB，实际大小以版本为准）；"
-             "系统源失败时尝试铸想内置加速下载。")
+        "framework", "xingshu", "tools/install_llama_gpu.ps1",
+        size_gb=0.4,
+        note="星枢引擎 llama.cpp（自动 CUDA/Vulkan，走 gh-proxy 镜像；不再下载 Ollama）")
 
 
 # ────────────────────────────────────────────────────────────────
@@ -386,7 +389,7 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
 
     def with_llm(dls: list[Download], need_ollama: bool,
                  vram_cap: float | None = None) -> list[Download]:
-        """把对话模型（以及 Ollama 本体）排到下载清单最前面。
+        """把对话模型（以及星枢引擎）排到下载清单最前面。
 
         `vram_cap`：方案的显存档位。按整机显存挑 LLM 会错位 ——
         一台 16 GB 的机器走 minimal 方案（为 7–8 GB 卡准备的），

@@ -804,7 +804,11 @@ class Studio:
         for i, item in enumerate(serial_items):
             self.log('正在准备 ' + item.repo)
             if item.kind == 'framework':
-                if item.plugin_id == 'ollama':
+                if item.plugin_id == 'xingshu':
+                    self.log('准备星枢引擎（llama.cpp，CUDA/Vulkan 自动选择）')
+                    self.command([self.python, '-u', str(self.root / 'tools/fetch_xingshu.py'),
+                                  '--engine-only', '--no-verify'])
+                elif item.plugin_id == 'ollama':
                     if not self._find_ollama():
                         self.log('准备 Ollama 无界面后台运行时；下载源支持文件标识时可续传。')
                         self.command([sys.executable, '-u', str(self.root / 'tools/fetch_ollama_runtime.py'),
@@ -1136,6 +1140,13 @@ class Studio:
     def _install_chat(self, items):
         frameworks = [item for item in items if item.kind != 'llm']
         models = [item for item in items if item.kind == 'llm']
+        # 星枢：引擎由 _install_prerequisites 装；这里只下 GGUF，不碰 Ollama。
+        if any(getattr(item, 'plugin_id', '') == 'xingshu' for item in models):
+            self._task_detail('chat', '正在下载星枢 GGUF 模型（不安装 Ollama）')
+            self.command([self.python, '-u', str(self.root / 'tools/fetch_xingshu.py'),
+                          '--model-only', '--no-verify'])
+            self._task_detail('chat', '星枢模型已就绪')
+            return
         names = [item.repo for item in models]
         cache_key = hashlib.sha256(json.dumps(names, ensure_ascii=False).encode('utf-8')).hexdigest()[:16]
         cache = Path(self.model_root) / '.forgeform-ollama-prefetch' / cache_key
@@ -1273,6 +1284,12 @@ class Studio:
         plan = copy.deepcopy(self.plans[key])
         if not plan.fits:
             raise ValueError(plan.reason)
+        # 星枢是方案自带的默认模型：resume 时 llm 会回传同一个 id，
+        # 不能拿 Ollama 的 list_llm_choices 校验它（否则续装直接失败）。
+        _xingshu_llm = next((d for d in plan.downloads
+                             if d.kind == 'llm' and d.plugin_id == 'xingshu'), None)
+        if llm and _xingshu_llm and llm == _xingshu_llm.repo:
+            llm = ""
         if llm:
             from backend.backends.recommend import Download, list_llm_choices, _ollama_install_download
             if not self.snapshot:
@@ -1298,8 +1315,13 @@ class Studio:
         #   `strata`（示例配置里的 V100 专用值），在没有 8091 服务的机器上必失败。
         #   所以：只要这次装了对话模型，就把 provider/默认模型一起钉到这台机器上。
         if selected_llm:
-            plan.config_patch.setdefault('agent', {}).update(
-                {'enabled': True, 'provider': 'ollama'})
+            agent_patch = plan.config_patch.setdefault('agent', {})
+            if any(d.plugin_id == 'xingshu' for d in plan.downloads if d.kind == 'llm'):
+                agent_patch.update({'enabled': True, 'provider': 'openai',
+                                    'openai_url': 'http://127.0.0.1:8090/v1',
+                                    'openai_model': selected_llm})
+            else:
+                agent_patch.update({'enabled': True, 'provider': 'ollama'})
             llm_cfg = plan.config_patch.setdefault('models', {}).setdefault('llm', {})
             llm_cfg.setdefault('default_model', selected_llm)
             llm_cfg.setdefault('fallback_model', selected_llm)

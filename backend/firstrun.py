@@ -54,7 +54,7 @@ def _probe() -> dict:
     """摸一遍这台机器手上有什么。"""
     p = {"comfyui": "", "comfy3d": False, "hy3dgen": False, "diffusers": 0,
          "direct_image_runtime": False,
-         "ollama": False, "strata": False, "gpu": "", "vram_gb": 0.0,
+         "ollama": False, "strata": False, "xingshu": False, "gpu": "", "vram_gb": 0.0,
          "models": {"image": [], "mesh": []}, "cloud": _has_keys()}
     try:
         from backend.backends.detect import guess_comfy_dir
@@ -100,7 +100,7 @@ def _probe() -> dict:
                                        if d.is_dir() and (d / "model_index.json").exists()])
         except Exception:
             pass
-    for name, port in (("ollama", 11434), ("strata", 8091)):
+    for name, port in (("ollama", 11434), ("strata", 8091), ("xingshu", 8090)):
         try:
             import socket
             with socket.socket() as s:
@@ -477,16 +477,17 @@ def status() -> dict:
     _mesh_key = ((stages_cfg.get("3d") or {}).get("default_model") or "")
     img_ok, img_how = model_ready("image", _img_key)
     mesh_ok, mesh_how = model_ready("mesh", _mesh_key)
-    chat_how = ("Strata 125B @ 8091" if p["strata"] else
-                ("Ollama @ 11434" if p["ollama"] else "没有对话服务"))
+    chat_how = ("星枢 @ 8090" if p["xingshu"] else
+                ("Strata 125B @ 8091" if p["strata"] else
+                 ("Ollama @ 11434" if p["ollama"] else "没有对话服务")))
     return {
         "machine": {"gpu": p["gpu"], "vram_gb": p["vram_gb"],
                     "comfyui": p["comfyui"], "comfy3d": p["comfy3d"],
                     "hy3dgen": p["hy3dgen"], "diffusers": p["diffusers"],
                     "ollama": p["ollama"], "strata": p["strata"],
-                    "cloud": p["cloud"]},
+                    "xingshu": p["xingshu"], "cloud": p["cloud"]},
         "stages": {
-            "chat": {"ready": p["strata"] or p["ollama"], "how": chat_how},
+            "chat": {"ready": p["xingshu"] or p["strata"] or p["ollama"], "how": chat_how},
             "image": {"ready": img_ok, "how": img_how},
             "mesh": {"ready": mesh_ok, "how": mesh_how},
         },

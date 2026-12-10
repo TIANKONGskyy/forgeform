@@ -2,6 +2,31 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.31 — 默认下载星枢，不再装 Ollama
+
+- 新增 `tools/fetch_xingshu.py`：
+  - `--engine-only` 调 `install_llama_gpu.ps1`（CUDA/Vulkan 自动选，镜像）；
+  - `--model-only` 从 Ollama registry 的公开 GGUF blob **直取** 1.19 GB，
+    不安装 Ollama 运行时；支持 Range 续传、大小/SHA256 校验；
+  - 写 `agent.provider=openai` / `openai_url=127.0.0.1:8090/v1`，再 `/load` + 实测对话。
+- `recommend` 默认下载项从 `ollama pull` 改为 `xingshu`：
+  - framework：`tools/install_llama_gpu.ps1`
+  - llm：`qwen3.5-2b-q4_K_M`（1.2 GB）
+  - 已无对话端点时，`auto_setup` 先装星枢、再扫描，方案里不再出现 Ollama。
+- `studio` 安装器同样走 `_install_prerequisites`/`_install_chat` 的星枢分支；
+  `start-all.ps1` 只在 `provider=ollama` 的旧配置才启动 Ollama；
+  `firstrun` 增加 8090 探测和「星枢 @ 8090」显示。
+- 实测：`fetch_xingshu --model-only` 从 registry 下载 1.19 GB（约 2 MB/s），
+  SHA256 与 blob digest 一致；加载后 0.16 s 回复「你好」。
+- 默认方案（starter）实测列出的下载项：
+  `framework/xingshu`（llama.cpp 引擎）+ `llm/xingshu`（2B GGUF），**没有 Ollama**。
+- 测试：下载项/plan/安装器/续装 52 条通过；全量 pytest 见下。
+
+### 测试
+
+- 全量 pytest：**1154 passed / 5 skipped / 41 subtests**
+- `verify.py --fast`：**152/152**
+
 ## v4.6.30 — 星枢引擎复测 + 未知模型拒绝
 
 - 复测 V100 + CUDA + 2B（qwen3.5-2b-q4_K_M.gguf）：

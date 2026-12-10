@@ -384,6 +384,8 @@ def probe_all(comfy_dir: str | Path | None = None,
             _add(_comfy(h, 8189, None))
         _add(lambda h=h: probe_openai_compat(f"llama-{h}", "llama.cpp", h, 8080))
         _add(lambda h=h: probe_openai_compat(f"llama8091-{h}", "llama.cpp (8091)", h, 8091))
+        # 星枢（铸想自建 ff-llm）默认端口 8090；没有它时仍可回退 Ollama。
+        _add(lambda h=h: probe_openai_compat(f"xingshu-{h}", "星枢 XingShu", h, 8090))
         _add(lambda h=h: probe_openai_compat(f"vllm-{h}", "vLLM", h, 8000))
         _add(lambda h=h: probe_openai_compat(f"lmstudio-{h}", "LM Studio", h, 1234))
 

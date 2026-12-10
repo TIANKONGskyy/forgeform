@@ -78,31 +78,43 @@ if ($ll) {
 }
 
 # ─────────────────────────────────────────────────────────
-# 1. Ollama (required by ForgeForm chat; DSH itself can run without it)
-#    2026-12-09: Do not treat it as optional. If 11434 is down, start ollama serve
-#    with this repo's models dir so the chat model is actually available.
+# 1. Chat backend: 星枢 (8090) by default; Ollama only for legacy config
 # ─────────────────────────────────────────────────────────
-$ollamaRunning = Test-Port 11434
-if (-not $ollamaRunning) {
-    $ollamaExe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
-    if (Test-Path $ollamaExe) {
-        $ollamaModels = Join-Path $FF_ROOT 'models\ollama'
-        if (Test-Path $ollamaModels) { $env:OLLAMA_MODELS = $ollamaModels }
-        Write-Host "  (1/4) Ollama 11434 [starting...]" -ForegroundColor Yellow
-        Start-Process -FilePath $ollamaExe -ArgumentList 'serve' `
-            -RedirectStandardOutput (Join-Path $logDir 'ollama-stdout.log') `
-            -RedirectStandardError (Join-Path $logDir 'ollama-stderr.log') `
-            -WindowStyle Hidden | Out-Null
-        for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Seconds 1
-            if (Test-Port 11434) { $ollamaRunning = $true; break }
+$chatProvider = "openai"
+try {
+    $cfgObj = Get-Content (Join-Path $FF_ROOT 'config.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+    if ($cfgObj.agent.provider) { $chatProvider = [string]$cfgObj.agent.provider }
+} catch { }
+if ($chatProvider -eq "ollama") {
+    $ollamaRunning = Test-Port 11434
+    if (-not $ollamaRunning) {
+        $ollamaExe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
+        if (Test-Path $ollamaExe) {
+            $ollamaModels = Join-Path $FF_ROOT 'models\ollama'
+            if (Test-Path $ollamaModels) { $env:OLLAMA_MODELS = $ollamaModels }
+            Write-Host "  (1/4) Ollama 11434 [starting...]" -ForegroundColor Yellow
+            Start-Process -FilePath $ollamaExe -ArgumentList 'serve' `
+                -RedirectStandardOutput (Join-Path $logDir 'ollama-stdout.log') `
+                -RedirectStandardError (Join-Path $logDir 'ollama-stderr.log') `
+                -WindowStyle Hidden | Out-Null
+            for ($i = 0; $i -lt 30; $i++) {
+                Start-Sleep -Seconds 1
+                if (Test-Port 11434) { $ollamaRunning = $true; break }
+            }
         }
     }
-}
-if ($ollamaRunning) {
-    Write-Host "  (1/4) Ollama 11434 [online]" -ForegroundColor Green
+    if ($ollamaRunning) {
+        Write-Host "  (1/4) Ollama 11434 [online, legacy]" -ForegroundColor Green
+    } else {
+        Write-Host "  (1/4) Ollama 11434 [offline - chat will fall back to rules]" -ForegroundColor Red
+    }
 } else {
-    Write-Host "  (1/4) Ollama 11434 [offline - chat will fall back to rules]" -ForegroundColor Red
+    # 星枢由 app 在第一次对话前自动拉起；这里只报告状态，不下载 Ollama。
+    if (Test-Port 8090) {
+        Write-Host "  (1/4) 星枢 8090 [online]" -ForegroundColor Green
+    } else {
+        Write-Host "  (1/4) 星枢 8090 [app will auto-start]" -ForegroundColor Yellow
+    }
 }
 
 # ─────────────────────────────────────────────────────────

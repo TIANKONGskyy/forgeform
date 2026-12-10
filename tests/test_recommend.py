@@ -154,15 +154,17 @@ class ProfileTest(unittest.TestCase):
             download = next(d for d in plan.downloads if d.kind == "mesh")
             self.assertEqual(opts["path"], download.dest)
 
-    def test_starter_includes_llm_and_ollama(self):
-        """什么都没有的机器必须把对话能力算进去 —— 否则装完还是没法解析需求。"""
+    def test_starter_includes_llm_and_xingshu(self):
+        """什么都没有的机器必须把对话能力算进去 —— 默认星枢，不装 Ollama。"""
         ps = build_profiles(hw(8, ram=32), assets())
         st = next(p for p in ps if p.key == "starter")
         kinds = [d.kind for d in st.downloads]
         self.assertIn("llm", kinds, "必须推荐对话模型")
-        self.assertIn("framework", kinds, "没 Ollama 时必须提示装它")
+        self.assertIn("framework", kinds, "没有星枢时必须提示装引擎")
         llm = next(d for d in st.downloads if d.kind == "llm")
-        self.assertTrue(llm.command().startswith("ollama pull"), llm.command())
+        self.assertTrue(llm.command().startswith("python tools/fetch_xingshu.py"), llm.command())
+        self.assertFalse(any(d.plugin_id == "ollama" for d in st.downloads), "默认不再装 Ollama")
+        self.assertTrue(any(d.plugin_id == "xingshu" for d in st.downloads))
         self.assertTrue(any(d.kind == "image" for d in st.downloads))
         self.assertTrue(any(d.kind == "mesh" for d in st.downloads))
 
@@ -213,7 +215,7 @@ class ProfileTest(unittest.TestCase):
                 cmd = d.command()
                 self.assertTrue(cmd, f"{p.key}/{d.repo} 命令为空")
                 if d.kind == "llm":
-                    self.assertTrue(cmd.startswith("ollama pull"), cmd)
+                    self.assertTrue(cmd.startswith("python tools/fetch_xingshu.py"), cmd)
                 elif d.kind == "framework":
                     self.assertTrue(len(cmd) > 10, "框架项要给出可操作的提示")
                 else:

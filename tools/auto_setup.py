@@ -46,6 +46,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.fetch_xingshu import ensure_engine, ensure_model, write_config, verify
+
 EXIT_OK, EXIT_NEEDS_ACTION, EXIT_NO_PLAN = 0, 2, 3
 
 
@@ -315,6 +317,25 @@ def main(argv=None) -> int:
 
     snap = studio.snapshot or {}
     say("  " + describe_hardware(snap))
+
+    # ── 默认对话后端：星枢，不装 Ollama ──────────────────────────
+    # 只有机器上完全没有聊天端点时才装；已有 8090/11434/云端就不重复下载。
+    _chat_ready = any(
+        f.get("alive") and "text" in f.get("caps", []) and f.get("models")
+        for f in (snap.get("frameworks") or [])
+    )
+    if (not _chat_ready) and not ns.llm:
+        if ns.dry_run:
+            say("\n  [dry-run] 对话后端：星枢（llama.cpp + 2B GGUF，不装 Ollama）")
+        else:
+            say("\n[1.5/3] 安装星枢（llama.cpp 引擎 + 2B GGUF，不装 Ollama）")
+            ensure_engine()
+            ensure_model()
+            write_config()
+            verify()
+            studio.scan(ns.model_root)
+            snap = studio.snapshot or {}
+            say("  " + describe_hardware(snap))
 
     say("\n[2/3] 选方案")
     key, why = choose_plan(studio, ns.plan)
