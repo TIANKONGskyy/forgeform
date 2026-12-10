@@ -282,7 +282,7 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
             return out
         # 远程不通就继续走本地降级（没装本地时最终会返回安全模板，不会崩）
     if prov == "openai":
-        # 紫枢（ff-llm）：本地 OpenAI 兼容服务。没起来/没模型时继续走 Ollama 降级。
+        # 星枢（ff-llm）：本地 OpenAI 兼容服务。没起来/没模型时继续走 Ollama 降级。
         out = _call_remote(prompt, timeout=timeout, json_mode=json_mode,
                            json_schema=json_schema)
         if out:
@@ -386,7 +386,7 @@ Use a centered, fully visible composition on a plain white background suitable a
 def _remote_cfg() -> dict:
     """OpenAI 兼容后端配置。
 
-    provider=openai（紫枢/ff-llm）：agent.openai_url + agent.openai_model，
+    provider=openai（星枢/ff-llm）：agent.openai_url + agent.openai_model，
     环境变量 FF_LLM_URL / FF_LLM_MODEL 可覆盖；没写就是 127.0.0.1:8090/v1。
     provider=remote：models.llm.remote = {base_url, model, ...}。
     """

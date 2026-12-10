@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""provider=openai（紫枢 / 任意 OpenAI 兼容服务）的路由。"""
+"""provider=openai（星枢 / 任意 OpenAI 兼容服务）的路由。"""
 import backend.agent as agent
 import backend.describer as describer
 

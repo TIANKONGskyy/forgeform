@@ -372,7 +372,7 @@ def provider_available() -> bool:
                         return True
         except Exception:
             pass
-        # 紫枢没起来：真实走向是本地 Ollama 降级，按 Ollama 可用性判断。
+        # 星枢没起来：真实走向是本地 Ollama 降级，按 Ollama 可用性判断。
         prov = "ollama"
     if prov == "strata":
         try:
@@ -429,7 +429,7 @@ def warm_up(timeout: int = 300) -> bool:
             _post(root + "/load", {}, min(timeout, 120))
             return True
         except Exception as e:
-            print(f"[agent] 紫枢 /load 失败（将降级 Ollama）: {e!r}", flush=True)
+            print(f"[agent] 星枢 /load 失败（将降级 Ollama）: {e!r}", flush=True)
             return False
     if _provider() == "strata":
         _free_comfy_models()            # ComfyUI 让出显存
