@@ -564,6 +564,15 @@ class Pipeline:
         """
         from .stages.base import StageResult
 
+        # 星枢显存档本：出图前记一笔；真正卸载仍由下面的 release_3d_models 等完成。
+        try:
+            from .xingshu import vram
+            from .xingshu.catalog import estimate_gb
+            vram.release("mesh")
+            vram.lease("image", estimate_gb("image", model_key), model_key)
+        except Exception:
+            pass
+
         # ★ 2026-12-07（本机）：出图前把**建模模型**卸掉 —— 与 generate_3d 里
         #   「建模前释放出图模型」对称。用户原话：「点击生图时把 ollama 和所有
         #   铸想的别的在内存中和显存中的模型卸载，点击建模时同理」。
@@ -1612,6 +1621,15 @@ class Pipeline:
         input_image = image_path or self.state.selected_image_path
         if not input_image or not Path(input_image).exists():
             return StageResult(False, error="未选择图片或图片不存在")
+
+        # 星枢显存档本：建模前把出图额度让出来。
+        try:
+            from .xingshu import vram
+            from .xingshu.catalog import estimate_gb
+            vram.release("image")
+            vram.lease("mesh", estimate_gb("mesh", model_key), model_key)
+        except Exception:
+            pass
 
         # ★ 2026-12-06（本机）：建模前先把**出图模型彻底卸掉再回收**。
         #   实测：连续出几张图后进程私有内存涨到 8.5 GB，提交内存只剩 3 GB，

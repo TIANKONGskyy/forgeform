@@ -2,6 +2,21 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.33 — 星枢运行时：统一能力 / 模型目录 / 显存档本
+
+- 新增 `backend/xingshu/`：
+  - `catalog.py`：6–8 / 8–12 / 12–16 / ≥20 GB 四档矩阵、语言/图片/建模资产扫描、显存估算；
+  - `vram.py`：跨进程账本 `runtime/xingshu-vram.json`，`lease/release/next_evict`；
+  - `capabilities.py`：统一能力清单，合并 `firstrun` 的就绪状态。
+- 星枢服务新增 `GET 8090/capabilities`：一次返回档位、言/图/形状态、模型清单和显存账本。
+- `tools/ff_llm.py` 加载/卸载语言模型时写账本；`backend/pipeline.py` 出图/建模时
+  release 对方、lease 自己（真正加载仍由铸想后端完成）。
+- 新增 `tools/xingshu.py`：`capabilities` / `tier --all` / `vram`。
+- 实测（V100 32G）：`/load` 后账本 `chat=1.79 GB`；`/unload` 立即回到 0；
+  `/capabilities` 同时返回言/图/形，图未就绪、形就绪。
+- 档位测试覆盖 6/8/10/12/14/16/24 GB：每档都含星枢引擎 + 图片 + 建模下载项，
+  且没有 Ollama；单阶段最大预算均不超过该档显存。
+
 ## v4.6.32 — 星枢定位：语言 / 图片 / 建模的本地 AI 栈
 
 - 明确星枢不是单聊天服务，而是铸想的本地 AI 运行时；新增 `docs/星枢-本地栈.md`：

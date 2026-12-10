@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -33,6 +34,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 MODELS_DIR = ROOT / "models" / "llm"
 # CPU / Vulkan / CUDA 三套二进制，谁在就用谁（Vulkan/CUDA 会带 -ngl）
 BIN_CANDIDATES = [
@@ -212,6 +215,11 @@ def load(model_id: str = "", ctx: int = 4096) -> dict:
                               last_used=time.time(),
                               requests=0, stream_requests=0,
                               completion_tokens=0, prompt_tokens=0, last_ttft_ms=0)
+                try:
+                    from backend.xingshu import vram
+                    vram.lease("chat", path.stat().st_size / 1024 ** 3 + 0.6, alias)
+                except Exception:
+                    pass
                 return {"ok": True, "model": alias, "port": _llama_port}
             time.sleep(0.3)
         proc.terminate()
@@ -223,6 +231,11 @@ def unload() -> dict:
     with _lock:
         proc = _state.get("proc")
         _state.update(proc=None, model="", started_at=0.0)
+        try:
+            from backend.xingshu import vram
+            vram.release("chat")
+        except Exception:
+            pass
         if not proc:
             _kill_stale(_llama_port)          # 不是我们的子进程也可能是孤儿，一起清
             return {"ok": True, "unloaded": False}
@@ -307,6 +320,14 @@ class Handler(BaseHTTPRequestHandler):
                 "tok_per_s": round(ct / up, 1) if up > 0.5 else 0,
                 "engine": "llama.cpp", "ngl": _gpu_ngl(),
             })
+        if path == "/capabilities":
+            # 星枢总能力：语言 + 图片 + 建模；图/形由铸想后端提供，这里汇总。
+            try:
+                from backend.xingshu.capabilities import payload
+                return self._json(payload())
+            except Exception as exc:                    # noqa: BLE001
+                return self._json({"runtime": "星枢 XingShu",
+                                   "error": f"{type(exc).__name__}: {exc}"}, 500)
         return self._json({"error": "not found"}, 404)
 
     def do_POST(self):
