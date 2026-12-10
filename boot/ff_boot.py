@@ -122,8 +122,11 @@ def mirror_urls(path: str) -> list[str]:
     override = os.environ.get("FF_GH_BASE", "").strip()
     if override:
         return [f"{override.rstrip('/')}/{path.lstrip('/')}"]
-    base = f"https://github.com/{REPO}/{path.lstrip('/')}"
     out = []
+    # 国内默认：Gitee Release 资产优先（2026-12-10）。
+    if path.startswith("releases/download/"):
+        out.append(f"https://gitee.com/zyktspace/forgeform/{path.lstrip('/')}")
+    base = f"https://github.com/{REPO}/{path.lstrip('/')}"
     for m in MIRRORS:
         out.append((m + base) if m else base)
     return out
@@ -159,7 +162,15 @@ def probe() -> dict:
 
 
 def resolve_tag(mirror: str | None = None) -> str:
-    """通过镜像拿最新 tag（失败就返回空，由调用方决定用哪个版本）。"""
+    """拿最新 tag：Gitee 优先，GitHub/镜像兜底。"""
+    try:
+        r = _req("https://gitee.com/api/v5/repos/zyktspace/forgeform/releases/latest", timeout=12)
+        if r.status_code == 200:
+            tag = (r.json() or {}).get("tag_name") or ""
+            if tag:
+                return tag
+    except Exception:
+        pass
     base = f"https://api.github.com/repos/{REPO}/releases?per_page=5"
     for prefix in ([mirror] if mirror is not None else MIRRORS):
         try:

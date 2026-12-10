@@ -162,6 +162,35 @@ def _download_first(urls: list[str], dest: Path, log=print, timeout: int = 30) -
     return False, ""
 
 SITE_MANIFEST = "https://zykt.space/downloads/forgeform-latest.json"
+GITEE_API = "https://gitee.com/api/v5/repos/zyktspace/forgeform/releases/latest"
+
+
+def _gitee_latest(cur: str, timeout: int = 5) -> dict | None:
+    """Gitee 是默认下载源；API 免登录，Release 附件可直接下。"""
+    try:
+        req = urllib.request.Request(GITEE_API, headers={"User-Agent": "ForgeForm-launcher"})
+        with _route_open(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        latest = str(d.get("tag_name") or "").lstrip("v")
+        if not latest:
+            return None
+        zip_url = ""
+        for a in d.get("assets") or []:
+            name = str(a.get("name") or "")
+            if name in (f"forgeform-v{latest}.zip", f"forgeform-{latest}.zip"):
+                zip_url = str(a.get("browser_download_url") or "")
+                break
+        if not zip_url:
+            zip_url = (f"https://gitee.com/zyktspace/forgeform/releases/download/"
+                       f"v{latest}/forgeform-v{latest}.zip")
+        return {
+            "ok": True, "has_network": True, "current": cur, "latest": latest,
+            "newer": _version_tuple(latest) > _version_tuple(cur),
+            "url": zip_url, "zip_url": zip_url, "tar_url": "",
+            "size_mb": 0.0, "source": "gitee",
+        }
+    except Exception:
+        return None
 
 
 def _site_latest(cur: str, timeout: int = 5) -> dict | None:
@@ -204,6 +233,10 @@ def check_update(timeout: int = 3) -> dict:
     超时短（4 秒）—— 启动时不能让用户干等。失败就当作没有网络。
     """
     cur = local_version()
+    # 默认国内源：Gitee。它通就不再去等 GitHub（国内直连经常 4 秒白等）。
+    gitee = _gitee_latest(cur, timeout=max(3, timeout))
+    if gitee:
+        return gitee
     # ★ 2026-11-14：改成 gh-proxy 优先 + 并行查。
     #   实测：国内直连 api.github.com 必超时（4 秒白等），再走 gh-proxy 又花几秒，
     #   加起来 12.7 秒 —— 双击启动时用户会以为程序卡死了。
@@ -360,8 +393,8 @@ def auto_update(quiet: bool = False, *, ignore_pin: bool = False) -> dict:
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
         from tools.fetch_update import fetch, safe_extract
-        if upd.get("source") == "site" and (upd.get("zip_url") or upd.get("tar_url")):
-            # GitHub 发不出去时走站点 zip；safe_extract 只支持 zip。
+        if upd.get("source") in ("site", "gitee") and (upd.get("zip_url") or upd.get("tar_url")):
+            # 站点 / Gitee 都是 zip；safe_extract 只支持 zip。
             dl_url = upd.get("zip_url") or upd.get("tar_url")
             suffix = ".zip" if str(dl_url).endswith(".zip") else ".tar"
             dest = ROOT / 'runtime' / 'update-downloads' / f"forgeform-{upd['latest']}{suffix}"

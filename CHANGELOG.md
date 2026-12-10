@@ -2,6 +2,19 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.36 — 默认 Gitee 下载 + 安装/卸载实测
+
+- 更新与安装默认源改为 **Gitee**（`zyktspace/forgeform`）：
+  - `tools/bootstrap.check_update` 先查 Gitee Release，返回 `source=gitee`；
+  - `auto_update` 支持 Gitee zip，不再回落到 GitHub；
+  - `boot/ff_boot.py` 的 `tag` 和 `install` 优先 Gitee 资产，GitHub/镜像只做兜底。
+- 实测（本机）：
+  - `check_update`：4.6.34 → 4.6.35，`source=gitee`；
+  - `auto_update`：Gitee 下载并合并成功，VERSION=4.6.35；
+  - `ff_boot.py tag` → `v4.6.35`；`install --tag v4.6.35` 从 Gitee 下载 4.8 MB，5 秒完成，解压出 app.py；
+  - 从 Gitee 解压出的 4.6.35 跑 `tools/uninstall.py --yes`：收尾进程删除安装目录，8 秒后复查目录不存在，无残留；
+  - Gitee Release 附件公开下载 HTTP 200，sha256 与机房一致。
+
 ## v4.6.35 — 卸载检查：先结束星枢内核再删目录
 
 - 发现：`uninstall_finisher.py` 只结束 python/powershell/cmd，**没结束 `llama-server.exe`**；
