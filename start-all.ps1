@@ -54,6 +54,7 @@ Write-Host "  Disk: D drive $diskFreeGB GB free" -ForegroundColor Yellow
 # 0.5 ADAPTIVE DECISION
 # ─────────────────────────────────────────────────────────
 $dualGPU = ($gpuCount -ge 2) -and ($gpuMemGB.Count -ge 2) -and ($gpuMemGB[0] -ge 16) -and ($gpuMemGB[1] -ge 16)
+$reserveVram = if ($gpuMemGB.Count -ge 1 -and $gpuMemGB[0] -lt 8) { '1' } elseif ($gpuMemGB.Count -ge 1 -and $gpuMemGB[0] -lt 12) { '2' } else { '4' }
 if ($dualGPU) {
     Write-Host "  -> dual-GPU mode: ComfyUI x2 (8188 image + 8189 video/3d)" -ForegroundColor Green
 } else {
@@ -141,7 +142,7 @@ if ($dualGPU) {
         Write-Host "  (3/4) ComfyUI 8188 (GPU0) starting..." -ForegroundColor Yellow
         $env:CUDA_VISIBLE_DEVICES = '0'
         Start-Process -FilePath $FF_COMFY_PY `
-            -ArgumentList 'main.py','--port','8188','--reserve-vram','4' `
+            -ArgumentList 'main.py','--port','8188','--reserve-vram',$reserveVram `
             -WorkingDirectory $FF_COMFY `
             -RedirectStandardOutput (Join-Path $logDir 'comfyui-8188-stdout.log') `
             -RedirectStandardError (Join-Path $logDir 'comfyui-8188-stderr.log') `
@@ -154,7 +155,7 @@ if ($dualGPU) {
         Write-Host "  (3/4) ComfyUI 8189 (GPU1) starting..." -ForegroundColor Yellow
         $env:CUDA_VISIBLE_DEVICES = '1'
         Start-Process -FilePath $FF_COMFY_PY `
-            -ArgumentList 'main.py','--port','8189','--reserve-vram','4' `
+            -ArgumentList 'main.py','--port','8189','--reserve-vram',$reserveVram `
             -WorkingDirectory $FF_COMFY `
             -RedirectStandardOutput (Join-Path $logDir 'comfyui-8189-stdout.log') `
             -RedirectStandardError (Join-Path $logDir 'comfyui-8189-stderr.log') `
@@ -184,7 +185,7 @@ if ($dualGPU) {
     } else {
         Write-Host "  (3/4) ComfyUI 8188 (single-GPU) starting..." -ForegroundColor Yellow
         Start-Process -FilePath $FF_COMFY_PY `
-            -ArgumentList 'main.py','--port','8188','--disable-cuda-malloc','--use-pytorch-cross-attention' `
+            -ArgumentList 'main.py','--port','8188','--disable-cuda-malloc','--use-pytorch-cross-attention','--reserve-vram',$reserveVram `
             -WorkingDirectory $FF_COMFY `
             -RedirectStandardOutput (Join-Path $logDir 'comfyui-8188-stdout.log') `
             -RedirectStandardError (Join-Path $logDir 'comfyui-8188-stderr.log') `

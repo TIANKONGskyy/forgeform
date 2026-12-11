@@ -2,6 +2,17 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.43 — 笔记本硬件自适应
+
+- 新增 `backend/laptop_profile.py` + `tools/laptop_tune.py`：
+  - 6–8 / 8–12 / 12–16 / ≥20 GB 四档；
+  - 自动写 `low_memory`、图片上限、3D octree、图片质量、HD 重绘；
+  - 读取物理内存与 Windows 提交上限，提示页面文件 16 GB。
+- `start-all.ps1` 的 ComfyUI `--reserve-vram` 改为按显存动态：
+  <8 GB→1、8–12 GB→2、≥12 GB→4；单卡路径也带上预留。
+- 文档 `docs/笔记本优化.md`：6 GB 卡 512/192、页面文件设置、串行显存原则。
+- 本机 profile 实测：V100 32G → ≥20 GB 档（1024/512/高质量）；6 GB 模拟 → 512/192/low_memory。
+
 ## v4.6.42 — 纯 Python 骨骼/贴图接进铸想
 
 - 能力台「骨骼绑定」的 `template` 档改为 **纯 Python**：`backend/rigging.bind_model`
