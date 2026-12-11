@@ -36,6 +36,39 @@ def _prepare_model_in_background() -> None:
     threading.Thread(target=run, daemon=True, name='foreground-model-setup').start()
 
 
+def _fit_white(img, alpha, pad_ratio: float = 0.08):
+    """贴边兜底：按 alpha 轮廓裁切 → 留 8% 白边 → 贴回白底。
+
+    贴边不等于主体不完整：按 mask bbox 裁下来、四周补白，主体不丢，白底也回来。
+    """
+    from PIL import Image
+    import numpy as np
+
+    a = np.asarray(alpha)
+    ys, xs = np.where(a > 32)
+    if ys.size == 0:
+        return None
+    y0, y1, x0, x1 = int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())
+    w, h = img.size
+    bw, bh = x1 - x0 + 1, y1 - y0 + 1
+    if bw < w * 0.08 or bh < h * 0.08:
+        return None
+    pad = int(max(bw, bh) * pad_ratio)
+    crop = img.crop((x0, y0, x1 + 1, y1 + 1))
+    cw, ch = crop.size
+    side = max(cw, ch) + pad * 2
+    canvas = Image.new("RGBA", (side, side), (255, 255, 255, 255))
+    canvas.alpha_composite(crop, ((side - cw) // 2, (side - ch) // 2))
+    out = canvas.resize((w, h), Image.LANCZOS)
+    arr = np.asarray(out.convert("RGB")).astype(np.int16)
+    k = max(2, min(w, h) // 60)
+    border = np.concatenate([arr[:k].reshape(-1, 3), arr[-k:].reshape(-1, 3),
+                             arr[:, :k].reshape(-1, 3), arr[:, -k:].reshape(-1, 3)])
+    if border.mean() < 246:
+        return None
+    return out.convert("RGB")
+
+
 def composite_white(path: str) -> tuple[bool, str]:
     from PIL import Image
     import numpy as np
@@ -63,6 +96,20 @@ def composite_white(path: str) -> tuple[bool, str]:
             return False, "主体分离不可靠，保留原图"
         edges = (opaque[0, :], opaque[-1, :], opaque[:, 0], opaque[:, -1])
         if any(float(edge.mean()) > 0.01 for edge in edges):
+            fitted = _fit_white(img, alpha)
+            if fitted is not None:
+                fd2, name2 = tempfile.mkstemp(prefix=".forge-white-", suffix=".png", dir=src.parent)
+                os.close(fd2)
+                tmp2 = Path(name2)
+                try:
+                    fitted.save(tmp2, format="PNG")
+                    original_path = src.with_name(src.stem + "_original.png")
+                    if not original_path.exists():
+                        shutil.copy2(src, original_path)
+                    os.replace(tmp2, src)
+                finally:
+                    tmp2.unlink(missing_ok=True)
+                return True, "主体贴边：已按轮廓裁切 + 白边补齐（原图已保留）"
             return False, "主体或附着物碰到画面边缘，可能不完整；保留原图，建议重新生成"
         # A detached tail/limb can pass the area and edge checks above.  We
         # cannot know whether separate objects are intentional, so do not

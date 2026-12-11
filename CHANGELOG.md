@@ -2,6 +2,17 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.39 — 白底贴边修复 + CLIP 前缀按段清理
+
+- 白底合成：主体贴边不再一律“保留原图”，改为按 mask bbox 裁切 → 四周补 8% 白边 →
+  自检四边均值 >246 才采纳；mask 不可靠/两团分离仍拒绝。原图保留为 `_original.png`。
+  笔记本实测同批 5 主体×2 候选白底从 6/10 → 10/10，回放旧图修好 4/6。
+- `ensure_view_clause` 补回构图：`whole subject visible with white margin`，
+  避免主体撑满画面导致 mask 顶边。
+- `fit_clip_budget` 的模板前缀改为按逗号段清理，视角句在前时也能去掉
+  `a single 3d reference image of`，省 6 个词（43→37）。
+- 测试：`test_prompt_safety` / `test_white_background_consistency` 35 条通过。
+
 ## v4.6.38 — ROI 区域修复原型 + 低配档自愈
 
 - 新增 `tools/region_refine.py`：裁 ROI（12% 上下文）→ 放大重绘（保留长宽比）→

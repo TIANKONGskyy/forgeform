@@ -58,7 +58,8 @@ def test_uncertain_segmentation_preserves_original(tmp_path, monkeypatch):
     assert image.read_bytes() == original
 
 
-def test_foreground_clipped_at_edge_keeps_original(tmp_path):
+def test_foreground_clipped_at_edge_is_fitted_with_margin(tmp_path):
+    """贴边不再一律放弃：按 mask bbox 裁切 + 白边补齐，主体不丢。"""
     from PIL import Image, ImageDraw
     from backend.white_background import composite_white
     path = tmp_path / 'clipped.png'
@@ -67,8 +68,11 @@ def test_foreground_clipped_at_edge_keeps_original(tmp_path):
     img.save(path)
     before = path.read_bytes()
     ok, note = composite_white(str(path))
-    assert not ok and '边缘' in note
-    assert path.read_bytes() == before
+    assert ok and ('贴边' in note or '白边' in note)
+    assert path.read_bytes() != before
+    with Image.open(path) as out:
+        assert out.convert('RGB').getpixel((0, 0)) == (255, 255, 255)
+    assert (tmp_path / 'clipped_original.png').is_file()
 
 
 def test_detached_foreground_fragment_preserves_original(tmp_path):

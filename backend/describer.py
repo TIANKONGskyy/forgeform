@@ -586,7 +586,9 @@ def ensure_view_clause(prompt: str) -> str:
         return prompt
     if _VIEW_RE.search(prompt):
         return prompt
-    return "three-quarter view from slightly above, " + prompt.strip()
+    # 构图不是样板话：主体撑满画面会让 rembg mask 顶到边，白底和 3D 都吃亏。
+    return ("three-quarter view from slightly above, whole subject visible with white margin, "
+            + prompt.strip())
 
 
 def fit_clip_budget(prompt: str, max_words: int = CLIP_SAFE_WORDS,
@@ -612,9 +614,12 @@ def fit_clip_budget(prompt: str, max_words: int = CLIP_SAFE_WORDS,
     text = prompt or ""
     # 模板自带的前缀（"a single realistic 3d reference image of …"）是样板话，占 7 个词却
     # 不带主体信息 —— 先摘掉，省下来的预算留给真正的属性（"holding a black smartphone"）。
-    text = re.sub(r"^\s*a\s+single\s+(?:realistic\s+)?(?:3d\s+)?reference\s+image\s+of\s+",
-                  "", text, flags=re.I)
-    text = re.sub(r"^\s*a\s+single\s+", "", text, flags=re.I)
+    # ★ 2026-12-11：ensure_view_clause 会把视角句放最前，不能只锚 ^；按逗号段摘。
+    _segs = [s.strip() for s in text.split(",") if s.strip()]
+    _segs = [re.sub(r"^\s*a\s+single\s+(?:realistic\s+)?(?:3d\s+)?reference\s+image\s+of\s+",
+                    "", s, flags=re.I) for s in _segs]
+    _segs = [re.sub(r"^\s*a\s+single\s+", "", s, flags=re.I) for s in _segs]
+    text = ", ".join(_segs)
     if len(text.split()) <= max_words:
         return text
     segs = [s.strip() for s in text.split(",") if s.strip()]
