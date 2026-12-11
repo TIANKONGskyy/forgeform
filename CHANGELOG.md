@@ -2,6 +2,20 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.37 — 核心能力换方式实测 + 清理
+
+- 实测路径（不只 pytest）：
+  - LLM：`/v1/chat/completions` 非流式、流式、`/load`、`/unload`、`/metrics`；
+  - 图片：`Pipeline.generate_images` 走 ComfyUI SDXL，512×512，真实产出 PNG；
+  - 3D：`Pipeline.generate_3d` 走 hy3dgen 2mini，192 octree，真实产出 GLB；
+  - 模型：`list/download/delete`（含 LLM 单项）；
+  - 安装/卸载：Gitee 包下载、boot 解压、`tools/uninstall.py --yes`。
+- 修：SDXL 偶发把“单只杯子”画成 2×2 拼图。负向词加入
+  `collage, grid, split screen, contact sheet, multiple panels`；复测输出单只绿色马克杯。
+- 删：`tools/xingshu_doctor.py` 与 `tools/xingshu.py capabilities` 功能重复，
+  统一到后者；文档同步。
+- 3D 实测：384,876 面 → 保留最大连通块 182,508 面，水密=是，质量闸通过。
+
 ## v4.6.36 — 默认 Gitee 下载 + 安装/卸载实测
 
 - 更新与安装默认源改为 **Gitee**（`zyktspace/forgeform`）：

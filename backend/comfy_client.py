@@ -675,6 +675,9 @@ class ComfyUIClient:
         model = params.get("model_config", {})
         prompt_text = params.get("prompt", "")
         negative = params.get("negative_prompt", "") or model.get("negative", "")
+        # 实测 SDXL 偶发把“单只杯子”画成 2x2 拼图/四宫格；负向明确排除拼版。
+        _no_grid = "collage, grid, split screen, contact sheet, multiple panels"
+        negative = (negative + ", " + _no_grid) if negative else _no_grid
         width = params.get("width", 1024)
         height = params.get("height", 1024)
         steps = int(params.get("steps") or model.get("steps") or 25)
