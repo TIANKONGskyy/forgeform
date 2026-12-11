@@ -967,7 +967,9 @@ class Pipeline:
     def enhance_image(self, image_path: str, prompt: str, model_key: str = "flux",
                       quality_name: str = "标准", resolution: str = "1024×1024",
                       negative: str = "", seed: int = -1, denoise: float = 0.5,
-                      progress_cb: Callable = None, steps_override: int = 0) -> str:
+                      progress_cb: Callable = None, steps_override: int = 0,
+                      width_override: int = 0, height_override: int = 0,
+                      force_hd: bool = False) -> str:
         """img2img 高清重绘：把候选低精度图提升到目标分辨率/质量
         返回新图路径，失败返回空字符串
         steps_override（2026-08-14）：>0 时覆盖质量档位步数，让步数滑块对高清重绘也生效
@@ -979,7 +981,7 @@ class Pipeline:
         #   实测（RTX 3060 Laptop 6GB / 15.8GB）：1024×1024、37 步、denoise 0.5 会把
         #   虚拟内存打到 30.1/30.4 GB，一步 47 秒，整体近 2 小时，用户看到的是"假死"。
         decision = hd_redraw_policy(self.config)
-        if decision != "on":
+        if decision != "on" and not force_hd:
             self._log(f"⏭️ 跳过高清重绘（{decision}）：直接用已选候选图建模")
             return ""
 
@@ -993,6 +995,10 @@ class Pipeline:
                 width, height = res_map[resolution]
             else:
                 width, height = 1024, 1024
+            if width_override > 0 and height_override > 0:
+                # ROI 修复要保留裁剪区域的长宽比；只放大、不拉成正方形。
+                width = max(64, int(round(width_override / 8) * 8))
+                height = max(64, int(round(height_override / 8) * 8))
 
             # 2. 模型配置
             img_models = self.config.get("models", {}).get("image", {})
