@@ -138,9 +138,17 @@ def do_rig(mesh_path, tier, template, progress=None):
 
 
 def do_paint(mesh_path, image_path, quality, progress=None):
-    """贴图：完整档 / 快速档。"""
+    """贴图：完整档 / 快速档 / 纯 Python 投影。"""
     if not mesh_path or not image_path or not Path(mesh_path).is_file() or not Path(image_path).is_file():
         return None, "需要同时提供存在的网格和参考图文件"
+    if quality == "纯 Python 投影（秒级，预览）":
+        from tools.skeleton_texture import build as _skintex
+        out = _out_dir("paint") / f"painted_{int(time.time())}.glb"
+        r = _skintex(mesh_path, image_path, out, template="axis",
+                     max_faces=120000, uv_texture=True)
+        if r.get("ok"):
+            return r["out"], "✓ 纯 Python 投影完成：xatlas UV + 1024² 贴图（不依赖 ComfyUI）"
+        return None, "✗ 投影失败"
     _free_gpu()   # Only release resources after validating inputs.
     import importlib.util
 
@@ -316,7 +324,7 @@ def render():
                         rig_tier = gr.Radio(
                             ["template", "riganything"],
                             value="template",
-                            label="档位（template=CPU 快；riganything=角色语义骨，要 5 GB 显存）")
+                            label="档位（template=纯 Python 模板骨；riganything=角色语义骨，要 5 GB 显存）")
                         rig_tmpl = gr.Dropdown(
                             ["auto", "humanoid", "quadruped", "aircraft", "chain"],
                             value="auto", label="模板（仅 template 档有效）")
@@ -340,7 +348,8 @@ def render():
                     paint_mesh = gr.File(label="网格", file_types=[".stl", ".glb", ".obj"])
                     paint_img = gr.Image(label="参考图（白底原图最好）", type="filepath")
                 paint_quality = gr.Radio(
-                    ["完整档（6 视角 · 约 20 分钟）", "快速档（预览，约 8 分钟）"],
+                    ["完整档（6 视角 · 约 20 分钟）", "快速档（预览，约 8 分钟）",
+                     "纯 Python 投影（秒级，预览）"],
                     value="快速档（预览，约 8 分钟）", label="质量档")
                 paint_btn = gr.Button("开始上色", variant="primary")
                 paint_out = gr.Model3D(label="上色结果", height=300)

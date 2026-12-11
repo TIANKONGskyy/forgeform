@@ -146,7 +146,10 @@ def heal(config_path: Path) -> list[str]:
         runtime["low_memory"] = False
         runtime["max_image_dimension"] = 1024
         runtime["max_3d_octree"] = max(int(runtime.get("max_3d_octree") or 0), 384 if vram < 24 else 512)
-        stages.setdefault("image", {})["hd_redraw"] = "on"
+        img_stage = stages.setdefault("image", {})
+        if str(img_stage.get("default_quality") or "标准") in ("", "标准"):
+            img_stage["default_quality"] = "高质量"
+        img_stage["hd_redraw"] = "on"
         changed.append(f"runtime: 低配档 → {vram:.0f} GB 档（图片 1024 / 3D {runtime['max_3d_octree']} / 高清重绘 on）")
 
     for kind, stage in (("image", "image"), ("3d", "3d")):

@@ -94,14 +94,14 @@ def bind_model(input_path, output_dir, *, tier="template", template="auto",
     """把一个 GLB/STL 绑上骨架，产出**新文件**（原资产不动）。
 
     Args:
-        tier: "template"（模板骨架，CPU，8–68 s）| "riganything"（51 骨角色档，需 4.7 GB 显存）
+        tier: "template"/"python"（纯 Python 模板骨架，秒级）| "riganything"（角色档）
         template: auto|humanoid|quadruped|aircraft|chain
     Returns: {"path","log","job","joints","seconds","tier"}
     """
     src = Path(input_path).resolve()
     if not src.is_file() or src.suffix.lower() not in (".glb", ".stl", ".obj"):
         raise ValueError("请提供 .glb / .stl / .obj 模型")
-    if not TOOL.is_file():
+    if tier not in ("python", "template") and not TOOL.is_file():
         raise RuntimeError(f"缺少绑定执行器 {TOOL}")
 
     reason = _busy_reason()
@@ -132,8 +132,23 @@ def bind_model(input_path, output_dir, *, tier="template", template="auto",
         env = dict(os.environ)
         env.update(PYTHONPATH="", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
         out_dir.mkdir(parents=True, exist_ok=True)
-        # Each invocation gets an isolated output directory. A failed process
-        # must never return an older rig from a previous job.
+        # 纯 Python 蒙皮：不启动 Blender，也不再依赖 asset_refine_rig。
+        if tier in ("python", "template"):
+            from subprocess import run as _run
+            tpl = template if template in ("humanoid", "quadruped", "axis") else "axis"
+            target = out_dir / f"rigged_{job[:12]}.glb"
+            proc = _run([PY, str(ROOT / "tools" / "skeleton_skin.py"),
+                         "--mesh", str(src), "--out", str(target), "--template", tpl],
+                        capture_output=True, env=env, cwd=str(ROOT), timeout=timeout)
+            log = (proc.stdout or b"").decode("utf-8", "replace") + \
+                  (proc.stderr or b"").decode("utf-8", "replace")
+            if proc.returncode != 0 or not target.is_file():
+                raise RuntimeError(f"纯 Python 绑定失败（退出码 {proc.returncode}）：{log[-400:]}")
+            info = _validate_glb(target)
+            return {"path": str(target), "log": log[-2000:], "job": job,
+                    "joints": info.get("joints", 0),
+                    "seconds": round(time.monotonic() - t0, 1), "tier": "python"}
+        # 旧 Blender/RigAnything 路径保留给显式 tier，不再作为默认。
         with tempfile.TemporaryDirectory(prefix="rig-job-", dir=out_dir) as job_dir:
             proc = subprocess.run(
                 [PY, str(TOOL), "rig", "--mesh", str(src), "--out-dir", job_dir,

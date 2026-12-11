@@ -142,7 +142,7 @@ def test_bind_model_reports_missing_executor(tmp_path: Path, monkeypatch):
     mesh.write_bytes(b"solid x\nendsolid x\n")
     monkeypatch.setattr(rigging, "TOOL", tmp_path / "no_such_tool.py")
     with pytest.raises(RuntimeError) as ei:
-        rigging.bind_model(str(mesh), str(tmp_path / "out"))
+        rigging.bind_model(str(mesh), str(tmp_path / "out"), tier="riganything")
     assert "执行器" in str(ei.value)
 
 

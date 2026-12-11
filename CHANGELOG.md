@@ -2,6 +2,16 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.42 — 纯 Python 骨骼/贴图接进铸想
+
+- 能力台「骨骼绑定」的 `template` 档改为 **纯 Python**：`backend/rigging.bind_model`
+  内部调 `tools/skeleton_skin.py`，不再启动 Blender；默认产出带
+  `JOINTS_0/WEIGHTS_0/skins` 的 GLB。RigAnything 仍保留为显式可选档。
+- 能力台「贴图」新增 **纯 Python 投影（秒级，预览）**：`tools/skeleton_texture`
+  做三平面投影 + xatlas UV + 1024² 贴图，不依赖 ComfyUI。
+- 大显存机器启动自愈时，图片默认质量从“标准”抬到“高质量”（低配机器保持标准）。
+- 实测：方块 `template` 绑定 17 关节 1.7 s；马克杯纯 Python 投影输出 GLB 成功。
+
 ## v4.6.41 — 纯 Python 蒙皮（GLB skin + 挥手动画）
 
 - 新增 `tools/skeleton_skin.py`：
