@@ -29,7 +29,10 @@ def test_successful_rig_returns_only_current_job(tmp_path, monkeypatch):
     monkeypatch.setattr(rigging, "_validate_glb", lambda path: {"joints": 14, "skins": 1})
     def run(args, **kwargs):
         from pathlib import Path
-        Path(args[args.index("--out-dir") + 1], "current_rigged.glb").write_bytes(b"new")
+        if "--out" in args:
+            Path(args[args.index("--out") + 1]).write_bytes(b"new")
+        else:
+            Path(args[args.index("--out-dir") + 1], "current_rigged.glb").write_bytes(b"new")
         return SimpleNamespace(returncode=0, stdout=b"ok", stderr=b"")
     monkeypatch.setattr(rigging.subprocess, "run", run)
     result = rigging.bind_model(source, output)
