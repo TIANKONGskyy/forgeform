@@ -25,6 +25,17 @@ from . import model_policy
 OLLAMA_URL = "http://127.0.0.1:11434"
 SKIP_LLM_HINTS = ("embed", "bge", "nomic", "minilm", "rerank")
 
+
+def _total_vram_gb() -> float:
+    try:
+        import subprocess
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=3)
+        return round(float((out.stdout or "0").strip().splitlines()[0]) / 1024, 1)
+    except Exception:
+        return 0.0
+
 # SD1.5 的质量档位 CFG 表（笔记本 #25 实测：不声明的话档位只改步数，CFG 永远 7.5）。
 # 放在 config.json 的 models.image.sd15.guidance_tiers —— YAML 插件用的是简版解析器，
 # 不收嵌套结构，配置里是 JSON，天然支持。
@@ -126,6 +137,17 @@ def heal(config_path: Path) -> list[str]:
         return []
     stages = cfg.setdefault("stages", {})
     changed: list[str] = []
+
+    # 2026-12-11：配置是笔记本 6 GB 档（low_memory / 512 / 192），换到 ≥12 GB 卡上
+    # 还按低配跑，出图和建模就永远“远看还行、近看没细节”。这里只迁移这组特征值。
+    runtime = cfg.setdefault("runtime", {})
+    vram = _total_vram_gb()
+    if vram >= 12 and runtime.get("low_memory") and int(runtime.get("max_image_dimension") or 0) <= 512:
+        runtime["low_memory"] = False
+        runtime["max_image_dimension"] = 1024
+        runtime["max_3d_octree"] = max(int(runtime.get("max_3d_octree") or 0), 384 if vram < 24 else 512)
+        stages.setdefault("image", {})["hd_redraw"] = "on"
+        changed.append(f"runtime: 低配档 → {vram:.0f} GB 档（图片 1024 / 3D {runtime['max_3d_octree']} / 高清重绘 on）")
 
     for kind, stage in (("image", "image"), ("3d", "3d")):
         node = stages.setdefault(stage, {})
