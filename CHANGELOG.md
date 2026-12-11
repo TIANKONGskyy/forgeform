@@ -2,6 +2,18 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.41 — 纯 Python 蒙皮（GLB skin + 挥手动画）
+
+- 新增 `tools/skeleton_skin.py`：
+  - 模板骨骼（humanoid / quadruped / axis）；
+  - 每顶点最近两条骨段 + 反距离权重；
+  - 写 `JOINTS_0` / `WEIGHTS_0` / `inverseBindMatrices` / `skins`；
+  - `--wave` 给右手写 25° 挥手动画；
+  - 不调用 Blender / RigAnything，只用 `trimesh` / `numpy` / `pygltflib`。
+- 实测：方块 humanoid 17 关节 + wave；马克杯 80k 面 → 3 关节 skin，GLB 3 MB，
+  `pygltflib` 可读、`trimesh` 可加载。
+- 边界：模板骨架不是语义骨架，修长/趴伏姿态会偏；硬表面只有中轴骨。
+
 ## v4.6.40 — 骨骼线 + 投影贴图原型（不依赖第三方软件）
 
 - 新增 `tools/skeleton_texture.py`：
