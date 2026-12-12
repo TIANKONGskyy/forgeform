@@ -206,9 +206,11 @@ def _model_ready(kind: str, key: str, cfg: dict, p: dict, allow_comfy: bool = Tr
             if not p.get('hy3dgen'):
                 return False, '推理环境未安装 hy3dgen 和 torch'
             subfolder = str(mc.get('subfolder') or 'hunyuan3d-dit-v2-0')
-            if subfolder != 'hunyuan3d-dit-v2-mini':
+            vae_name = {'hunyuan3d-dit-v2-mini': 'hunyuan3d-vae-v2-mini',
+                        'hunyuan3d-dit-v2-0': 'hunyuan3d-vae-v2-0'}.get(subfolder)
+            if not vae_name:
                 return False, '尚未验证该建模模型的运行配置'
-            dit, vae = folder / subfolder, folder / 'hunyuan3d-vae-v2-mini'
+            dit, vae = folder / subfolder, folder / vae_name
             if not all((d / 'config.yaml').is_file() and _has_weight(d) for d in (dit, vae)):
                 return False, '建模配置或权重文件不完整'
         elif kind == 'image':

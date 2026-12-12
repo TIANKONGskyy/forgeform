@@ -22,6 +22,8 @@ from urllib.parse import urlsplit
 
 from . import model_policy
 
+ROOT = Path(__file__).resolve().parent.parent
+
 OLLAMA_URL = "http://127.0.0.1:11434"
 SKIP_LLM_HINTS = ("embed", "bge", "nomic", "minilm", "rerank")
 
@@ -141,6 +143,17 @@ def heal(config_path: Path) -> list[str]:
     # 2026-12-11：配置是笔记本 6 GB 档（low_memory / 512 / 192），换到 ≥12 GB 卡上
     # 还按低配跑，出图和建模就永远“远看还行、近看没细节”。这里只迁移这组特征值。
     runtime = cfg.setdefault("runtime", {})
+    # 2.1 权重在本机/项目 models 下时自动补 path，避免“模型入库但没路径”误报不可用。
+    mesh_models = cfg.setdefault("models", {}).setdefault("3d", {})
+    hy21 = mesh_models.get("hunyuan21")
+    if isinstance(hy21, dict) and not hy21.get("path"):
+        for cand in (ROOT / "models" / "hy3dgen" / "hunyuan3d-2",
+                     Path("D:/models/hy3dgen/hunyuan3d-2")):
+            if (cand / "hunyuan3d-dit-v2-0" / "model.fp16.safetensors").is_file():
+                hy21.update({"path": str(cand), "subfolder": "hunyuan3d-dit-v2-0",
+                             "backend": "hy3dgen"})
+                changed.append(f"models.3d.hunyuan21.path: {cand}")
+                break
     vram = _total_vram_gb()
     if vram >= 12 and runtime.get("low_memory") and int(runtime.get("max_image_dimension") or 0) <= 512:
         runtime["low_memory"] = False

@@ -2,6 +2,15 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.2.0 — Hunyuan3D 2.1 接入（可选最高画质）
+
+- 启动自愈会给 `models.3d.hunyuan21` 自动补本地路径：
+  `models/hy3dgen/hunyuan3d-2` 或 `D:/models/hy3dgen/hunyuan3d-2`；
+- `firstrun` 支持 2.1 的 `hunyuan3d-dit-v2-0` + `hunyuan3d-vae-v2-0` 就绪判断；
+- 实测 2.1 / 384 octree：**190.8 s，757,036 面，水密**（2mini 512 为 52 s / 413,768 面）；
+- 默认仍是 2mini（速度优先）；需要最高细节在「建模模型」里选 `hunyuan21`；
+- 安装仍走 tar 流式，20 s。
+
 ## v5.1.0 — 一键安装 118 s → 22 s
 
 - Release 增加 `.tar` 资产；`ff_boot` 优先流式下载+解压，避免 Windows 上 658 个小文件
