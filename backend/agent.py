@@ -74,6 +74,24 @@ TOOLS: dict[str, dict] = {
             "preset": "str，print_ready 等（可选）",
         },
     },
+    "make_pptx": {
+        "desc": "生成 PPT 文件；需要标题和每页要点，输出 .pptx 路径",
+        "args": {"title": "str", "subtitle": "str（可选）",
+                 "slides": "list[{title, bullets:[str], notes}]"},
+    },
+    "make_docx": {
+        "desc": "生成 Word 文档；输出 .docx 路径",
+        "args": {"title": "str", "paragraphs": "list[str] 或 [{heading, paragraphs}]"},
+    },
+    "make_xlsx": {
+        "desc": "生成 Excel 表格；输出 .xlsx 路径",
+        "args": {"title": "str", "sheets": "list[{name, rows:[[..]]}]"},
+    },
+    "make_website": {
+        "desc": "生成静态网站（index.html + style.css）；输出目录/首页路径",
+        "args": {"title": "str", "tagline": "str（可选）",
+                 "sections": "list[{heading, body, items}]"},
+    },
     "new_conversation": {"desc": "新建对话组（开始做下一个东西）", "args": {}},
     "switch_conversation": {
         "desc": "切换到历史对话组",
@@ -1129,10 +1147,92 @@ def _cold_start_timeout(timeout: int) -> int:
         return timeout
 
 
+def _artifact_intent(text: str) -> str:
+    t = (text or "").lower()
+    if re.search(r"ppt|演示文稿|幻灯片|slide", t):
+        return "make_pptx"
+    if re.search(r"网站|官网|网页|落地页|web ?site", t):
+        return "make_website"
+    if re.search(r"word|docx|文档|报告", t):
+        return "make_docx"
+    if re.search(r"excel|xlsx|表格|数据表", t):
+        return "make_xlsx"
+    return ""
+
+
+def _artifact_outline(name: str, text: str) -> dict:
+    """让本地模型补大纲；失败就用 _artifact_plan 的模板。"""
+    kind = {"make_pptx": "PPT", "make_website": "网站",
+            "make_docx": "Word 文档", "make_xlsx": "Excel 表格"}[name]
+    if name == "make_pptx":
+        ask = ('输出 JSON：{"title":"...","slides":[{"title":"...","bullets":["...","..."]}]}，'
+               '6 页以内，每页 2-4 个要点，中文，不要 Markdown。')
+    elif name == "make_website":
+        ask = ('输出 JSON：{"title":"...","tagline":"...","sections":[{"heading":"...",'
+               '"body":"...","items":["..."]}]}，4-6 个 section，中文，不要 Markdown。')
+    elif name == "make_docx":
+        ask = '输出 JSON：{"title":"...","paragraphs":[{"heading":"...","paragraphs":["..."]}]}，中文。'
+    else:
+        ask = '输出 JSON：{"title":"...","sheets":[{"name":"...","rows":[["列1","列2"],["..."]]}]}，中文。'
+    try:
+        raw = _call_model(f"为这个需求生成{kind}内容：{text}\n{ask}\n只输出 JSON。",
+                          timeout=90, json_mode=True)
+        try:
+            obj = _extract_json(raw)
+        except Exception:
+            obj = json.loads(raw)
+        if isinstance(obj, dict):
+            out = {}
+            for key in ("title", "subtitle", "tagline", "slides", "sections",
+                        "paragraphs", "sheets"):
+                if key in obj and obj[key]:
+                    out[key] = obj[key]
+            if name == "make_pptx" and out.get("slides"):
+                return out
+            if name == "make_website" and out.get("sections"):
+                return out
+            if name == "make_docx" and out.get("paragraphs"):
+                return out
+            if name == "make_xlsx" and out.get("sheets"):
+                return out
+    except Exception:
+        pass
+    return {}
+
+
+def _artifact_plan(name: str, text: str) -> dict:
+    title = re.sub(r"(做|生成|写|一份|一个|的|ppt|PPT|演示文稿|幻灯片|网站|官网|网页|文档|报告|表格)",
+                   " ", text or "").strip()[:60] or "铸想产物"
+    if name == "make_pptx":
+        args = {"title": title, "slides": [
+            {"title": "背景", "bullets": [text[:120]]},
+            {"title": "核心内容", "bullets": ["要点一", "要点二", "要点三"]},
+            {"title": "下一步", "bullets": ["确认方向", "补充数据", "开始制作"]},
+        ]}
+    elif name == "make_website":
+        args = {"title": title, "tagline": text[:120],
+                "sections": [{"heading": "产品", "body": text[:200],
+                              "items": ["本地运行", "对话式生成"]},
+                             {"heading": "能力", "body": "出图、建模、Agent 工具"}]}
+    elif name == "make_docx":
+        args = {"title": title, "paragraphs": [text[:300],
+                                               {"heading": "说明", "paragraphs": ["由铸想 Agent 生成"]}]}
+    else:
+        args = {"title": title, "sheets": [{"name": "Sheet1",
+                                            "rows": [["项目", "内容"], ["需求", text[:120]]]}]}
+    args.update(_artifact_outline(name, text))
+    return {"understanding": [f"生成 {name}"],
+            "reply": f"我来生成这个{ {'make_pptx':' PPT','make_website':'网站','make_docx':' Word 文档','make_xlsx':' Excel 表格'}[name] }。",
+            "actions": [{"name": name, "args": args}], "thinking": ""}
+
+
 def plan(user_text: str, state: dict, timeout: int = 75) -> Optional[dict]:
     """让 LLM 决定这一轮要做什么。返回 {understanding, reply, actions} 或 None（走兜底）"""
     if not (user_text or "").strip():
         return None
+    _artifact = _artifact_intent(user_text)
+    if _artifact:
+        return _artifact_plan(_artifact, user_text)
     from . import gpu_state
     if gpu_state.is_generating():
         return {
@@ -1228,6 +1328,10 @@ def plan_stream(user_text: str, state: dict, timeout: int = 180):
     """
     if not (user_text or "").strip():
         yield {"plan": None}
+        return
+    _artifact = _artifact_intent(user_text)
+    if _artifact:
+        yield {"plan": _artifact_plan(_artifact, user_text)}
         return
     from . import gpu_state
     if gpu_state.is_generating():

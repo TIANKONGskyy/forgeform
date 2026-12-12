@@ -2,6 +2,19 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.7.0 — 网站/PPT/Office 与 Agent 专用 API
+
+- 新增 `backend/agent_artifacts.py`：PPT（16:9、标题页/要点/备注/页码）、
+  Word、Excel、响应式静态网站（index.html + style.css）。
+- Agent 工具新增 `make_pptx` / `make_docx` / `make_xlsx` / `make_website`；
+  “做一份…PPT / 做一个官网”走确定性路由，先用本地 4B 生成大纲，再落文件。
+- 新增 `tools/agent_api.py`（默认 :7862）：
+  `POST /agent/run`、`POST /agent/jobs`、`GET /agent/jobs/<id>`、`/agent/schema`；
+  输入 goal/mode/artifact，输出 reply/artifacts/images/glb。
+- `start-all.ps1` 自动拉起 Agent API。
+- requirements 增加 python-pptx / python-docx / XlsxWriter。
+- 实测：PPT 9.1 s、网站 5.5 s（4B 大纲）；Agent API 同步/异步均返回产物。
+
 ## v5.6.0 — Agent 基础能力实测 + 低显存建模保护
 
 - 实测 Agent 基础链路（Qwen3.5-4B）：

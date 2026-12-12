@@ -34,6 +34,10 @@ ACTION_NAMES: Final[tuple[str, ...]] = (
     "open_bambu",        # 打开 Bambu Studio
     "new_conversation",  # 新建对话
     "switch_conversation",  # 切换历史对话
+    "make_pptx",
+    "make_docx",
+    "make_xlsx",
+    "make_website",
 )
 
 PLAN_SCHEMA: Final[dict] = {

@@ -733,6 +733,7 @@ class ConversationManager:
         # 扩写（要模型）→ 让出显存 → ComfyUI 生成 → 后台回热（见 _free_tuned_for_gpu_work）
         reply_parts = [pl["reply"]] if pl["reply"] else []
         images, last = [], None
+        artifacts = []
         preview_glb, preview_folder = None, None
         acting = False
         # 这一轮是不是"在描述要做的东西"（决定要不要自动出图）
@@ -847,6 +848,23 @@ class ConversationManager:
                     if last.get("reply"):
                         reply_parts.append(last["reply"])
 
+            elif name in ("make_pptx", "make_docx", "make_xlsx", "make_website"):
+                from . import agent_artifacts as _art
+                kind = {"make_pptx": "pptx", "make_docx": "docx",
+                        "make_xlsx": "xlsx", "make_website": "website"}[name]
+                try:
+                    r = _art.make(kind, a or {})
+                except Exception as exc:                  # noqa: BLE001
+                    r = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                if r.get("ok"):
+                    artifacts.append({"kind": kind, "path": r.get("path"),
+                                      "files": r.get("files") or [r.get("path")]})
+                    st.setdefault("artifacts", []).append(r)
+                    pm.save_project(st)
+                    reply_parts.append(f"已生成{ {'pptx':'演示文稿','docx':'Word 文档','xlsx':'Excel 表格','website':'网站'}[kind] }：{r.get('path')}")
+                else:
+                    reply_parts.append(f"生成失败：{r.get('error')}")
+
             elif name == "new_conversation":
                 st = self.new_project()
                 self.current_project = st
@@ -919,6 +937,7 @@ class ConversationManager:
             "project": final_state,
             "reply": reply,
             "images": images,
+            "artifacts": artifacts,
             "glb": preview_glb if final_state.get("folder") == preview_folder else None,
             "understanding": pl["understanding"],
             # 模型真实的推理结论（UI 展示"🧠 思考"，让思考深度可见）

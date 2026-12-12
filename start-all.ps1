@@ -216,6 +216,16 @@ if (Test-Port 7860) {
     else { Write-Host "  (4/4) App TIMEOUT, check $logDir\app-stderr.log" -ForegroundColor Red }
 }
 
+if (-not (Test-Port 7862)) {
+    Write-Host "  (5/5) Agent API 7862 starting..." -ForegroundColor Yellow
+    Start-Process -FilePath $FF_APP_PY `
+        -ArgumentList 'tools\agent_api.py','--port','7862' `
+        -WorkingDirectory $FF_ROOT `
+        -RedirectStandardOutput (Join-Path $logDir 'agent-api-stdout.log') `
+        -RedirectStandardError (Join-Path $logDir 'agent-api-stderr.log') `
+        -WindowStyle Hidden | Out-Null
+} else { Write-Host "  (5/5) Agent API 7862 already running" -ForegroundColor Green }
+
 Write-Host "=== done ===" -ForegroundColor Cyan
 
 if (Test-Port 7860) {
