@@ -222,6 +222,17 @@ $code = Invoke-Boot $bootArgs
 Say "  （引擎退出码：$code）" 'DarkGray'
 if ($code -ne 0) { Bad "下载/解压失败（退出码 $code）"; Read-Host "按回车退出"; exit 1 }
 
+# Release zip contains a top-level forgeform-vX.Y.Z folder. Flatten it so
+# $Dest\app.py, requirements.txt and tools\ exist where the launcher expects.
+$pkgRoot = Get-ChildItem -LiteralPath $Dest -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path (Join-Path $_.FullName 'app.py') } |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($pkgRoot -and $pkgRoot.FullName -ne $Dest) {
+    Get-ChildItem -LiteralPath $pkgRoot.FullName -Force | Move-Item -Destination $Dest -Force
+    Remove-Item -LiteralPath $pkgRoot.FullName -Recurse -Force
+    Say "  （已展平发布包目录）" 'DarkGray'
+}
+
 # ---------------------------------------------------------------- 5. 依赖
 Say ''
 Say '[5/5] 安装运行依赖' 'White'

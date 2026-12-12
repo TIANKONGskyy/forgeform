@@ -1868,9 +1868,11 @@ class Studio:
             except Exception:
                 pass
             try:
-                # 没有 pywin32：读 .lnk 里的 ANSI 字符串，能找到目标路径就够了
+                # 没有 pywin32：.lnk 里的路径可能是 ANSI，也可能是 UTF-16LE；
+                # 只按 mbcs 解会漏掉中文/非 ASCII 路径，卸载就留下开始菜单图标。
                 raw = lnk.read_bytes()
-                return raw.decode('mbcs', 'ignore')
+                return (raw.decode('utf-16le', 'ignore') + '|' +
+                        raw.decode('mbcs', 'ignore'))
             except OSError:
                 return ''
 

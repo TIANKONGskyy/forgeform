@@ -2,6 +2,21 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v4.6.44 — 一键安装/卸载全链路修复
+
+- `boot/install.ps1`：发布包解压后带 `forgeform-vX.Y.Z/` 顶层目录，安装器现在会
+  自动展平到用户选的安装目录；之前依赖/自检/快捷方式都指向了错误层级。
+- `backend/studio.py`：无 pywin32 时 `.lnk` 目标只按 mbcs 解，中文/UTF-16 路径读不到，
+  卸载会留下开始菜单图标；现在同时解 UTF-16LE + mbcs。
+- `boot/install.ps1` 写回 UTF-8 BOM，PowerShell 5.1 不再把中文 Say 解析坏。
+- 全链路实测：
+  - Gitee/站点 4.6.43 下载 200，5,059,955 B；
+  - boot 安装 6 s，解压到 `forgeform-v4.6.43`；
+  - 安装器展平后 `app.py` 存在，`app.build()` 通过，`tools/doctor.py` 11/11；
+  - 4.6.42 → 4.6.43 自动更新 VERSION 变更；
+  - 星枢 dry-run 识别引擎+模型，模型 SHA 匹配；
+  - 卸载后安装目录/开始菜单快捷方式均消失。
+
 ## v4.6.43 — 笔记本硬件自适应
 
 - 新增 `backend/laptop_profile.py` + `tools/laptop_tune.py`：
