@@ -179,6 +179,8 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
                 with gr.Row(elem_classes="action-bar"):
                     btn_gen = gr.Button("生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
+                    btn_image_only = gr.Button("只出图", variant="secondary", scale=0, min_width=84,
+                                               visible=init_btns["gen"]["visible"], elem_id="btn_image_only")
                     btn_model = gr.Button("生成 3D", variant="secondary", scale=0, min_width=104,
                                           visible=init_btns["model"]["visible"], elem_id="btn_model")
                     btn_refine = gr.Button("补充要求", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")

@@ -777,6 +777,18 @@ def on_btn_generate(state: dict, progress=gr.Progress()):
         _default_3d_model=_default_3d_model, progress=progress, agent_dispatch=agent_dispatch,
     ))
 
+
+def on_btn_image_only(state: dict, progress=gr.Progress()):
+    """只出图：完整走生图，但立刻取消出图后的自动建模。"""
+    last = None
+    for last in on_btn_generate(state, progress):
+        yield last
+    if last:
+        try:
+            ConversationManager(project=last[0]).cancel_autopilot(last[0], "只出图")
+        except Exception:
+            pass
+
 def on_btn_model(state: dict, progress=gr.Progress()):
     """薄封装 → ui/handlers_buttons.on_btn_model（2026-11-29 拆出）。"""
     from types import SimpleNamespace
@@ -1164,6 +1176,7 @@ def build():
         btn_edit_submit = C["btn_edit_submit"]
         btn_refine = C["btn_refine"]
         btn_gen = C["btn_gen"]
+        btn_image_only = C["btn_image_only"]
         btn_edit = C["btn_edit"]
         btn_new = C["btn_new"]
         btn_stl = C["btn_stl"]
@@ -1398,6 +1411,11 @@ def build():
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
             _asset_refresh, outputs=[asset_side, asset_pick]).then(
             # 出图后刷新候选图选择区（2026-12-08：多图要让人挑）
+            fn=_gallery_updates, inputs=[state], outputs=[cand_gallery, cand_hint])
+
+        # 只出图：不布防自动建模，用户满意后再手动点「生成 3D」
+        btn_image_only.click(fn=on_btn_image_only, inputs=[state], outputs=[state] + ui_outputs).then(
+            _asset_refresh, outputs=[asset_side, asset_pick]).then(
             fn=_gallery_updates, inputs=[state], outputs=[cand_gallery, cand_hint])
 
         # 出图张数：改了就写进本组 state，下一次出图生效（不触发重新生成）

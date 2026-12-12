@@ -161,6 +161,32 @@ def _has_weight(folder: Path) -> bool:
         return False
 
 
+def _comfy_checkpoint(p: dict, key: str) -> str:
+    """ComfyUI 的图片权重按文件名识别，不再只按固定 qwen 路径判死。"""
+    if not p.get('comfyui'):
+        return ''
+    root = Path(p['comfyui']) / 'models' / 'checkpoints'
+    if not root.is_dir():
+        return ''
+    groups = {
+        'sdxl': ('*xl*', '*sdxl*'),
+        'sd15': ('*v1-5*', '*sd15*'),
+        'z_image': ('z_image*',),
+        'flux': ('flux1*',),
+        'flux_klein': ('*klein*',),
+        'flux2_dev': ('flux2*', '*flux-2*'),
+        'ssd1b': ('*ssd*', '*1b*'),
+    }
+    patterns = groups.get(key, ())
+    if not patterns:
+        return ''
+    for pattern in patterns:
+        for f in root.rglob(pattern):
+            if f.is_file() and f.suffix.lower() in ('.safetensors', '.ckpt') and f.stat().st_size > 0:
+                return f.name
+    return ''
+
+
 def _model_ready(kind: str, key: str, cfg: dict, p: dict, allow_comfy: bool = True) -> tuple[bool, str]:
     section = '3d' if kind == 'mesh' else kind
     mc = (((cfg.get('models') or {}).get(section) or {}).get(key) or {})
@@ -211,6 +237,10 @@ def _model_ready(kind: str, key: str, cfg: dict, p: dict, allow_comfy: bool = Tr
     # Only the verified Qwen + Hunyuan 2.1 combination is currently probed.
     if (kind, key) in (('image', 'qwen21_ref'), ('mesh', 'hunyuan21')):
         return _comfy_ready(p, cfg)
+    if kind == 'image':
+        hit = _comfy_checkpoint(p, key)
+        if hit:
+            return True, f'ComfyUI 权重：{hit}（服务/节点待实测）'
     return False, '未验证该模型的 ComfyUI 服务、节点及权重'
 
 
@@ -476,6 +506,12 @@ def status() -> dict:
     _img_key = ((stages_cfg.get("image") or {}).get("default_model") or "")
     _mesh_key = ((stages_cfg.get("3d") or {}).get("default_model") or "")
     img_ok, img_how = model_ready("image", _img_key)
+    if not img_ok:
+        for _alt in usable_models("image"):
+            _ok, _how = model_ready("image", _alt)
+            if _ok:
+                img_ok, img_how = True, f"{_alt}：{_how}"
+                break
     mesh_ok, mesh_how = model_ready("mesh", _mesh_key)
     chat_how = ("星枢 @ 8090" if p["xingshu"] else
                 ("Strata 125B @ 8091" if p["strata"] else
