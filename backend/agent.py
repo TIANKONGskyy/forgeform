@@ -953,6 +953,40 @@ def unload_tuned() -> bool:
         return False
 
 
+def chat_reply(user_text: str, state: dict, timeout: int = 180) -> str:
+    """纯对话：只回答，不产出动作计划。"""
+    try:
+        turns = recent_turns(state, n=16)
+    except Exception:
+        turns = ""
+    brief = ""
+    try:
+        brief = state_brief(state)
+    except Exception:
+        pass
+    prompt = (
+        "你是铸想 ForgeForm 的助手，现在处于「只对话」模式。\n"
+        "只回答用户的问题、解释概念、给建议；不要执行或假装执行出图/建模/导出，"
+        "不要输出 JSON、工具名或动作计划。\n"
+        "结合下面的作品上下文和最近对话回答；不知道就说不知道。\n"
+        f"【作品状态】{brief}\n【最近对话】{turns}\n"
+        f"用户：{user_text}\n助手："
+    )
+    try:
+        raw = (_call_model(prompt, timeout=timeout) or "").strip()
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                for key in ("assistant", "reply", "answer", "content"):
+                    if isinstance(obj.get(key), str) and obj[key].strip():
+                        return obj[key].strip()
+        except (ValueError, TypeError):
+            pass
+        return raw
+    except Exception as exc:                                  # noqa: BLE001
+        return f"对话模型暂时不可用：{type(exc).__name__}: {exc}"
+
+
 def _build_plan_prompt(user_text: str, state: dict) -> str:
     """这一轮的完整 prompt。
 

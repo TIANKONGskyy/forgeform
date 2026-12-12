@@ -2174,6 +2174,9 @@ class ConversationManager:
         cfg = self.autopilot_cfg()
         if not cfg["enabled"] or not state:
             return False
+        if state.get("mode") in ("对话", "出图") or (state.get("auto_params") or {}).get("image_only"):
+            state["auto_reason"] = "当前模式只出图"
+            return False
         state["auto_deadline"] = time.time() + cfg["delay_sec"]
         state["auto_model"] = cfg["model"]
         state["auto_reason"] = reason or "图片就绪"

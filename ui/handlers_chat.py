@@ -119,6 +119,22 @@ def _submit_impl(user_input: str, state: dict, D, outcome: dict):
     # Render the user's message before model warm-up or any other slow work.
     yield "", state, *D._update_ui_with_note(state, "正在处理…", pending_input=user_input)
 
+    # 只对话：不进入出图/建模状态机，也不产生动作计划。
+    if (state or {}).get("mode") == "对话":
+        from backend import project_manager
+        D.conv._append_conversation(state, "user", user_input)
+        if D.agent_enabled():
+            reply = D.agent.chat_reply(user_input, state)
+        else:
+            reply = "当前没有可用的对话模型，请先在「设置」里配置。"
+        D.conv._append_conversation(state, "assistant", "", reply)
+        project_manager.save_project(state)
+        if (D.conv.current_project or {}).get("folder") == state.get("folder"):
+            D.conv.current_project = state
+        outcome["reply"] = reply
+        yield "", state, *D._update_ui(state)
+        return
+
     # Only explicit model switches are intercepted; no download or global config change.
     if any(word in user_input for word in ("切换", "换成", "换用", "改用", "使用", "选用")):
         from backend import model_command, model_manager, project_manager

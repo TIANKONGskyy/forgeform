@@ -52,6 +52,25 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
             btn_new_top = gr.Button("新建作品", variant="secondary", scale=1, min_width=96, elem_id="new_project_top")
             history_delete = gr.Button("删除对话", variant="secondary", scale=0, min_width=84, elem_id="history_delete")
 
+        mode_bar = gr.Radio(
+            choices=["对话", "出图", "建模", "Agent"],
+            value=initial.get("mode") or "出图",
+            label="工作模式",
+            show_label=False,
+            container=False,
+            elem_id="workspace_mode",
+        )
+
+        with gr.Group(visible=False, elem_id="agent_mode_panel") as agent_mode_panel:
+            gr.Markdown("**Agent 工具** · 通过 ZYKT Agent Pro 的稳定入口检查铸想；"
+                        "安装/更新不会在这里自动执行。")
+            with gr.Row():
+                agent_pro_status = gr.Button("状态", size="sm", variant="secondary")
+                agent_pro_doctor = gr.Button("体检", size="sm", variant="secondary")
+                agent_pro_update = gr.Button("检查更新", size="sm", variant="secondary")
+                agent_pro_verify = gr.Button("验证", size="sm", variant="secondary")
+            agent_pro_out = gr.Markdown("等待开始")
+
         with gr.Group(visible=False, elem_id="delete_conversation_confirm") as delete_conversation_panel:
             gr.Markdown("确定删除这段对话吗？对话记录将被清除，生成的图片和模型会保留。")
             with gr.Row():

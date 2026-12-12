@@ -789,6 +789,30 @@ def on_btn_image_only(state: dict, progress=gr.Progress()):
         except Exception:
             pass
 
+
+def on_mode_change(mode: str, state: dict):
+    """顶部四模式只改行为；不重建界面，避免切模式丢上下文。"""
+    state = dict(state or {})
+    state["mode"] = mode or "出图"
+    state.setdefault("auto_params", {})
+    if mode == "出图":
+        state["auto_params"]["image_only"] = True
+    else:
+        state["auto_params"].pop("image_only", None)
+    if mode in ("对话", "出图"):
+        try:
+            ConversationManager(project=state).cancel_autopilot(state, "切换模式")
+        except Exception:
+            pass
+    return state, gr.update(visible=(mode == "Agent"))
+
+
+def on_agent_pro(command: str):
+    from backend import agent_pro
+    data = agent_pro.run(command)
+    body = json.dumps(data, ensure_ascii=False, indent=2)
+    return f"```json\n{body[:6000]}\n```"
+
 def on_btn_model(state: dict, progress=gr.Progress()):
     """薄封装 → ui/handlers_buttons.on_btn_model（2026-11-29 拆出）。"""
     from types import SimpleNamespace
@@ -984,6 +1008,7 @@ _heal_config()
 
 def build():
     initial = conv.current_project
+    initial.setdefault("mode", "出图")
     initial_msg = conv.get_initial_message()
     projects = conv.list_projects()
     hist_choices = _history_choices(projects)
@@ -1177,6 +1202,9 @@ def build():
         btn_refine = C["btn_refine"]
         btn_gen = C["btn_gen"]
         btn_image_only = C["btn_image_only"]
+        mode_bar = C["mode_bar"]
+        agent_mode_panel = C["agent_mode_panel"]
+        agent_pro_out = C["agent_pro_out"]
         btn_edit = C["btn_edit"]
         btn_new = C["btn_new"]
         btn_stl = C["btn_stl"]
@@ -1406,6 +1434,16 @@ def build():
 
         btn_refine.click(fn=on_btn_refine, inputs=[state], outputs=[state] + ui_outputs)
         # generator 事件：outputs 需含 state + 所有 UI
+
+        mode_bar.change(fn=on_mode_change, inputs=[mode_bar, state],
+                        outputs=[state, agent_mode_panel],
+                        concurrency_id='ff_mode_change', concurrency_limit=1)
+        for _cmd, _btn in (("status", C["agent_pro_status"]),
+                           ("doctor", C["agent_pro_doctor"]),
+                           ("update", C["agent_pro_update"]),
+                           ("verify", C["agent_pro_verify"])):
+            _btn.click(fn=lambda c=_cmd: on_agent_pro(c), outputs=[agent_pro_out],
+                       concurrency_limit=1)
 
         btn_gen.click(fn=on_btn_generate, inputs=[state], outputs=[state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
