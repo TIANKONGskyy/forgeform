@@ -1907,6 +1907,15 @@ class ConversationManager:
         # 不再依赖 pipeline 写死的 hunyuan3d（Hunyuan 20步，要好几分钟）。
         td_key = ((state or {}).get("model_3d")
                   or pipe.config.get("stages", {}).get("3d", {}).get("default_model", "triposplat"))
+        # Agent 可能按工具说明选 hunyuan21；6–8 GB 卡跑 2.1/512 会顶满。
+        # 低于 12 GB 一律回到 2mini，保证“能跑完”优先。
+        try:
+            import torch
+            if torch.cuda.is_available() and torch.cuda.get_device_properties(0).total_memory < 12 * 1024 ** 3:
+                if str(td_key).lower().startswith("hunyuan21"):
+                    td_key = "hunyuan_mini"
+        except Exception:
+            pass
         # 旧版「一句话生成」流程同样会设置这个，pipeline 内部多处会读它
         try:
             pipe.state.selected_image_path = str(selected_img)

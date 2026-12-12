@@ -168,6 +168,12 @@ def guard_requirement_recorded(state: dict, user_text: str, actions: list) -> li
     # 现在：只排了产出型动作、而用户这句话里根本没有"生成/建模"字样时，也要补记需求。
     only_generate = bool(names) and names <= ({"answer"} | _GEN_ACTIONS)
     asks_generate = any(h in text for h in _GEN_HINTS)
+    if (only_generate and asks_generate and "set_requirement" not in names
+            and ("一张" in text or "一个" in text)):
+        # 用户明确说“生成一张/一个…”，但模型只排了 answer 或直接排 generate_image；
+        # 空需求时执行层会把生成挡回去，先把这句话记成需求。
+        print(f"[agent] 生成句缺需求，自动补记: {text[:30]!r}")
+        return [{"name": "set_requirement", "args": {"text": text}}] + list(actions)
     if names - {"answer"} and not (only_generate and not asks_generate):
         return actions
     if "set_requirement" in names:               # 模型自己记了，别重复
