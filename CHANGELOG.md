@@ -2,6 +2,17 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.5.0 — 显存只放模型：SQLite 记忆/技能 + 4B Agent
+
+- 新增 `backend/agent_memory.py`：事实、历史、197 个技能说明进 SQLite；
+  prompt 只取最近事实/命中技能/最近 8 轮，不再把大段上下文塞进显存。
+- Agent 默认模型从 2B 换到 **Qwen3.5-4B Q4_K_M**（6 GB 卡可放）：
+  实测 Ollama `size_vram=4.33 GB`、8K 上下文；纯对话热态 0.7 s、规划 2.2 s。
+- 纯对话/规划 prompt 都注入长期记忆；`chat_reply` 关闭 JSON 模式，
+  避免 4B 把回答包成 JSON。
+- Agent Pro 模式新增下载按钮和本机安装检测（见 5.4）。
+- 配置示例同步为 4B；模型缺失时仍自动回退已装模型。
+
 ## v5.4.0 — Agent 模式接入本地 Agent Pro
 
 - Agent 面板新增「下载 Agent Pro」：检测本机安装版本；未装时给

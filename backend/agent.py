@@ -328,8 +328,14 @@ def _build_compact_prompt(user_text: str, state: dict) -> str:
         _cap = _skills.prompt_block()
     except Exception:
         _cap = ""
+    try:
+        from .agent_memory import context_block
+        _mem = context_block(user_text, state.get("folder", ""), max_chars=1200)
+    except Exception:
+        _mem = ""
     return (f"{_COMPACT_SYS}{_cap}\n\n【工作流状态】{st}\n\n"
-            f"【最近对话】{recent_turns(state)}\n\n【用户这句话】{(user_text or '').strip()}")
+            f"【长期记忆】{_mem}\n\n【最近对话】{recent_turns(state)}\n\n"
+            f"【用户这句话】{(user_text or '').strip()}")
 
 
 def _post(url: str, payload: dict, timeout: int) -> dict:
@@ -842,10 +848,11 @@ def _use_schema() -> bool:
     return bool(v)
 
 
-def _call_model(prompt: str, timeout: int = 180, json_schema: dict | None = None) -> str:
+def _call_model(prompt: str, timeout: int = 180, json_schema: dict | None = None,
+                json_mode: bool = True) -> str:
     """取一次完整回复：默认走 Ollama（大模型）；配了 provider=tuned 就走微调模型服务。"""
     if _provider() != "tuned":
-        return describer._call_ollama(prompt, timeout=timeout, json_mode=True,
+        return describer._call_ollama(prompt, timeout=timeout, json_mode=json_mode,
                                   json_schema=json_schema if _use_schema() else None)
     body = json.dumps({"messages": [{"role": "user", "content": prompt}]}).encode("utf-8")
     req = urllib.request.Request(f"{tuned_url()}/api/chat", data=body,
@@ -964,27 +971,56 @@ def chat_reply(user_text: str, state: dict, timeout: int = 180) -> str:
         brief = state_brief(state)
     except Exception:
         pass
+    mem = ""
+    try:
+        from .agent_memory import context_block
+        mem = context_block(user_text, state.get("folder", ""), max_chars=1400)
+    except Exception:
+        pass
     prompt = (
         "你是铸想 ForgeForm 的助手，现在处于「只对话」模式。\n"
         "只回答用户的问题、解释概念、给建议；不要执行或假装执行出图/建模/导出，"
         "不要输出 JSON、工具名或动作计划。\n"
-        "结合下面的作品上下文和最近对话回答；不知道就说不知道。\n"
-        f"【作品状态】{brief}\n【最近对话】{turns}\n"
+        "结合下面的作品上下文、长期记忆和最近对话回答；不知道就说不知道。\n"
+        "【长期记忆】里的事实优先于你的猜测；用户问偏好/之前说过什么时必须先查它。\n"
+        f"【作品状态】{brief}\n【长期记忆】{mem}\n【最近对话】{turns}\n"
         f"用户：{user_text}\n助手："
     )
     try:
-        raw = (_call_model(prompt, timeout=timeout) or "").strip()
+        from .agent_memory import record_turn
+        record_turn(str(state.get("folder", "")), "user", user_text)
+    except Exception:
+        pass
+    try:
+        raw = (_call_model(prompt, timeout=timeout, json_mode=False) or "").strip()
         try:
             obj = json.loads(raw)
             if isinstance(obj, dict):
-                for key in ("assistant", "reply", "answer", "content"):
+                for key in ("assistant", "reply", "answer", "content", "response", "text", "message"):
                     if isinstance(obj.get(key), str) and obj[key].strip():
-                        return obj[key].strip()
+                        answer = obj[key].strip()
+                        try:
+                            record_turn(str(state.get("folder", "")), "assistant", answer)
+                        except Exception:
+                            pass
+                        return answer
         except (ValueError, TypeError):
+            pass
+        try:
+            record_turn(str(state.get("folder", "")), "assistant", raw)
+        except Exception:
             pass
         return raw
     except Exception as exc:                                  # noqa: BLE001
         return f"对话模型暂时不可用：{type(exc).__name__}: {exc}"
+
+
+def _memory_block(user_text: str, state: dict, max_chars: int = 1200) -> str:
+    try:
+        from .agent_memory import context_block
+        return context_block(user_text, (state or {}).get("folder", ""), max_chars=max_chars)
+    except Exception:
+        return ""
 
 
 def _build_plan_prompt(user_text: str, state: dict) -> str:
@@ -1002,6 +1038,7 @@ def _build_plan_prompt(user_text: str, state: dict) -> str:
         # models may copy them into unrelated projects as if they were facts.
         f"{_SYS.split(chr(10) + '示例' + chr(10), 1)[0]}\n\n"
         f"─── 当前工作流状态 ───\n{state_brief(state)}\n\n"
+        f"─── 长期记忆 ───\n{_memory_block(user_text, state)}\n\n"
         f"─── 最近对话 ───\n{recent_turns(state)}\n\n"
         f"─── 用户这句话 ───\n{(user_text or '').strip()}\n\n"
         # 篇幅要求放在**最尾部**：模型对末尾指令最敏感（放中间时忽长忽短）
