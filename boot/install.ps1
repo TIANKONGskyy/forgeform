@@ -17,6 +17,11 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$script:Trace = ($env:FORGEFORM_INSTALL_TRACE -eq '1')
+$script:SW = [System.Diagnostics.Stopwatch]::StartNew()
+function Trace($msg) {
+    if ($script:Trace) { Write-Host ("  [trace +{0:N1}s] {1}" -f $script:SW.Elapsed.TotalSeconds, $msg) -ForegroundColor DarkGray }
+}
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Home2 = Join-Path $env:LOCALAPPDATA 'ForgeForm'
@@ -174,6 +179,7 @@ $found = Find-Python
 if ($found) { $script:PyExe = $found.exe; Ok "Python：$($found.ver)（$($found.exe)）" }
 else { Warn "本机没有 3.10+ 的 Python（稍后自动装便携版，不影响系统）" }
 if (-not $found) { $script:PyExe = Get-PythonRuntime }
+Trace "Find-Python done"
 
 # ---------------------------------------------------------------- 2. 网络
 Say ''
@@ -182,15 +188,16 @@ $mirrorOk = $null
 foreach ($m in @('https://gh-proxy.com/', 'https://ghfast.top/')) {
     try {
         $t0 = Get-Date
-        $null = Invoke-WebRequest -Uri ($m + 'https://github.com') -Method Head -UseBasicParsing -TimeoutSec 8
+        $null = Invoke-WebRequest -Uri ($m + 'https://github.com') -Method Head -UseBasicParsing -TimeoutSec 3
         Say "  $($m) 可用（$([math]::Round(((Get-Date)-$t0).TotalMilliseconds)) ms）" 'Green'
         $mirrorOk = $m; break
     } catch { Say "  $($m) 不可用" 'DarkGray' }
 }
 if (-not $mirrorOk) {
-    try { $null = Invoke-WebRequest -Uri 'https://github.com' -Method Head -UseBasicParsing -TimeoutSec 8; $mirrorOk = ''; Ok "GitHub 直连可用" }
+    try { $null = Invoke-WebRequest -Uri 'https://github.com' -Method Head -UseBasicParsing -TimeoutSec 3; $mirrorOk = ''; Ok "GitHub 直连可用" }
     catch { Warn "GitHub 与镜像都不通，仍会尝试下载（可能失败）" }
 }
+Trace "network probe done"
 
 # ---------------------------------------------------------------- 3. 版本
 Say ''
@@ -212,6 +219,7 @@ if (-not $tag) {
     } catch { }
 }
 if (-not $tag) { Bad "无法通过 GitHub 或加速源查询最新版本，请检查网络后重试"; exit 1 } else { Ok "最新版本：$tag" }
+Trace "tag query done"
 
 # ---------------------------------------------------------------- 4. 下载 + 解压
 Say ''
@@ -221,6 +229,7 @@ if ($LocalPkg) { $bootArgs += @('--local', $LocalPkg) }
 $code = Invoke-Boot $bootArgs
 Say "  （引擎退出码：$code）" 'DarkGray'
 if ($code -ne 0) { Bad "下载/解压失败（退出码 $code）"; Read-Host "按回车退出"; exit 1 }
+Trace "download/extract done"
 
 # Release zip contains a top-level forgeform-vX.Y.Z folder. Flatten it so
 # $Dest\app.py, requirements.txt and tools\ exist where the launcher expects.
@@ -232,6 +241,7 @@ if ($pkgRoot -and $pkgRoot.FullName -ne $Dest) {
     Remove-Item -LiteralPath $pkgRoot.FullName -Recurse -Force
     Say "  （已展平发布包目录）" 'DarkGray'
 }
+Trace "flatten done"
 
 # ---------------------------------------------------------------- 5. 依赖
 Say ''
@@ -305,4 +315,5 @@ Say '  下一步（可选）：装出图/建模权重' 'White'
 Say "  cd `"$Dest`""
 Say '  python tools\first_run.py --with-image'
 Say ''
+Trace "all done"
 Read-Host '按回车关闭'
