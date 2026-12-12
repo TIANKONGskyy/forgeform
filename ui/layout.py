@@ -69,6 +69,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 agent_pro_doctor = gr.Button("体检", size="sm", variant="secondary")
                 agent_pro_update = gr.Button("检查更新", size="sm", variant="secondary")
                 agent_pro_verify = gr.Button("验证", size="sm", variant="secondary")
+                agent_pro_download = gr.Button("下载 Agent Pro", size="sm", variant="primary")
             agent_pro_out = gr.Markdown("等待开始")
 
         with gr.Group(visible=False, elem_id="delete_conversation_confirm") as delete_conversation_panel:

@@ -12,6 +12,32 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tools" / "forgeform_agent.py"
+DOWNLOAD_URL = "https://zykt.space/downloads/ZYKT-Agent-Pro-Setup-2.0.9.exe"
+
+
+def installed() -> dict:
+    """本机是否已有 Agent Pro（安装版或打包目录）。"""
+    import os
+    base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Programs" / "ZYKT Agent Pro"
+    for root in (base, Path("D:/myagent/windows_pro/installer_stage/ZYKT Agent Pro")):
+        if not root.is_dir():
+            continue
+        direct = [p for p in root.glob("*/ZYKT Agent Pro.exe")
+                  if "backup-" not in str(p.parent).lower()]
+        direct += [p for p in [root / "ZYKT Agent Pro.exe"] if p.is_file()]
+        exe = sorted(direct, key=lambda p: p.stat().st_mtime, reverse=True)[0] if direct else None
+        if exe:
+            ver = ""
+            for vf in (exe.parent / "version.txt", root / "version.txt"):
+                if vf.is_file():
+                    try:
+                        ver = vf.read_text(encoding="utf-8", errors="replace").strip()
+                        break
+                    except OSError:
+                        pass
+            return {"installed": True, "path": str(exe), "version": ver}
+    return {"installed": False, "path": "", "version": ""}
+
 
 
 def run(command: str, timeout: int = 120) -> dict:

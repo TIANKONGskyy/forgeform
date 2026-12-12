@@ -813,6 +813,16 @@ def on_agent_pro(command: str):
     body = json.dumps(data, ensure_ascii=False, indent=2)
     return f"```json\n{body[:6000]}\n```"
 
+
+def on_agent_pro_download():
+    from backend import agent_pro
+    st = agent_pro.installed()
+    if st.get("installed"):
+        return (f"本机已安装 Agent Pro {st.get('version') or ''}：`{st['path']}`\n\n"
+                f"如需重装/升级：[下载 2.0.9]({agent_pro.DOWNLOAD_URL})")
+    return (f"[**下载 ZYKT Agent Pro 2.0.9**]({agent_pro.DOWNLOAD_URL})\n\n"
+            "安装后重启铸想；Agent 模式会自动检测。")
+
 def on_btn_model(state: dict, progress=gr.Progress()):
     """薄封装 → ui/handlers_buttons.on_btn_model（2026-11-29 拆出）。"""
     from types import SimpleNamespace
@@ -1205,6 +1215,7 @@ def build():
         mode_bar = C["mode_bar"]
         agent_mode_panel = C["agent_mode_panel"]
         agent_pro_out = C["agent_pro_out"]
+        agent_pro_download = C["agent_pro_download"]
         btn_edit = C["btn_edit"]
         btn_new = C["btn_new"]
         btn_stl = C["btn_stl"]
@@ -1444,6 +1455,7 @@ def build():
                            ("verify", C["agent_pro_verify"])):
             _btn.click(fn=lambda c=_cmd: on_agent_pro(c), outputs=[agent_pro_out],
                        concurrency_limit=1)
+        agent_pro_download.click(fn=on_agent_pro_download, outputs=[agent_pro_out])
 
         btn_gen.click(fn=on_btn_generate, inputs=[state], outputs=[state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
