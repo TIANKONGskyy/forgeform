@@ -160,6 +160,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "service": "forgeform-agent"})
         if self.path == "/agent/schema":
             return self._send(200, {"ok": True, "input": _INPUT_SCHEMA, "output": _OUTPUT_SCHEMA})
+        if self.path == "/agent/cloud":
+            from backend import agent_cloud
+            return self._send(200, agent_cloud.status())
         if self.path.startswith("/agent/jobs/"):
             jid = self.path.rsplit("/", 1)[-1]
             with _LOCK:
@@ -176,6 +179,20 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
         except Exception as exc:                              # noqa: BLE001
             return self._send(400, {"ok": False, "error": f"invalid json: {exc}"})
+        if self.path == "/agent/cloud":
+            from backend import agent_cloud
+            r = agent_cloud.configure(body.get("base_url", ""), body.get("model", ""),
+                                      body.get("api_key", ""), activate=bool(body.get("activate", True)))
+            if r.get("ok") and body.get("probe"):
+                r["probe"] = agent_cloud.probe()
+            return self._send(200 if r.get("ok") else 400, r)
+        if self.path == "/agent/cloud/test":
+            from backend import agent_cloud
+            r = agent_cloud.probe()
+            return self._send(200, r)
+        if self.path == "/agent/cloud/off":
+            from backend import agent_cloud
+            return self._send(200, agent_cloud.use_local())
         if self.path == "/agent/jobs":
             jid = "job_" + uuid.uuid4().hex[:16]
             with _LOCK:

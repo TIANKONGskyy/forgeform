@@ -41,6 +41,18 @@ LLM_CFG = _load_llm_cfg()
 OLLAMA_MODEL = LLM_CFG["default_model"]
 
 
+def reload_config() -> dict:
+    """配置被云端接口改写后，刷新模块级 LLM_CFG（否则 remote_ready 仍看旧值）。"""
+    global LLM_CFG, OLLAMA_MODEL
+    LLM_CFG = _load_llm_cfg()
+    OLLAMA_MODEL = LLM_CFG["default_model"]
+    try:
+        _MODEL_CACHE.update({"resolved_at": 0, "negative_at": 0})
+    except Exception:
+        pass
+    return LLM_CFG
+
+
 def _profile(model: str = None) -> dict:
     """该模型的 think / num_predict / temperature（config.json → models.llm.models.<name>）
 

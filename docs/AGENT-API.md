@@ -45,6 +45,16 @@
 | POST | `/agent/run` | 同步执行，返回 output |
 | POST | `/agent/jobs` | 异步提交，返回 job_id |
 | GET | `/agent/jobs/<id>` | 查询异步状态/输出 |
+| GET | `/agent/cloud` | 云端接口状态 |
+| POST | `/agent/cloud` | 配置云端 base_url/model/api_key，可带 `probe` |
+| POST | `/agent/cloud/test` | 最小请求探活 |
+| POST | `/agent/cloud/off` | 回到本地模型（工具仍本地） |
+
+### 本地 / 云端边界
+
+- 本地：`provider=openai/ollama`，只用铸想内部工具（出图、建模、Office、网站），不接 Agent Pro 的 PC 控制。
+- 云端：`provider=remote`，云端模型只负责**规划**；所有工具仍在本地执行，
+  文件不出本机。密钥走 `.secrets`（DPAPI），不写 config。
 
 ## 示例
 

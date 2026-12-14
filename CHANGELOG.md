@@ -2,6 +2,19 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.8.0 — 本地只用内部能力 + 云端 API 接口
+
+- 本地 Agent 默认只走铸想内部工具（出图/建模/Office/网站），不接 Agent Pro PC 控制。
+- 新增 `backend/agent_cloud.py`：OpenAI 兼容云端接口配置、密钥 DPAPI、探活、切回本地。
+- Agent API 新增：
+  - `GET /agent/cloud`
+  - `POST /agent/cloud`（base_url/model/key，可 probe）
+  - `POST /agent/cloud/test`
+  - `POST /agent/cloud/off`
+- 新增 CLI：`python tools/agent_cloud.py status|set|test|off`。
+- 云端模型只负责规划，工具仍在本地执行；密钥不写 config。
+- 实测：mock 云端规划 → 本地生成网站 2.26 s；`agent_cloud` 配置/探活/切回通过。
+
 ## v5.7.0 — 网站/PPT/Office 与 Agent 专用 API
 
 - 新增 `backend/agent_artifacts.py`：PPT（16:9、标题页/要点/备注/页码）、
