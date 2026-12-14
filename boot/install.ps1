@@ -262,6 +262,17 @@ elseif (Test-Path $req) {
 $doctor = Join-Path $Dest 'tools\doctor.py'
 if ((Test-Path $doctor) -and (-not $NoDoctor)) { Say ''; Say '  自检：' 'White'; & $script:PyExe $doctor --fix }
 
+# 默认全自主：按硬件选方案，自动补齐星枢 + 出图 + 建模权重
+$auto = Join-Path $Dest 'tools\auto_setup.py'
+if ($NoDeps) {
+    Warn 'skip models (-NoDeps)'
+} elseif (Test-Path $auto) {
+    Say ''
+    Say '  自动装齐（按硬件选方案，星枢 + 出图 + 建模）' 'White'
+    & $script:PyExe $auto
+    if ($LASTEXITCODE -ne 0) { Warn "自动装齐未完成（退出码 $LASTEXITCODE），重跑安装器可续装" }
+}
+
 # ---------------------------------------------------------------- 启动器 + 桌面图标
 function New-Shortcut([string]$target, [string]$lnkDir, [string]$name, [string]$workDir) {
     try {

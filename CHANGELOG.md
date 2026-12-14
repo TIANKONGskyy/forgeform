@@ -2,6 +2,17 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.9.2 — 默认安装走全自主装齐
+
+- `boot/install.ps1` 在依赖/自检后自动执行 `tools/auto_setup.py`：
+  按硬件选方案，自动补星枢、出图、建模权重；失败可重跑续装。
+- `auto_setup` 默认不问问题；已能出图/建模时直接跳过，避免重复下载。
+- `-NoDeps` 作为测试/快装开关，会跳过全自主下载。
+- 本机 dry-run：V100 自动选 `standard`（FLUX.2 Klein 4B + 2mini，约 23 GB）；
+  已装齐时返回“不需要再装”。
+- 实测安装器 `-NoDeps`：20 s 级完成，应用可构建；全量不走 `-NoDeps` 时由
+  auto_setup 接管。
+
 ## v5.9.1 — 本地默认只用星枢（不再回退 Ollama）
 
 - `config.example.json` / 本机 `config.json`：`agent.provider=openai`，
