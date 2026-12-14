@@ -60,23 +60,26 @@ def _remove_bg(img: Image.Image) -> Image.Image:
         return img.convert("RGBA")
 
 
-def _tight_crop(img: Image.Image, pad_ratio: float = 0.04) -> Image.Image:
-    """按 alpha 通道紧裁，留一点边。"""
+def _tight_crop(img: Image.Image, pad_ratio: float = 0.12) -> Image.Image:
+    """按 alpha 通道紧裁，留出足够上下文（4%→12%，避免手柄/薄边贴边）。"""
     alpha = np.array(img.split()[-1])
     ys, xs = np.where(alpha > 16)
     if len(xs) == 0 or len(ys) == 0:
         return img
     x0, x1 = int(xs.min()), int(xs.max()) + 1
     y0, y1 = int(ys.min()), int(ys.max()) + 1
+    # 贴边时紧裁会把主体切掉（手柄/薄壁最常见）；保留整图，交给 _square 留白。
+    if x0 <= 2 or y0 <= 2 or x1 >= img.width - 2 or y1 >= img.height - 2:
+        return img
     pad = int(max(x1 - x0, y1 - y0) * pad_ratio)
     box = (max(0, x0 - pad), max(0, y0 - pad),
            min(img.width, x1 + pad), min(img.height, y1 + pad))
     return img.crop(box)
 
 
-def _square(img: Image.Image, size: int = 1024) -> Image.Image:
-    """居中补成正方形（透明底），再缩放到 size。"""
-    side = max(img.size)
+def _square(img: Image.Image, size: int = 1024, padding: float = 0.08) -> Image.Image:
+    """居中补成正方形（透明底），并额外留白，避免主体被画布边缘切断。"""
+    side = int(max(img.size) * (1 + max(0.0, padding) * 2))
     canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     canvas.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
     return canvas.resize((size, size), Image.LANCZOS)
