@@ -928,7 +928,8 @@ def _stream_model(prompt: str, timeout: int = 600, status: dict = None,
             yield acc
         if got_any:
             return
-        print("[agent] provider=openai 没返回内容，降级本地 Ollama", flush=True)
+        yield "[星枢不可用：本轮没有返回内容，请检查 :8090 服务]"
+        return
     if _prov == "remote" or (_prov in ("", "auto") and describer.remote_ready()):
         st = status if status is not None else {}
         got_any = False

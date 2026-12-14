@@ -296,6 +296,9 @@ def _call_ollama(prompt: str, timeout: int = 60, json_mode: bool = False,
     if prov == "strata" or _openai_route():
         return _call_strata(prompt, timeout=timeout, json_mode=json_mode,
                         json_schema=json_schema)
+    if prov == "openai":
+        # 用户要求本地只走星枢；星枢不可用时不再偷偷退回 Ollama。
+        return "[星枢不可用：请检查 :8090 引擎和 models/llm/*.gguf]"
     if not resolve_model():
         return NO_MODEL_MSG
     p = _profile()

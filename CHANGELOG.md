@@ -2,6 +2,15 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.9.1 — 本地默认只用星枢（不再回退 Ollama）
+
+- `config.example.json` / 本机 `config.json`：`agent.provider=openai`，
+  模型 `qwen3.5-2b-q4_K_M`，`models.llm.default_model` 同步为星枢 2B。
+- `describer`：provider=openai 但星枢不可用时返回明确错误，**不再偷偷降级 Ollama**；
+  `agent` 流式同理。
+- 出图提示词扩写等非 Agent 调用，也走星枢的 OpenAI 兼容通道。
+- 云端 API 仍保留；`agent_cloud.off` 默认切回 `openai`（星枢）。
+
 ## v5.9.0 — 内部能力目录 + 全能力入口
 
 - 新增 `backend/capability_catalog.py`：对话/出图/建模/STL/PPT/Word/Excel/网站/

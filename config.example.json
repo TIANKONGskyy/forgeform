@@ -5,15 +5,15 @@
   },
   "agent": {
     "enabled": true,
-    "provider": "ollama",
+    "provider": "openai",
     "tuned_url": "http://127.0.0.1:8082",
     "prompt_style": "compact",
     "strata_url": "http://127.0.0.1:8091/v1",
-    "strata_model": "qwen3.5:4b-q4_K_M",
+    "strata_model": "qwen3.5-2b-q4_K_M",
     "_doc": "provider: openai=铸想自建 ff-llm（内核 llama.cpp，模型放 models/llm/*.gguf，默认；本机没有引擎或 gguf 时自动回退 ollama）；remote=OpenAI 兼容远程（models.llm.remote）；ollama=本地 Ollama；strata=本地 Strata 服务；off=纯规则模式。没配 remote 会自动降级到规则模板，不会崩。",
-    "model": "qwen3.5:4b-q4_K_M",
+    "model": "qwen3.5-2b-q4_K_M",
     "openai_url": "http://127.0.0.1:8090/v1",
-    "openai_model": "qwen3.5-2b-q4_k_m"
+    "openai_model": "qwen3.5-2b-q4_K_M"
   },
   "app": {
     "name": "铸想 ForgeForm",
@@ -34,7 +34,7 @@
   },
   "models": {
     "llm": {
-      "default_model": "qwen3.5:4b-q4_K_M",
+      "default_model": "qwen3.5-2b-q4_K_M",
       "think": false,
       "fallback_model": "qwen3.5:2b-q4_K_M",
       "temperature": 0.7,
