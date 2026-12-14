@@ -102,8 +102,18 @@ def _artifact(goal: str, mode: str, payload: dict | None) -> dict:
 
 def execute(body: dict) -> dict:
     goal = str(body.get("goal") or "").strip()
+    cap = str(body.get("capability") or "").strip().lower()
+    if not goal and not cap:
+        return {"ok": False, "status": "failed", "error": "goal 或 capability 不能为空"}
+    if cap in ("chat", "对话"):
+        return {"ok": True, "status": "done", "output": _chat(goal or "你好", str(body.get("project") or ""))}
+    if cap in ("pptx", "docx", "xlsx", "website", "website"):
+        mode = "office" if cap in ("pptx", "docx", "xlsx") else "website"
+        art = dict(body.get("artifact") or {})
+        art.setdefault("kind", cap)
+        return {"ok": True, "status": "done", "output": _artifact(goal or cap, mode, art)}
     if not goal:
-        return {"ok": False, "status": "failed", "error": "goal 不能为空"}
+        return {"ok": False, "status": "failed", "error": "该能力还需要 goal"}
     mode = str(body.get("mode") or "auto").lower()
     project = str(body.get("project") or "")
     if mode == "chat":
@@ -163,6 +173,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/agent/cloud":
             from backend import agent_cloud
             return self._send(200, agent_cloud.status())
+        if self.path == "/agent/capabilities":
+            from backend import capability_catalog
+            return self._send(200, {"ok": True, "capabilities": capability_catalog.public()})
         if self.path.startswith("/agent/jobs/"):
             jid = self.path.rsplit("/", 1)[-1]
             with _LOCK:

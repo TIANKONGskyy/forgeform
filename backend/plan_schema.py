@@ -38,6 +38,8 @@ ACTION_NAMES: Final[tuple[str, ...]] = (
     "make_docx",
     "make_xlsx",
     "make_website",
+    "rig_model",
+    "paint_model",
 )
 
 PLAN_SCHEMA: Final[dict] = {

@@ -74,6 +74,15 @@ TOOLS: dict[str, dict] = {
             "preset": "str，print_ready 等（可选）",
         },
     },
+    "rig_model": {
+        "desc": "给当前 3D 模型绑骨骼（纯 Python 模板骨，输出带 skin 的 GLB）",
+        "args": {"tier": "template（默认）或 riganything",
+                 "template": "auto/humanoid/quadruped/axis"},
+    },
+    "paint_model": {
+        "desc": "给当前 3D 模型贴图（纯 Python 三平面投影 + UV，输出带贴图 GLB）",
+        "args": {"quality": "纯 Python 投影（默认）"},
+    },
     "make_pptx": {
         "desc": "生成 PPT 文件；需要标题和每页要点，输出 .pptx 路径",
         "args": {"title": "str", "subtitle": "str（可选）",

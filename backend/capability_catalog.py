@@ -1,0 +1,85 @@
+# -*- coding: utf-8 -*-
+"""铸想内部能力目录：给用户看、给 Agent 选。
+
+所有能力都走本地执行；云端模型只做规划。
+"""
+from __future__ import annotations
+
+import html
+
+CAPABILITIES = [
+    {"id": "chat", "label": "对话 / 问答", "group": "基础", "tool": "answer",
+     "input": {"text": "用户原话"}, "output": "reply",
+     "example": "这个模型适合打印吗？", "eta": "0.5–5 s"},
+    {"id": "image", "label": "出图", "group": "生成", "tool": "generate_image",
+     "input": {"prompt": "需求", "count": "1–9"}, "output": "图片候选",
+     "example": "生成一张红色马克杯白底图", "eta": "20–45 s"},
+    {"id": "mesh", "label": "3D 建模", "group": "生成", "tool": "generate_3d",
+     "input": {"image": "参考图", "model": "2mini/2.1", "quality": "快速/标准/高质量/极致"},
+     "output": "GLB", "example": "开始建模", "eta": "50–390 s"},
+    {"id": "stl", "label": "导出 STL", "group": "输出", "tool": "export_stl",
+     "input": {"size_mm": "20–300"}, "output": "STL",
+     "example": "导出 100mm 的 STL", "eta": "10–30 s"},
+    {"id": "pptx", "label": "PPT", "group": "办公", "tool": "make_pptx",
+     "input": {"title": "标题", "slides": "每页标题/要点"}, "output": "PPTX",
+     "example": "做一份介绍铸想的 PPT", "eta": "5–12 s"},
+    {"id": "docx", "label": "Word", "group": "办公", "tool": "make_docx",
+     "input": {"title": "标题", "paragraphs": "段落/章节"}, "output": "DOCX",
+     "example": "写一份产品说明文档", "eta": "1–3 s"},
+    {"id": "xlsx", "label": "Excel", "group": "办公", "tool": "make_xlsx",
+     "input": {"title": "标题", "sheets": "表名/行"}, "output": "XLSX",
+     "example": "把参数做成表格", "eta": "1–3 s"},
+    {"id": "website", "label": "网站", "group": "办公", "tool": "make_website",
+     "input": {"title": "标题", "sections": "栏目", "template": "tpl-001..540"},
+     "output": "index.html + style.css", "example": "做一个官网首页", "eta": "3–8 s"},
+    {"id": "rig", "label": "骨骼绑定", "group": "3D 后处理", "tool": "rig_model",
+     "input": {"tier": "template/riganything", "template": "auto/humanoid/quadruped/axis"},
+     "output": "带 skin 的 GLB", "example": "给它绑骨骼", "eta": "2–60 s"},
+    {"id": "paint", "label": "贴图 / 投影", "group": "3D 后处理", "tool": "paint_model",
+     "input": {"quality": "纯 Python 投影"}, "output": "带贴图 GLB",
+     "example": "给它上个色", "eta": "2–20 s"},
+    {"id": "memory", "label": "长期记忆", "group": "Agent", "tool": "memory",
+     "input": {"fact": "事实/偏好"}, "output": "SQLite facts",
+     "example": "记住我喜欢磨砂黑", "eta": "0.1 s"},
+    {"id": "cloud", "label": "云端 API", "group": "Agent", "tool": "cloud",
+     "input": {"base_url": "OpenAI 兼容", "model": "模型名"}, "output": "云端规划",
+     "example": "把规划切到云端", "eta": "0.1–2 s"},
+]
+
+
+def public() -> list[dict]:
+    return [dict(x) for x in CAPABILITIES]
+
+
+def agent_spec() -> str:
+    lines = []
+    for c in CAPABILITIES:
+        lines.append(f"- {c['id']} / {c['tool']}：{c['label']}；输入 {c['input']}；输出 {c['output']}")
+    return "\n".join(lines)
+
+
+def html_cards() -> str:
+    groups: dict[str, list[dict]] = {}
+    for c in CAPABILITIES:
+        groups.setdefault(c["group"], []).append(c)
+    out = ['<style>'
+           '.cap-catalog{display:flex;flex-direction:column;gap:10px}'
+           '.cap-catalog h4{margin:6px 0 2px;font-size:13px;opacity:.7}'
+           '.cap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}'
+           '.cap-card{border:1px solid #33415566;border-radius:10px;padding:9px 11px;background:#0f172a55}'
+           '.cap-title{font-weight:600;font-size:14px}.cap-id{font-size:11px;opacity:.55}'
+           '.cap-example{font-size:12px;opacity:.8;margin-top:4px}.cap-meta{font-size:11px;opacity:.5;margin-top:4px}'
+           '</style><div class="cap-catalog">']
+    for group, items in groups.items():
+        out.append(f'<h4>{html.escape(group)}</h4><div class="cap-grid">')
+        for c in items:
+            out.append(
+                '<div class="cap-card">'
+                f'<div class="cap-title">{html.escape(c["label"])}</div>'
+                f'<div class="cap-id">{html.escape(c["id"])} · {html.escape(c["tool"])}</div>'
+                f'<div class="cap-example">例：{html.escape(c["example"])}</div>'
+                f'<div class="cap-meta">{html.escape(c["eta"])}</div>'
+                '</div>')
+        out.append("</div>")
+    out.append("</div>")
+    return "".join(out)

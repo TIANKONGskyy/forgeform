@@ -64,6 +64,11 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
         with gr.Group(visible=False, elem_id="agent_mode_panel") as agent_mode_panel:
             gr.Markdown("**Agent 工具** · 通过 ZYKT Agent Pro 的稳定入口检查铸想；"
                         "安装/更新不会在这里自动执行。")
+            try:
+                from backend import capability_catalog as _catalog
+                agent_capabilities = gr.HTML(_catalog.html_cards(), elem_id="agent_capabilities")
+            except Exception:
+                agent_capabilities = gr.HTML("", visible=False)
             with gr.Row():
                 agent_pro_status = gr.Button("状态", size="sm", variant="secondary")
                 agent_pro_doctor = gr.Button("体检", size="sm", variant="secondary")

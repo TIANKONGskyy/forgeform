@@ -2,6 +2,17 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.9.0 — 内部能力目录 + 全能力入口
+
+- 新增 `backend/capability_catalog.py`：对话/出图/建模/STL/PPT/Word/Excel/网站/
+  骨骼/贴图/记忆/云端 API 统一目录，Agent 模式顶部显示卡片。
+- Agent API 新增 `GET /agent/capabilities`；`/agent/run` 支持 `capability` 直调
+  （chat / pptx / docx / xlsx / website）。
+- Agent 工具新增 `rig_model` / `paint_model`：当前 GLB 直接绑骨/投影贴图，
+  走纯 Python，不依赖 Blender/ComfyUI。
+- 新增 `docs/CAPABILITIES.md`。
+- 实测：能力目录 12 项；Agent 绑定 6 s / 17 关节；`app.build()` 通过。
+
 ## v5.8.0 — 本地只用内部能力 + 云端 API 接口
 
 - 本地 Agent 默认只走铸想内部工具（出图/建模/Office/网站），不接 Agent Pro PC 控制。

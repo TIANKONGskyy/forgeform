@@ -848,6 +848,32 @@ class ConversationManager:
                     if last.get("reply"):
                         reply_parts.append(last["reply"])
 
+            elif name in ("rig_model", "paint_model"):
+                from . import capability_ui as _cap
+                glb = st.get("glb_path")
+                if not glb or not Path(glb).is_file():
+                    reply_parts.append("还没有 3D 模型，先建模。")
+                elif name == "rig_model":
+                    p, msg = _cap.do_rig(glb, a.get("tier") or "template",
+                                         a.get("template") or "auto")
+                    reply_parts.append(msg)
+                    if p:
+                        artifacts.append({"kind": "rigged", "path": p, "files": [p]})
+                        st.setdefault("artifacts", []).append({"kind": "rigged", "path": p})
+                        pm.save_project(st)
+                else:
+                    img = st.get("selected") or next((x for x in (st.get("candidates") or [])
+                                                      if x and Path(x).is_file()), "")
+                    if not img:
+                        reply_parts.append("还没有参考图，先出图。")
+                    else:
+                        p, msg = _cap.do_paint(glb, img, a.get("quality") or "纯 Python 投影（秒级，预览）")
+                        reply_parts.append(msg)
+                        if p:
+                            artifacts.append({"kind": "painted", "path": p, "files": [p]})
+                            st.setdefault("artifacts", []).append({"kind": "painted", "path": p})
+                            pm.save_project(st)
+
             elif name in ("make_pptx", "make_docx", "make_xlsx", "make_website"):
                 from . import agent_artifacts as _art
                 kind = {"make_pptx": "pptx", "make_docx": "docx",
