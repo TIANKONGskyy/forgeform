@@ -313,3 +313,33 @@ body[data-ff-view="workspace"] .gradio-container #chatbox,
     max-height: min(46vh, 360px) !important;
   }
 }
+
+/* Workspace mode bar + uniform action buttons (2026-12-14) */
+.gradio-container #workspace_mode {
+  max-width: 560px; margin: 0 auto 14px; padding: 5px;
+  border: 1px solid var(--ff-line); border-radius: 12px; background: var(--ff-panel);
+}
+.gradio-container #workspace_mode .wrap { display:flex; gap:4px; justify-content:center; flex-wrap:wrap; }
+.gradio-container #workspace_mode label {
+  min-width: 86px; justify-content:center; padding: 7px 14px; border-radius: 8px;
+  font-size: 13px; line-height: 1.2;
+}
+.gradio-container .action-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:stretch; }
+.gradio-container .action-bar button {
+  min-width: 92px; height: 38px; padding: 0 14px; border-radius: 10px;
+  font-size: 13px; font-weight: 600; flex: 0 1 auto;
+}
+.gradio-container .action-bar button.primary { min-width: 120px; }
+.gradio-container .action-bar button:disabled { opacity:.45; }
+@media(max-width:700px) {
+  .gradio-container #workspace_mode { max-width:100%; }
+  .gradio-container #workspace_mode label { min-width:72px; padding:6px 10px; font-size:12px; }
+  .gradio-container .action-bar button { min-width:78px; height:36px; padding:0 10px; font-size:12px; }
+}
+
+/* Primary action stays obvious inside the harmonized action bar. */
+.gradio-container .action-bar button.primary {
+  background: linear-gradient(135deg, #7c3aed, #2563eb) !important;
+  color: #fff !important; border-color: transparent !important;
+}
+.gradio-container .action-bar button.primary:hover { filter:brightness(1.08); }
