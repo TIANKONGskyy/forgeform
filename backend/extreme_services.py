@@ -4,6 +4,10 @@ from ctypes import wintypes as wt
 from pathlib import Path
 import time
 
+# High byte distinguishes the helper result from ordinary process exit codes.
+_RESULT_TAG = 0x41000000
+_RESULT_MASK = 0x00ffffff
+
 # Fixed identifiers. Never allow browser-supplied service or command text.
 CATALOG = {
     'WSearch': ('Windows 搜索索引', '文件和邮件搜索可能变慢'),
@@ -13,6 +17,18 @@ CATALOG = {
     'MapsBroker': ('离线地图管理', '暂停离线地图更新'),
     'WMPNetworkSvc': ('媒体库网络共享', '其他设备暂时无法浏览共享媒体'),
     'XblGameSave': ('Xbox 存档同步', '暂缓游戏存档云同步'),
+    'ShellHWDetection': ('移动设备自动播放', '插入 U 盘后可能没有自动播放提示'),
+    'FontCache': ('字体缓存', '首次打开文档可能变慢，系统可能按需重启'),
+    'WpnService': ('Windows 推送通知', '应用的推送提醒可能延迟'),
+    'XboxGipSvc': ('Xbox 配件管理', '控制器和游戏配件暂时不可用'),
+    'XboxNetApiSvc': ('Xbox 联机游戏', '游戏联机功能暂时不可用'),
+    'RetailDemo': ('零售演示', '暂停商店展示内容'),
+    'Fax': ('传真服务', '暂时无法收发传真'),
+    'stisvc': ('扫描仪图像采集', '扫描仪和相机导入可能中断'),
+    'lfsvc': ('地理位置', '依赖定位的应用可能无法更新位置'),
+    'SSDPSRV': ('局域网媒体设备发现', '可能暂时找不到投屏或媒体设备'),
+    'FDResPub': ('网络设备发布', '其他设备可能找不到这台电脑的共享资源'),
+    'PhoneSvc': ('手机通话集成', '手机联动通话可能中断'),
     'SharedRealitySvc': ('混合现实空间数据', '混合现实应用可能暂时不可用'),
 }
 
@@ -80,6 +96,8 @@ def _powershell():
 def _script(snapshot, restore):
     # The elevated process only receives constants and integer PIDs, never a file
     # in a user-writable directory. Return accepted operations as an exit bitmask.
+    if len(CATALOG) > _RESULT_MASK.bit_length():
+        raise ValueError('服务数量超出结果位数。')
     if not snapshot or set(snapshot) - CATALOG.keys():
         raise ValueError('未知的服务。')
     if any(type(p) is not int or not 0 < p <= 0xffffffff for p in snapshot.values()):
@@ -89,7 +107,7 @@ def _script(snapshot, restore):
     action = ("if($s.State -eq 'Stopped'){$r=$s.StartService()}else{continue}" if restore else
               "if($s.State -eq 'Running' -and $s.AcceptStop -and $s.ProcessId -eq $item.p)"
               "{$r=$s.StopService()}else{continue}")
-    return ("$ErrorActionPreference='Stop';$code=16384;foreach($item in @(" + entries + ")){try{"
+    return ("$ErrorActionPreference='Stop';$code=" + str(_RESULT_TAG) + ";foreach($item in @(" + entries + ")){try{"
             "$s=[wmi]('Win32_Service.Name='+[char]39+$item.n+[char]39);"
             "if($s.StartMode -ne 'Auto'){continue};" + action +
             ";if($r.ReturnValue -eq 0){$code=$code -bor $item.b}}catch{continue}};exit $code")
@@ -116,7 +134,7 @@ def _elevate(snapshot, restore):
         code = wt.DWORD()
         if (not handle or kernel.WaitForSingleObject(handle, 0xffffffff) != 0
                 or not kernel.GetExitCodeProcess(handle, ct.byref(code))
-                or code.value >> 8 != 64):
+                or (code.value & ~_RESULT_MASK) != _RESULT_TAG):
             raise RuntimeError('Windows 未返回服务操作结果，请检查服务状态或重启电脑。')
         return {name for i, name in enumerate(CATALOG) if code.value & (1 << i) and name in snapshot}
     finally:

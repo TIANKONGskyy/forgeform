@@ -658,7 +658,6 @@ class Pipeline:
                     self._log("参考图专用模型未就绪，使用 SDXL 图生图近似重绘；未指定细节可能改变。")
             except Exception:
                 pass
-        _release_chat_gpu()
         # Qwen 图像编辑可以直接处理中文；其余模型保留原来的翻译流程。
         if not reference_image or direct_edit or sdxl_edit:
             prompt = self._ensure_english(prompt)

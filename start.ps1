@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
   ForgeForm launcher - double-click 启动.bat, or run this file directly.
 
@@ -24,35 +24,23 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
-# Fast path: if an instance is already serving this port, prepare nothing.
-# Open the browser and tell the launcher window to close itself.
+if ($Desktop) {
+    $env:PYTHONPATH = ''
+    $env:GRADIO_ANALYTICS_ENABLED = 'False'
+}
+# Reuse a local service only after confirming its installation identity.
 try {
     # 2026-12-07: identity check. /healthz 200 is not enough -- an old
     # AI-Workshop instance answered on 7860 and we reused it, so the window
     # showed a UI without the ForgeForm sidebar.
     $ident = Invoke-RestMethod ("http://127.0.0.1:{0}/__forgeform_id" -f $Port) -TimeoutSec 2
     $sameRoot = ($ident.kind -eq 'app') -and ($ident.root -and ((Resolve-Path $ident.root -ErrorAction SilentlyContinue).Path -eq (Resolve-Path $root).Path))
-    if ($sameRoot) {
-        Write-Host ("ForgeForm already running on {0}." -f $Port) -ForegroundColor Green
-        # 2026-12-08: only open the workspace when -Desktop was asked for.
-        # Double-clicking the launcher is a "make sure it is running" action,
-        # not a "start working now" action.
-        if ($Desktop) {
-            $deskPy = Join-Path $root '.desktop-venv\Scripts\pythonw.exe'
-            $winScript = Join-Path $root 'tools\desktop_window.py'
-            if ((Test-Path -LiteralPath $deskPy -PathType Leaf) -and (Test-Path -LiteralPath $winScript -PathType Leaf)) {
-                Start-Process -FilePath $deskPy -ArgumentList @($winScript, "$Port") -WindowStyle Hidden
-            } else {
-                Start-Process 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' ("http://127.0.0.1:{0}/" -f $Port)
-            }
-            Write-Output "DESKTOP_STARTED"
-        } else {
-            Write-Output "DESKTOP_SKIPPED"
-        }
+    if ($sameRoot -and -not $Desktop) {
+        Write-Output "DESKTOP_SKIPPED"
         Write-Output ("ForgeForm Desktop: http://127.0.0.1:{0}" -f $Port)
-        Write-Output ("Open the workspace when you are ready: .\打开创作空间.bat  (or the URL above)")
         exit 0
     }
+    # Desktop always opens Studio, even when the workspace is already running.
 } catch { }
 
 function Say($msg, $color = 'Cyan') { Write-Host $msg -ForegroundColor $color }

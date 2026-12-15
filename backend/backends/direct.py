@@ -72,6 +72,19 @@ def _accepts_negative_prompt(pipe) -> bool:
         return False
 
 
+def _compact_image_settings(key, params, opts):
+    """Keep the desktop quality presets from overriding distilled model limits."""
+    if key == "sd_turbo":
+        return (2 if params.get("reference_image") else 1), 512, 512, 0.0
+    steps = int(params.get("steps") or opts.get("steps") or 20)
+    width = int(params.get("width") or opts.get("width") or 1024)
+    height = int(params.get("height") or opts.get("height") or 1024)
+    if key == "tiny_sd":
+        ratio = min(1., 512 / max(1, width, height))
+        width, height = [max(64, int(x * ratio / 8) * 8) for x in (width, height)]
+    return steps, width, height, opts.get("guidance")
+
+
 def _fit_sd15_prompt(prompt: str, tokenizer) -> str:
     """Keep subject and requested white backdrop inside CLIP's actual token window."""
     import re
@@ -683,10 +696,7 @@ class DirectBackend:
             raise RuntimeError(
                 f"模型 {key} 没给 path/repo：config.models.image.{key}.path 或插件的 repo 至少要有一个")
 
-        steps = int(params.get("steps") or opts.get("steps") or 20)
-        w = int(params.get("width") or opts.get("width") or 1024)
-        h = int(params.get("height") or opts.get("height") or 1024)
-        guidance = opts.get("guidance")
+        steps, w, h, guidance = _compact_image_settings(key, params, opts)
         prompt = params.get("prompt") or ""
         negative = params.get("negative_prompt") or params.get("negative") or ""
         seed = int(params.get("seed") or -1)
@@ -732,11 +742,14 @@ class DirectBackend:
                 kwargs["image"] = ImageOps.contain(source.convert("RGB"), (w, h))
             kwargs.pop("width")
             kwargs.pop("height")
-            kwargs["strength"] = 0.65
-            kwargs["num_inference_steps"] = max(4, steps)
+            kwargs["strength"] = 0.5 if key == "sd_turbo" else 0.65
+            kwargs["num_inference_steps"] = steps if key == "sd_turbo" else max(4, steps)
         if gen is not None:
             kwargs["generator"] = gen
-        if params.get("guidance_scale") is not None:
+        if key == "sd_turbo":
+            kwargs["guidance_scale"] = 0.0
+            negative = ""
+        elif params.get("guidance_scale") is not None:
             kwargs["guidance_scale"] = float(params["guidance_scale"])
         elif guidance is not None:
             kwargs["guidance_scale"] = float(guidance)

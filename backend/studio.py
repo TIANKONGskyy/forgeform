@@ -203,6 +203,8 @@ class Studio:
         self.children = set()
         self.install_abort = threading.Event()
         self.app = None
+        self.attached_workspace = False
+        self._launch_lock = threading.Lock()
         self.snapshot = None
         self.plans = {}
         self.model_root = str(self.root / 'models')
@@ -1540,9 +1542,35 @@ class Studio:
         save_config(self.root, patch)
         return {'ok': True, 'message': '配置已保存；新生成任务使用新模型，对话服务变更在重开创作后生效。'}
 
-    def launch(self):
+    def workspace_ready(self):
         if self.app and self.app.poll() is None:
+            return True
+        if not self.attached_workspace:
+            return False
+        # A borrowed workspace never becomes an owned child. Verify it on each
+        # refresh in case a different application has taken over the port.
+        from backend.ports import norm_root
+        try:
+            url = f'http://127.0.0.1:{self.app_port}/__forgeform_id'
+            with urllib.request.urlopen(url, timeout=.65) as response:
+                identity = json.load(response)
+            ui = identity.get('workspace_ui')
+            # Missing tag = workspace from an older 5.x build of this same
+            # installation; attach instead of spawning a duplicate app.
+            return (identity.get('kind') == 'app' and ui in (None, '', 'forge-local-1') and
+                    norm_root(identity.get('root')) == norm_root(str(self.root)))
+        except (OSError, ValueError, AttributeError, TypeError):
+            return False
+
+    def launch(self):
+        if self.workspace_ready():
             return
+        with self._launch_lock:
+            if self.workspace_ready():
+                return
+            self._launch_now()
+
+    def _launch_now(self):
         if not (self.root / '.venv' / '.deps-ok').exists():
             raise RuntimeError('请先在环境页面安装基础环境')
         if not (self.root / 'config.json').exists():
@@ -1560,7 +1588,7 @@ class Studio:
                     raise RuntimeError(f'端口 {self.app_port} 起 20 个都被占用，无法启动')
                 self.log(f'{self.app_port} 被占用（{_who["hint"]}），创作空间改用 {_alt}')
                 self.app_port = _alt
-            env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', FOUNDRY_PORT=str(self.app_port),
+            env = dict(os.environ, PYTHONPATH='', PYTHONUTF8='1', GRADIO_ANALYTICS_ENABLED='False', FOUNDRY_PORT=str(self.app_port),
                        FOUNDRY_HOST='127.0.0.1', FOUNDRY_PORT_STRICT='1')
             with (logs / 'studio-app.log').open('a', encoding='utf-8') as output:
                 self.app = subprocess.Popen([self.python, str(self.root / 'app.py')], cwd=self.root,
@@ -2238,11 +2266,12 @@ class Studio:
                     'error': f'{type(exc).__name__}: {exc}'}
 
     def status(self):
+        ready = self.workspace_ready()
         with self.lock:
             return {'job': copy.deepcopy(self.job), 'snapshot': self.snapshot,
                 'extreme_active': self.extreme.result is not None,
                 'install_session': self._read_install_session(),
-                'ready': bool(self.app and self.app.poll() is None),
+                'ready': ready,
                 'app_url': f'http://127.0.0.1:{self.app_port}',
                 'runtime_ready': (self.root / '.venv' / '.deps-ok').exists()}
 
@@ -2264,8 +2293,12 @@ def make_server(studio, port=7861):
             except Exception:
                 pass
             self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:
+                # The desktop window can close while a hardware probe is in flight.
+                self.close_connection = True
 
         def trusted(self):
             host = self.headers.get('Host', '')
@@ -2340,6 +2373,8 @@ def make_server(studio, port=7861):
                         ver = (studio.root / 'VERSION').read_text(encoding='utf-8').strip()
                     except Exception:
                         pass
+                    from ui.brand import brand_head
+                    html = html.replace('</head>', brand_head() + '</head>', 1)
                     html = html.replace('__TOKEN__', studio.token).replace('__VERSION__', ver)
                     return self.send(html.encode(), mime='text/html')
                 if self.path.split('?')[0] in ('/studio.css', '/studio.js'):

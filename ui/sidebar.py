@@ -190,6 +190,20 @@ def build_sidebar(state: dict) -> str:
     except Exception:
         model_html = ""
 
+    dimension_spec = state.get('dimension_spec')
+    if isinstance(dimension_spec, dict):
+        dimensions = dimension_spec.get('dimensions_mm') or []
+        size_text = ' × '.join(str(value) for value in dimensions)
+        wall = dimension_spec.get('wall_mm')
+        model_html = (
+            '<div class="sb-sec"><div class="sb-label">尺寸建模 · CPU</div>'
+            f'<div class="kv"><span class="k">形体</span><span class="v">{_escape(dimension_spec.get("shape", ""))}</span></div>'
+            f'<div class="kv"><span class="k">尺寸</span><span class="v">{_escape(size_text)} mm</span></div>'
+        )
+        if wall:
+            model_html += f'<div class="kv"><span class="k">壁厚</span><span class="v">{_escape(wall)} mm</span></div>'
+        model_html += '</div>'
+
     art_html = ""
     if rows:
         body = "".join(

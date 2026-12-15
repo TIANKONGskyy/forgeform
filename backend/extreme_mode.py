@@ -32,18 +32,52 @@ def _ps():
         raise RuntimeError('请先在「安装与环境」中安装铸想运行环境。') from None
 
 
+# Packaged apps may live alongside Windows hosts. Only include named consumer apps.
+_USER_APPS = set("""
+chatgpt claude deepseek deepseek-harness copilot microsoft.copilot
+notepad mspaint paintdotnet calculatorapp calculator windowscalculator
+microsoft.photos photos microsoft.media.player music.ui video.ui
+screenclip snippingtool microsoft.todos winstore.app hxoutlook olk
+ms-teams teams skype whatsapp telegram slack discord spotify
+wechat weixin qq wps et wpp wpsoffice code devenv winword excel powerpnt
+phoneexperiencehost yourphone widgets widgetservice microsoftstickyNotes
+""".lower().split())
+_TRAY = set("""
+qq wechat weixin telegram spotify discord slack teams ms-teams whatsapp
+phoneexperiencehost yourphone widgets widgetservice
+""".split())
+_BROWSER = {'chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'browser', '360chrome', 'arc'}
+_TRAY_CLASSES = {'Chrome_WidgetWin_1', 'WeChatMainWndForPC', 'TXGuiFoundation', 'Qt5152QWindowIcon'}
+
+
+def _window_kind(name, exe, desktop, cls, visible):
+    stem = Path(name).stem.lower()
+    if stem == 'explorer':
+        return 'folder' if visible and cls in ('CabinetWClass', 'ExploreWClass') else None
+    if not _eligible(name, exe, desktop):
+        return None
+    if visible:
+        return 'window'
+    if stem in _TRAY and (cls in _TRAY_CLASSES or (cls.startswith('Qt') and cls.endswith('QWindowIcon'))):
+        return 'tray'
+    return None
+
+
 def _eligible(name, exe, host):
     stem = Path(name).stem.lower()
     if not exe or stem in _PROTECTED or any(tag in stem for tag in (
-            'forgeform', '铸想', 'zykt', 'comfy', 'ollama', 'llama', 'codex', 'deepseek harness',
+            'forgeform', '铸想', 'zykt', 'comfy', 'ollama', 'llama', 'codex', 'chatgpt',
+            'deepseek', 'crossdesk', 'awesun', 'gameviewer', 'sakuralauncher', 'wujie', 'letspro',
             'security', 'antivirus', 'defender', 'vpn', 'remote', 'sunlogin',
             'todesk', 'installer', 'setup', 'update', 'nvidia', 'amdsoftware',
             '360', 'hips', 'radeon', 'kaspersky', 'mcafee', 'norton', 'avast',
             'bitdefender', 'eset', 'vnc', 'nomachine', 'splashtop')):
         return False
-    if not host and stem in {'chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'browser', '360chrome', 'arc'}:
+    if not host and stem in _BROWSER:
         return False
     path = Path(exe)
+    if stem in _USER_APPS:
+        return True
     return not any(x.lower() in ('windows', 'windowsapps', 'windows defender', 'windows nt',
                                   'forgeform', 'forgeform-oss', '铸想') for x in path.parts)
 
@@ -52,7 +86,13 @@ def _windows(desktop):
     ps = _ps()
     current = ps.Process()
     owner = current.username()
-    excluded = {p.pid for p in current.parents() + current.children(recursive=True)} | {current.pid}
+    excluded = {current.pid}
+    for relative in current.parents() + current.children(recursive=True):
+        try:
+            if relative.name().lower() != 'explorer.exe':
+                excluded.add(relative.pid)
+        except ps.Error:
+            excluded.add(relative.pid)
     user = ctypes.WinDLL('user32', use_last_error=True)
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     user.GetWindow.argtypes = (wt.HWND, wt.UINT)
@@ -68,32 +108,66 @@ def _windows(desktop):
     if not sid:
         raise RuntimeError('请在 Windows 交互桌面打开铸想。')
     items = {}
+    visible_pids = set()
+    user.GetClassNameW.argtypes = (wt.HWND, wt.LPWSTR, ctypes.c_int)
     callback = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     @callback
     def visit(hwnd, _):
-        if (not user.IsWindowVisible(hwnd) or not user.IsWindowEnabled(hwnd)
-                or user.GetWindow(hwnd, 4) or user.GetWindowLongW(hwnd, -20) & 0x80
-                or not user.GetWindowTextLengthW(hwnd)):
-            return True
         pid = wt.DWORD()
         user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        visible = bool(user.IsWindowVisible(hwnd))
+        if visible:
+            visible_pids.add(pid.value)
+        if (not user.IsWindowEnabled(hwnd) or user.GetWindow(hwnd, 4)
+                or user.GetWindowLongW(hwnd, -20) & 0x80 or not user.GetWindowTextLengthW(hwnd)):
+            return True
+        cls = ctypes.create_unicode_buffer(256)
+        user.GetClassNameW(hwnd, cls, len(cls))
+        if not visible and cls.value not in _TRAY_CLASSES and not cls.value.startswith('Qt'):
+            return True
         if pid.value in excluded or session(pid.value) != sid:
             return True
         try:
             proc = ps.Process(pid.value)
             with proc.oneshot():
                 name = proc.name()
-                if proc.username() != owner or not _eligible(name, proc.exe(), desktop):
+                kind = _window_kind(name, proc.exe(), desktop, cls.value, visible)
+                if proc.username() != owner or not kind:
                     return True
                 if any(a.pid == current.pid for a in proc.parents()):
                     return True
                 key = (pid.value, proc.create_time(), name)
-                items.setdefault(key, {'name': name, 'rss': proc.memory_info().rss, 'windows': set()})['windows'].add(hwnd)
+                item = items.setdefault(key, {'name': name, 'rss': proc.memory_info().rss,
+                                              'windows': set(), 'kind': kind})
+                if item['kind'] == 'tray' and visible:
+                    item['windows'].clear()
+                    item['kind'] = kind
+                if kind == item['kind']:
+                    item['windows'].add(hwnd)
         except (ps.Error, OSError):
             pass
         return True
     if not user.EnumWindows(visit, 0):
         raise RuntimeError('无法读取当前桌面的窗口列表。')
+    # An explicit allowlist also covers tray apps with no normal close target.
+    for proc in ps.process_iter(['name']):
+        name = proc.info['name'] or ''
+        if (Path(name).stem.lower() not in _TRAY or proc.pid in excluded
+                or proc.pid in visible_pids or session(proc.pid) != sid):
+            continue
+        try:
+            if proc.username() != owner or not _eligible(name, proc.exe(), desktop):
+                continue
+            parent = proc.parent()
+            if parent and parent.name().lower() == name.lower():
+                continue
+            key = (proc.pid, proc.create_time(), name)
+            items.setdefault(key, dict(name=name, rss=proc.memory_info().rss, windows=set(), kind='tray'))
+        except (ps.Error, OSError):
+            continue
+    for key, item in list(items.items()):
+        if item['kind'] == 'tray' and key[0] in visible_pids:
+            del items[key]
     return items
 
 
@@ -103,8 +177,66 @@ def _close(hwnd, key):
     user.GetWindowThreadProcessId(wt.HWND(hwnd), ctypes.byref(pid))
     if pid.value != key[0] or not user.IsWindowEnabled(wt.HWND(hwnd)):
         return False
+    ps = _ps()
+    try:
+        proc = ps.Process(key[0])
+        if proc.create_time() != key[1] or proc.name() != key[2]:
+            return False
+        if key[2].lower() == 'explorer.exe':
+            cls = ctypes.create_unicode_buffer(256)
+            user.GetClassNameW(wt.HWND(hwnd), cls, len(cls))
+            if cls.value not in ('CabinetWClass', 'ExploreWClass'):
+                return False
+    except (ps.Error, OSError):
+        return False
     # SC_CLOSE follows the normal title-bar close path, including save dialogs.
     return bool(user.PostMessageW(wt.HWND(hwnd), 0x0112, 0xF060, 0))
+
+
+def _still_running(key):
+    ps = _ps()
+    try:
+        process = ps.Process(key[0])
+        return process.create_time() == key[1] and process.name() == key[2]
+    except ps.NoSuchProcess:
+        return False
+    except (ps.Error, OSError):
+        return True
+
+
+def _quit_tray(key, original, fresh):
+    # Only an explicitly confirmed consumer tray process. No process tree,
+    # elevated helper, service, document window, or newly opened app is targeted.
+    pid, created, name = key
+    if Path(name).stem.lower() not in _TRAY or not fresh or fresh.get('kind') != 'tray':
+        return False
+    if not fresh['windows'].issubset(original['windows']):
+        return False
+    ps = _ps()
+    try:
+        proc = ps.Process(pid)
+        me = ps.Process()
+        if (proc.create_time() != created or proc.name() != name or proc.username() != me.username()
+                or not _eligible(name, proc.exe(), False) or pid == me.pid
+                or any(a.pid == pid for a in me.parents())
+                or any(a.pid == me.pid or a.name().lower() == name.lower() for a in proc.parents())):
+            return False
+        # Do not interrupt an app that has regained a window or a save prompt.
+        user = ctypes.WinDLL('user32', use_last_error=True)
+        found = []
+        @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        def check(hwnd, _):
+            owner = wt.DWORD()
+            user.GetWindowThreadProcessId(wt.HWND(hwnd), ctypes.byref(owner))
+            if owner.value == pid and user.IsWindowVisible(wt.HWND(hwnd)):
+                found.append(hwnd)
+            return True
+        if not user.EnumWindows(check, 0) or found or not proc.is_running():
+            return False
+        proc.terminate()
+        return True
+    except (ps.Error, OSError):
+        return False
 
 
 def _effect(code, enabled=None):
@@ -137,7 +269,10 @@ _TRIMMABLE = set("""
 widgets.exe widgetservice.exe gamebar.exe gamebarftserver.exe
 phoneexperiencehost.exe yourphone.exe crossdeviceservice.exe
 ms-teams.exe teams.exe slack.exe discord.exe spotify.exe steamwebhelper.exe
-wechat.exe weixin.exe qq.exe onedrive.exe
+wechat.exe weixin.exe qq.exe onedrive.exe telegram.exe whatsapp.exe
+searchapp.exe searchhost.exe startmenuexperiencehost.exe
+microsoft.photos.exe yourphone.exe wpscloudsvr.exe wpscenter.exe
+gamebarpresencewriter.exe textinputhost.exe microsoft.copilot.exe
 """.split())
 
 
@@ -220,6 +355,8 @@ class ExtremeMode:
                     'background': sorted(set(background.values())), 'services': services.rows(snapshot),
                     'effects': [_EFFECTS[c] for c in effects],
                     'apps': sorted([{'id': k, 'name': info['name'], 'rss': info['rss'],
+                                     'kind': info.get('kind', 'window'),
+                                     'can_quit_tray': Path(info['name']).stem.lower() in _TRAY,
                                      'count': len(info['windows'])} for k, (_, info) in choices.items()],
                                    key=lambda x: -x['rss'])}
 
@@ -250,14 +387,29 @@ class ExtremeMode:
             self.result['pending'] = pending
             self.result['unchanged'] = [n for n in chosen if n not in self.stopped]
             current = _windows(self.desktop)
+            attempted = {}
             for choice in dict.fromkeys(selected):
                 key, info = choices[choice]
                 windows = current.get(key, {}).get('windows', set())
-                if not windows or windows != info['windows']:
+                if (key not in current or windows != info['windows']
+                        or current[key].get('kind') != info.get('kind')):
                     skipped.append(info['name'])
                     continue
-                ok = [_close(h, key) for h in windows]
-                (sent if all(ok) else skipped).append(info['name'])
+                if current[key].get('kind') == 'tray':
+                    # Tray apps may expose hidden HWNDs. Never send SC_CLOSE to
+                    # those unless the user explicitly opted into ending them.
+                    if data.get('quit_tray') is not True:
+                        skipped.append(info['name'])
+                        continue
+                    attempted[key] = info
+                    continue
+                if not windows:
+                    skipped.append(info['name'])
+                    continue
+                attempted[key] = info
+                if windows:
+                    ok = [_close(h, key) for h in windows]
+                    (sent if all(ok) else skipped).append(info['name'])
             if data.get('effects') is True:
                 for code in effects:
                     if _effect(code) and _effect(code, False):
@@ -269,7 +421,24 @@ class ExtremeMode:
                 except Exception:
                     notes.append('未能释放模型缓存，已保留现有任务')
             if sent:
-                time.sleep(1.4)
+                time.sleep(2.5)
+            forced = []
+            if data.get('quit_tray') is True and attempted:
+                fresh = _windows(self.desktop)
+                for key, info in attempted.items():
+                    if _quit_tray(key, info, fresh.get(key)):
+                        forced.append(info['name'])
+                if forced:
+                    time.sleep(.5)
+            self.result['tray_ended'] = forced
+            closed, remaining = [], []
+            for key, info in attempted.items():
+                if info.get('kind') == 'folder':
+                    continue
+                (remaining if _still_running(key) else closed).append(info['name'])
+            self.result.update(closed=closed, remaining=remaining)
+            if forced:
+                notes.append('已请求结束托盘应用 · ' + '、'.join(forced))
             if background and data.get('background') is True:
                 try:
                     count = _trim_background(background)

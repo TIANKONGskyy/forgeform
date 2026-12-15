@@ -1,0 +1,13 @@
+id: sd_turbo
+kind: image
+label: SD-Turbo · 单步草图（实验）
+pipeline: StableDiffusionPipeline
+repo: stabilityai/sd-turbo
+vram_hint: 6
+notes: 实验预设，未随铸想预装权重；首次使用会按需从 HuggingFace 加载，请先核对模型许可与网络。英文提示词，512 像素，无负向提示或 CFG。
+defaults:
+  width: 512
+  height: 512
+  steps: 1
+  guidance: 0
+  dtype: float16

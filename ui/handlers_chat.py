@@ -135,6 +135,28 @@ def _submit_impl(user_input: str, state: dict, D, outcome: dict):
         yield "", state, *D._update_ui(state)
         return
 
+    if user_input.strip().startswith(("尺寸建模", "精确建模")):
+        from backend.dimension_model import execute
+        try:
+            D.conv.cancel_autopilot(state)
+        except Exception:
+            pass
+        try:
+            result = execute(D.conv, user_input)
+        except (OSError, ImportError, ValueError, RuntimeError) as exc:
+            outcome["error"] = str(exc)
+            yield user_input, state, *D._update_ui_with_note(state, "尺寸建模未完成，请检查本地运行环境和尺寸。")
+            return
+        if result is not None:
+            if result.get("dimension_error"):
+                outcome["error"] = result["reply"]
+                yield user_input, state, *D._update_ui_with_note(state, result["reply"])
+            else:
+                outcome.update(result)
+                project = result["project"]
+                yield "", project, *D._update_ui(project, glb_override=result["glb"])
+            return
+
     # Only explicit model switches are intercepted; no download or global config change.
     if any(word in user_input for word in ("切换", "换成", "换用", "改用", "使用", "选用")):
         from backend import model_command, model_manager, project_manager

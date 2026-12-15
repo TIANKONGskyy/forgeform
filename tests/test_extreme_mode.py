@@ -95,7 +95,8 @@ def test_busy_expired_and_restore_retry(fixture, monkeypatch):
 
 
 def test_protected():
-    for app in ['explorer','msedgewebview2','comfyui','powershell','ForgeForm','python','chrome','CodeX']:
+    for app in ['explorer','msedgewebview2','comfyui','powershell','ForgeForm','python','chrome',
+                'CodeX','ChatGPT','DeepSeek Harness']:
         assert not xm._eligible(app+'.exe','apps/'+app+'.exe',False)
     assert not xm._eligible('foo.exe','C:/Windows/System32/foo.exe',True)
     assert xm._eligible('editor.exe','apps/editor.exe',True)
@@ -202,3 +203,59 @@ def test_only_constant_service_names_and_integer_pids():
     assert 'StopService()' in stop and 'StartService()' not in stop
     assert 'StartService()' in xm.services._script({'WSearch':42},True)
     assert 'ChangeStartMode' not in stop
+
+
+@pytest.mark.parametrize('name,exe,desktop,cls,visible,expected', [
+    ('ChatGPT.exe','C:/Program Files/WindowsApps/ChatGPT/app/ChatGPT.exe', True,'Chrome_WidgetWin_1',True,None),
+    ('DeepSeek Harness.exe','D:/apps/DeepSeek Harness.exe',True,'Chrome_WidgetWin_1',True,None),
+    ('QQ.exe','D:/QQ/QQ.exe',True,'Chrome_WidgetWin_1',False,'tray'),
+    ('QQ.exe','D:/QQ/QQ.exe',True,'IME',False,None),
+    ('explorer.exe','C:/Windows/explorer.exe',True,'CabinetWClass',True,'folder'),
+    ('explorer.exe','C:/Windows/explorer.exe',True,'Shell_TrayWnd',True,None),
+    ('CrossDesk.exe','D:/apps/CrossDesk.exe',True,'Window Class',True,None),
+    ('msedge.exe','C:/apps/msedge.exe',False,'Chrome_WidgetWin_1',True,None),
+    ('msedge.exe','C:/apps/msedge.exe',True,'Chrome_WidgetWin_1',True,'window'),
+    ('SearchHost.exe','C:/Windows/SystemApps/SearchHost.exe',True,'Search',True,None),
+])
+def test_window_kinds(name,exe,desktop,cls,visible,expected):
+    assert xm._window_kind(name,exe,desktop,cls,visible)==expected
+
+
+@pytest.mark.parametrize('confirmed', [True, False, 1])
+def test_tray_opt_in_only(fixture,monkeypatch,confirmed):
+    mode, win, data=fixture
+    win.clear()
+    key=(321, 17.3,'QQ.exe')
+    # Real tray apps often keep hidden HWNDs; they must not get SC_CLOSE
+    # unless quit_tray is explicitly on.
+    win[key]=dict(name='QQ.exe',rss=200,windows={501},kind='tray')
+    plan=mode.preview()
+    assert plan['apps'][0]['can_quit_tray']
+    quit_fn=Mock(return_value=True)
+    monkeypatch.setattr(xm,'_quit_tray',quit_fn)
+    monkeypatch.setattr(xm,'_still_running',lambda k:False)
+    result=mode.apply(dict(data, ticket=plan['ticket'],apps=[plan['apps'][0]['id']],quit_tray=confirmed))['result']
+    if confirmed is True:
+        quit_fn.assert_called_once()
+        assert result['closed']==['QQ.exe']
+    else:
+        quit_fn.assert_not_called()
+        assert result['skipped']==['QQ.exe']
+    xm._close.assert_not_called()
+
+
+def test_no_tray_exit_for_visible_reopened_or_unlisted():
+    old={'windows':{1}}
+    assert not xm._quit_tray((7,8,'QQ.exe'),old,{'kind':'window','windows':{1}})
+    assert not xm._quit_tray((7,8,'QQ.exe'),old,{'kind':'tray','windows':{2}})
+    assert not xm._quit_tray((7,8,'Editor.exe'),old,{'kind':'tray','windows':{1}})
+
+
+def test_service_results_cover_every_allowlisted_service():
+    svc=xm.services
+    snapshot={name:10+i for i,name in enumerate(svc.CATALOG)}
+    mask=sum(1<<i for i in range(len(snapshot)))
+    assert mask & svc._RESULT_TAG == 0 and mask <= svc._RESULT_MASK
+    script=svc._script(snapshot,False)
+    assert all(f'b={1<<i}}}' in script for i in range(len(snapshot)))
+    assert 'ChangeStartMode' not in script and 'StopService()' in script

@@ -150,6 +150,7 @@ class Phase(Enum):
 # 自动参数（阶段0生成候选图时用）
 STYLE_KEYWORDS = {
     "写实":   ["写实", "真实", "照片级", "逼真"],
+    "简约":   ["简约", "简洁", "极简"],
     "卡通":   ["卡通", "动漫", "二次元", "Q版", "可爱"],
     "低多边形": ["低多边形", "lowpoly", "low poly", "几何"],
     "水墨":   ["水墨", "国风", "水彩"],
@@ -346,6 +347,11 @@ def _extract_size_mm(text: str) -> Optional[float]:
       实测「壁厚3mm，高100mm」被当成 3mm 整体尺寸，模型按 3mm 缩放。
     """
     text = re.sub(r"(?:壁厚|厚度)\s*\d+(?:\.\d+)?\s*(?:mm|毫米)", " ", text or "")
+    text = re.sub(r"(?:壁厚|厚度)\s*\d+(?:\.\d+)?\s*(?:cm|厘米)", " ", text, flags=re.I)
+    for match in re.finditer(r"(\d+(?:\.\d+)?)\s*(毫米|mm|厘米|cm)", text, re.I):
+        value = float(match[1]) * (10 if match[2].lower() in ('cm', '厘米') else 1)
+        if 5 <= value <= 500:
+            return value
     patterns = [
         r"(\d+)\s*mm",
         r"大?[小大中高矮长宽]?\s*尺?[寸]?\s*[（(]?\s*(\d+)\s*~?\s*(\d+)?\s*[mm厘米]?\s*[)）]?",
@@ -639,6 +645,10 @@ class ConversationManager:
 
         返回 None 表示 agent 不可用/无法解析（上层回退关键词路径，保证不断流）。
         """
+        from .dimension_model import execute
+        local = execute(self, text)
+        if local is not None:
+            return local
         pl = agent.plan(text, self.current_project)
         if not pl:
             return None
@@ -652,6 +662,11 @@ class ConversationManager:
           {"result": <同 handle_agent_turn 的返回值>}   —— 最后一块（终止）
         plan 为 None 时 result 也是 None，上层照旧回退关键词路径。
         """
+        from .dimension_model import execute
+        local = execute(self, text)
+        if local is not None:
+            yield {"result": local}
+            return
         plan = None
 
         for ev in agent.plan_stream(text, self.current_project):
@@ -1024,6 +1039,11 @@ class ConversationManager:
             base_preference = _base_preference_in_text(text)
             if base_preference is not None:
                 st0['stl_add_base'] = base_preference
+
+        from .dimension_model import execute
+        local = execute(self, text)
+        if local is not None:
+            return local
 
         # ══════════════════════════════════════════════════════════════
         # ★ 识别特征冲突的 A/B 应答（2026-10-17）
@@ -2247,7 +2267,7 @@ class ConversationManager:
             state["auto_reason"] = "当前模式只出图"
             return False
         state["auto_deadline"] = time.time() + cfg["delay_sec"]
-        state["auto_model"] = cfg["model"]
+        state["auto_model"] = state.get("model_3d") or (state.get("auto_params") or {}).get("model_3d") or cfg["model"]
         state["auto_reason"] = reason or "图片就绪"
         pm.save_project(state)
         return True

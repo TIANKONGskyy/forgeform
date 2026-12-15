@@ -2112,7 +2112,7 @@ if __name__ == "__main__":
 
         @_sa.get("/__forgeform_id")
         def _forgeform_id():
-            return {"root": ROOT_TAG, "kind": "app", "version": _ver}
+            return {"root": ROOT_TAG, "kind": "app", "version": _ver, "workspace_ui": "forge-local-1"}
     except Exception as _e:
         print(f"[port] 身份路由没加上（不影响使用）: {_e}", flush=True)
     from backend.viewer_compat import register_viewer_compat

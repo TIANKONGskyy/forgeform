@@ -37,7 +37,8 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
       }
     })();
     </script>"""
-    with gr.Blocks(title="铸想 ForgeForm", css=css, head=viewer_head,
+    from ui.brand import brand_head
+    with gr.Blocks(title="铸想 ForgeForm", css=css, head=viewer_head + brand_head(), analytics_enabled=False,
                    theme=theme, js=js) as app:
         state = gr.State(initial)
         # Only DOM observations enter this channel; no Agent credential is sent to the page.
@@ -161,6 +162,15 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 progress = gr.HTML(_rail_init, elem_id="progress_ring")
 
                 hero = gr.HTML("", visible=False, elem_classes="hero-block")
+                gr.HTML('''<details class="creation-starters" open aria-label="创作示例">
+                  <summary class="starter-heading"><strong>从一个想法开始</strong><span>点选示例，修改后发送</span></summary>
+                  <div class="starter-options">
+                    <button type="button" data-ff-prompt="尺寸建模 收纳盒 100×70×35mm 壁厚 2mm"><span>01</span><b>做个收纳盒</b><small>尺寸建模 · 无需显卡</small></button>
+                    <button type="button" data-ff-prompt="尺寸建模 圆筒 40×60mm 壁厚 2mm"><span>02</span><b>做个圆管</b><small>尺寸建模 · 两端贯通</small></button>
+                    <button type="button" data-ff-prompt="生成一张陶瓷小狐狸摆件的设计图，圆润简洁，单个完整主体，白色背景"><span>03</span><b>设计一个摆件</b><small>生图 · 需要模型</small></button>
+                    <button type="button" data-ff-prompt="帮我整理一份项目进度表格，包含任务、负责人、状态和截止日期"><span>04</span><b>整理项目进度</b><small>办公 · 本地助手</small></button>
+                  </div><span id="starter-feedback" role="status" aria-live="polite"></span>
+                </details>''', elem_id="creation_starters")
                 gr.HTML('<div class="conversation-heading"><div><span class="live-dot"></span><strong>创作对话</strong></div><button id="chat_bottom_btn" type="button">↓ 回到底部</button></div>')
                 chatbot = gr.Chatbot(
                     label="",
@@ -182,7 +192,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 with gr.Row(elem_classes="input-row input-row-chat"):
                     ref_up = gr.UploadButton("添加图片", file_types=["image"],
                                              size="sm", scale=0, min_width=88, elem_id="ref_up")
-                    msg = gr.Textbox(placeholder="描述你想创作的物品…", lines=1, max_lines=6,
+                    msg = gr.Textbox(placeholder="描述想法，或输入「尺寸建模 圆柱 40×60mm」", lines=1, max_lines=6,
                                      scale=8, min_width=120, elem_id="chat_input",
                                      show_label=False, container=False)
                     send = gr.Button("发送", variant="primary", scale=0, min_width=76, elem_id="send_btn")

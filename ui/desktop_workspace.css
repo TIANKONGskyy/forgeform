@@ -38,6 +38,35 @@ body::after { opacity:.12!important; }
 .reference-panel { background:var(--ff-panel)!important; border:1px solid var(--ff-line)!important; border-radius:14px!important; }
 #img_model_dd input,#model_3d_dd input { text-overflow:ellipsis; }
 
+/* Examples stay editable and never submit a task automatically. */
+#creation_starters{border:0!important;padding:0!important;background:transparent!important}
+.creation-starters{padding:16px;border:1px solid var(--ff-line);border-radius:14px;background:var(--ff-panel)}
+.starter-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.starter-heading strong{font-size:14px;color:var(--ff-text)}
+.starter-heading span{font-size:11px;color:var(--ff-muted)}
+.starter-heading{cursor:pointer;list-style:none}
+.starter-heading::-webkit-details-marker{display:none}
+.starter-heading::after{content:'−';color:var(--ff-accent);font-size:17px}
+.creation-starters:not([open]) .starter-heading{margin-bottom:0}
+.creation-starters:not([open]) .starter-heading::after{content:'+'}
+.chat-col:has(.creation-starters[open]) #chatbox{height:clamp(270px,34vh,360px)!important;min-height:270px!important}
+.starter-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.starter-options button{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;min-width:0;min-height:86px;padding:12px!important;border:1px solid var(--ff-line)!important;background:var(--ff-bg-2)!important;border-radius:10px!important;color:var(--ff-text)!important;transition:border-color .18s,background .18s}
+.starter-options button:hover{border-color:var(--ff-accent)!important;background:color-mix(in srgb,var(--ff-accent) 6%,var(--ff-panel))!important}
+.starter-options button>span{font:10px Consolas,monospace;color:var(--ff-accent)}
+.starter-options b{font-size:12px;font-weight:600}
+.starter-options small{font-size:10px;color:var(--ff-muted);line-height:1.5}
+#starter-feedback{display:block;font-size:12px;color:var(--ff-accent);line-height:1.6}
+#starter-feedback:not(:empty){padding-top:10px}
+.gradio-container .action-bar button.primary{background:linear-gradient(115deg,#9ce4da,#70c9be)!important;color:#102b2b!important;border:1px solid #9ce4da!important;box-shadow:0 3px 12px #60c0b615!important}
+.gradio-container :is(button,input,textarea,summary):focus-visible{outline:2px solid var(--ff-accent)!important;outline-offset:3px!important}
+.gradio-container .action-bar button{min-height:42px!important;border-radius:10px!important;font-weight:500!important}
+.gradio-container button:disabled{cursor:not-allowed!important;opacity:.5!important}
+.gradio-container #chat_input textarea{line-height:1.7!important;padding:11px 13px!important}
+.gradio-container .input-row-chat{border-radius:14px!important;box-shadow:0 4px 16px #00000012!important}
+.gradio-container .input-row-chat:focus-within{border-color:var(--ff-accent)!important}
+@media(max-width:650px){.starter-options{grid-template-columns:repeat(2,minmax(0,1fr))}.creation-starters{padding:12px}.starter-options button{min-height:78px}}
+
 /* Workspace v3: same slate and mint surfaces as the desktop shell. */
 .gradio-container { width:100%!important; max-width:none!important; padding:16px 20px 32px!important; }
 .gradio-container > main.app { width:100%!important; max-width:none!important; padding:0!important; margin:0!important; }

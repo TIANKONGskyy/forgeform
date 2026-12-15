@@ -151,6 +151,7 @@ def load_project(folder_name: str) -> dict:
         "selected_idx": selected_idx,
         "img_stage": meta.get("img_stage", ""),
         "auto_params": meta.get("auto_params") or {},   # 2026-09-22：原先不返回此键
+        "dimension_spec": meta.get("dimension_spec") if isinstance(meta.get("dimension_spec"), dict) else None,
         "quality": meta.get("quality", "高质量"),
         "preview_candidates": meta.get("preview_candidates"),
         "image_model": meta.get("image_model", ""),
@@ -203,6 +204,10 @@ def save_project(state: dict):
     # 重启后丢失 → 细化/生图回退默认值。一并持久化。
     if "auto_params" in state:
         meta["auto_params"] = state["auto_params"] or {}
+    if isinstance(state.get("dimension_spec"), dict):
+        meta["dimension_spec"] = state["dimension_spec"]
+    else:
+        meta.pop("dimension_spec", None)
     # 需求聊天记录（多轮上下文）：重启后仍能接着聊、总结不丢
     for key in ("req_notes", "base_prompt", "refinements"):
         if key in state:

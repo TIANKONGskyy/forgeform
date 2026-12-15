@@ -110,6 +110,7 @@ def main():
     studio = Studio(app_port=args.app_port)
     threading.Thread(target=studio.restore_scan, daemon=True).start()
     studio.extreme.desktop = args.desktop
+    studio.attached_workspace = args.desktop
     server = make_server(studio, _port)
     if args.desktop:
         open_desktop(webview, f'http://127.0.0.1:{_port}', server, studio)

@@ -1,0 +1,13 @@
+id: tiny_sd
+kind: image
+label: Segmind Tiny-SD · 轻量参考图（实验）
+pipeline: StableDiffusionPipeline
+repo: segmind/tiny-sd
+vram_hint: 4
+notes: 实验预设，未随铸想预装权重；首次使用会按需从 HuggingFace 加载，请先核对模型许可与网络。建议 512 像素、简洁英文提示词，显存提示为估算。
+defaults:
+  width: 512
+  height: 512
+  steps: 20
+  guidance: 7.5
+  dtype: float16

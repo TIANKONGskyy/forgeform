@@ -4,7 +4,21 @@ const desktopMode = new URLSearchParams(location.search).get('desktop') === '1';
 if (desktopMode) document.body.classList.add('desktop-mode');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('toast').hidden=true,6500)}
-async function api(path,data){const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:data===undefined?undefined:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j}
+async function api(path,data){
+ const automatic=['status','hardware','ping'].includes(path);
+ const done=automatic?null:window.ffFeedback?.request(path==='extreme/preview'?'正在检查可释放的资源…':undefined);
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),data===undefined?30000:120000);
+ try{
+  const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',cache:'no-store',signal:controller.signal,headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:data===undefined?undefined:JSON.stringify(data)});
+  let j;
+  try{j=await r.json()}catch(_){throw Error('服务返回异常，请检查操作记录后重试（HTTP '+r.status+'）')}
+  if(!r.ok)throw Error(j.error||'请求失败（HTTP '+r.status+'）');return j;
+ }catch(e){
+  if(e.name==='AbortError')throw Error(data===undefined?'服务响应超时，请稍后重试':'提交结果暂未确认，请先查看操作记录，避免重复执行');
+  throw e;
+ }finally{clearTimeout(timeout);done?.()}
+}
 // Session-only activity. Never store payloads, model paths, or API responses.
 const activity=[];
 const pendingActions=new Set();
@@ -212,10 +226,15 @@ async function autoEnterCreate(){
     await action('launch',{});
   }catch(_e){ launchPending = false; }
 }
+let wsMisses = 0;
 async function syncWorkspace(s) {
   const frame = $('workspace'), empty = $('create-empty'), wrap = $('ws-wrap');
   if (!frame || !empty || !wrap) return;
   if (!s.ready) {
+    // A single 0.65s identity-probe timeout must not tear down a working
+    // iframe. Allow three consecutive misses (~4.5s) before detaching.
+    if (frame.getAttribute('src') && wsMisses < 3) { wsMisses++; return; }
+    wsMisses = 0;
     if (frame.getAttribute('src')) {
       frame.removeAttribute('src');
       delete frame.dataset.appBase;
@@ -223,6 +242,7 @@ async function syncWorkspace(s) {
     }
     return;
   }
+  wsMisses = 0;
   const base = String(s.app_url || '').replace(/\/+$/, '');
   if (!base || (frame.getAttribute('src') && frame.dataset.appBase === base) || workspaceProbing) return;
   workspaceProbing = true;
@@ -304,7 +324,13 @@ function renderDownload(j){
     parallel.replaceChildren(summary,list);
   }else parallel.replaceChildren();
 }
-async function poll(){try{const s=await api('status'),j=s.job;window.connectionError=false;
+let pollPending=null;
+async function poll(){
+  if(pollPending)return pollPending;
+  pollPending=readStatus();
+  try{return await pollPending}finally{pollPending=null}
+}
+async function readStatus(){try{const s=await api('status'),j=s.job;window.connectionError=false;
   if(typeof s.extreme_active==='boolean')window.syncExtreme?.(s.extreme_active);
   jobBusy=jobIsBusy(j.status);observeJob(j);
   const showJob=$('show-job'); if(showJob) showJob.hidden=j.status==='idle';
@@ -333,7 +359,7 @@ document.querySelector('#version-uninstall')?.addEventListener('click', async ()
   let root = '';
   let total = '';
   try {
-    const plan = await (await fetch('/api/uninstall-plan')).json();
+    const plan = await api('uninstall-plan');
     if (plan && plan.root) root = String(plan.root);
     if (plan && typeof plan.total_gb === 'number') total = plan.total_gb.toFixed(2);
   } catch (e) {
@@ -351,15 +377,15 @@ document.querySelector('#version-uninstall')?.addEventListener('click', async ()
   const removeOllama = confirm('是否一并删除铸想拉取的 Ollama 模型？（点“取消”则保留模型）');
   btn.disabled = true; btn.textContent = '正在卸载…';
   try {
-    const res = await post('/api/uninstall', { remove_ollama_models: removeOllama });
+    const res = await api('uninstall', { remove_ollama_models: removeOllama });
     if (msg) msg.textContent = (res && res.message) || '卸载任务已开始，请稍候。';
   } catch (e) {
-    if (msg) msg.textContent = '卸载失败：' + e;
+    if (msg) msg.textContent = '卸载失败：' + (e && e.message || e);
   } finally {
     btn.disabled = false; btn.textContent = '一键卸载';
   }
 });
-poll();setInterval(poll,1500);
+poll();setInterval(()=>{if(!document.hidden)poll()},1500);
 
 // ── 删除：单模型 / 整个铸想 ──
 // 都走"先看清单再删"：purge-plan 显示要删什么、多大；删除前 confirm 一次。
@@ -465,9 +491,34 @@ function spark(id, series, color, max) {
   g.fill();
 }
 
-function setText(id, v) { const el = $(id); if (el) el.textContent = v; }
+function setText(id, v) { const el = $(id); if (el && el.textContent!==String(v)) el.textContent = v; }
 
-async function hardware() {
+function localAdvice(vram,ram,free,gpu){
+ const cuda=!!gpu && !/radeon|intel|apple/i.test(gpu);
+ const enough=cuda && vram>=5.5 && ram>=15;
+ const full=enough && vram>=7.5 && ram>=23;
+ const mid=enough && vram>=7.5;
+ const brain=ram<8?'内置尺寸指令':full&&vram>=15?'Qwen3.5 9B':mid&&ram>=20?'Qwen3.5 4B':ram>=15?'Qwen3.5 2B':'Qwen3.5 0.8B';
+ const tier=full?'本地全流程':enough?'分阶段运行':'轻量创作';
+ const image=full?'SD 1.5 / SD-Turbo':enough?'SD 1.5 · 512 px':cuda&&vram>=3.5&&ram>=12?'Tiny-SD · 实验':'CPU 几何预览';
+ const mesh=enough?'Hunyuan3D 2mini':'CPU 尺寸建模';
+ let tip=full?'先生成一张参考图，确认轮廓后再建模。低步数草图可试用 SD-Turbo。':enough?'6 GB 显存或 16 GB 内存属于实验配置。建议每次一张，生图后释放缓存再建模。':'优先用尺寸建模。复杂造型建议导入参考图，在显存更充足的设备完成。';
+ if(enough&&free!=null&&free<4)tip='当前可用显存不足 4 GB。先释放空闲模型缓存，或使用尺寸建模。';
+ return {brain,tier,image,mesh,tip};
+}
+$('copy-dim')?.addEventListener('click',async()=>{
+ const done=window.ffFeedback?.begin('复制指令…');
+ try{await navigator.clipboard.writeText($('local-command').textContent);toast('已复制，在创作空间粘贴并发送即可');}
+ catch{const range=document.createRange();range.selectNodeContents($('local-command'));const selection=getSelection();selection.removeAllRanges();selection.addRange(range);toast('已选中指令，请复制');}
+ finally{done?.()}
+});
+let hardwarePending=null;
+async function hardware(){
+  if(hardwarePending)return hardwarePending;
+  hardwarePending=readHardware();
+  try{return await hardwarePending}finally{hardwarePending=null}
+}
+async function readHardware() {
   let s;
   try {
     s = await api('hardware');
@@ -503,6 +554,10 @@ async function hardware() {
   // 内存
   const ru = Number(s.ram_used_gb || 0);
   const rt = Number(s.ram_total_gb || 0);
+  if(rt>0){
+    const advice=localAdvice(vt||0,rt,vt&&vu!=null?vt-vu:null,s.gpu_model);
+    for(const [key,val] of Object.entries(advice))if($('local-'+key)?.textContent!==val)setText('local-'+key,val);
+  }
   const rp = rt ? Math.round(ru / rt * 100) : 0;
   setText('hw-ram-used', ru.toFixed(1));
   setText('hw-ram-total', rt.toFixed(0));
@@ -522,7 +577,7 @@ async function hardware() {
 }
 
 function hwStart() {
-  if (HW.timer || document.body.classList.contains('xm-on')) return;
+  if (HW.timer || document.hidden || document.body.classList.contains('xm-on')) return;
   hardware();
   HW.timer = setInterval(hardware, 2000);
 }
@@ -751,10 +806,12 @@ refreshQuick();
 // 用户反馈"点了没反应"，一半情况其实是**页面和 Studio 失联了**（服务被关、
 // 或换了个端口）。这里周期性探活，一旦断了就在顶栏明说，而不是让按钮静默失效。
 let _pingFails = 0;
+let pingPending=false;
 async function ping(){
+  if(pingPending)return;
+  pingPending=true;
   try{
-    const r = await fetch('/api/ping', {cache:'no-store'});
-    if(!r.ok) throw new Error('HTTP '+r.status);
+    await api('ping');
     _pingFails = 0;
     document.body.classList.remove('offline');
     return true;
@@ -764,9 +821,14 @@ async function ping(){
       try{ $('top-status').textContent = '与 Studio 断开 · 请刷新或重启'; }catch(_){}
     }
     return false;
-  }
+  }finally{pingPending=false}
 }
-ping(); setInterval(ping, 5000);
+ping(); setInterval(()=>{if(!document.hidden&&!pollPending)ping()},5000);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){hwStop();return}
+  poll();
+  if(!$('overview').hidden)hwStart();
+});
 
 // ══ 创作空间加载遮罩 ══
 // iframe 里是 Gradio，首屏要 10–20 秒且默认是浅灰骨架 —— 用户看到一片灰就以为
@@ -790,7 +852,8 @@ ping(); setInterval(ping, 5000);
     box.hidden = false;
     hint.textContent = '';
     open.hidden = true;
-    open.onclick = ()=> window.open(url || f.getAttribute('src'), '_blank', 'noopener');
+    if(desktopMode)open.textContent='重新载入创作空间';
+    open.onclick = ()=>{if(desktopMode){window.__wsWait(url);f.src=url;hint.textContent='正在重试…';}else window.open(url || f.getAttribute('src'), '_blank', 'noopener')};
     f.hidden = false;
     if(timer) clearTimeout(timer);
     timer = setTimeout(()=>{
@@ -798,7 +861,7 @@ ping(); setInterval(ping, 5000);
         hint.textContent = desktopMode
           ? '加载比平时慢，请稍候；也可以返回工作台检查环境。'
           : '加载比平时慢（这机器首次启动会读模型）。可以直接在新窗口打开。';
-        open.hidden = desktopMode;
+        open.hidden = false;
       }
     }, 40000);
   };
@@ -889,23 +952,37 @@ ping(); setInterval(ping, 5000);
  }
  function preview(s){
   plan=s;
+  const rows=s.apps.map(a=>{
+   const kind=a.kind==='folder'?'文件夹窗口':a.kind==='tray'?(a.count?'后台 / 托盘':'无窗口 · 需勾选直接结束'):'应用窗口';
+   const mb=Math.round(a.rss/1048576);
+   return '<label><input type="checkbox"'+(a.kind==='tray'?'':' checked')+' data-app="'+esc(a.id)+'"><span>'+
+    esc(a.kind==='folder'?'资源管理器':a.name)+'<em>'+kind+
+    (a.count>1?' · '+a.count+' 个窗口':'')+'</em></span><small>'+(a.kind==='folder'?'保留桌面':mb>=1024?gb(a.rss):mb+' MB')+'</small></label>';
+  });
   body.innerHTML='<div class="xm-stat">当前可用内存<strong>'+gb(s.available)+'</strong></div>'+
-   '<p>请先保存文件。仅向勾选的窗口发送一次关闭请求，应用可能提示保存或继续驻留托盘。</p>'+
+   '<p>请先保存文件并结束传输。勾选的应用将收到关闭请求，请处理应用弹出的保存提示。</p>'+
    '<div class="xm-row"><b id="xm-count"></b>'+(s.apps.length?'<button id="xm-all">取消全选</button>':'')+'</div>'+
-   (s.apps.length?'<div class="xm-list">'+s.apps.map(a=>'<label><input type="checkbox" checked data-app="'+esc(a.id)+'"><span>'+esc(a.name)+(a.count>1?' · '+a.count+' 个窗口':'')+'</span><small>'+gb(a.rss)+'</small></label>').join('')+'</div>':'<p>没有可关闭的普通应用窗口。</p>')+
+   (rows.length?'<div class="xm-list xm-apps">'+rows.join('')+'</div>':'<p>当前没有可关闭的应用。</p>')+
+   (s.apps.some(a=>a.can_quit_tray)?'<div id="xm-tray-warning"><label><input type="checkbox" id="xm-quit-tray">直接结束仍驻留托盘的已选应用</label><p id="xm-tray-names"></p></div>':'')+
    (s.services?.length?
     '<div class="xm-row"><b id="xm-service-count"></b><button id="xm-services-all">取消全选</button></div>'+
-    '<p>勾选服务后将请求管理员授权，取消授权不会关闭应用。服务影响所有登录用户，重启后按原设置启动。</p>'+
+    '<p>勾选服务后会申请管理员权限，取消授权不会关闭应用。服务影响所有用户，重启后按原设置启动。通知、投屏等功能可能暂时中断。</p>'+
     '<div class="xm-list xm-services">'+s.services.map(v=>'<label><input type="checkbox" checked data-service="'+esc(v.name)+'"><span>'+esc(v.title)+' <small>'+esc(v.name)+'</small><em>'+esc(v.impact)+'</em></span></label>').join('')+'</div>':
     '<p>'+(s.services?'当前没有可临时停止的自动启动服务，无需管理员授权。':'请重新启动新版铸想，以加载服务清单。')+'</p>')+
    (s.effects.length?'<label><input id="xm-effects" type="checkbox" checked>暂时关闭 Windows 界面动画</label><p>'+s.effects.map(esc).join('、')+'</p>':'')+
    (s.background.length?'<label><input id="xm-bg" type="checkbox" checked>回收后台驻留内存，不退出程序</label><p>'+s.background.map(esc).join('、')+'</p>':'')+
    '<label><input id="xm-cache" type="checkbox" checked>释放空闲建模缓存，下一次生成可能较慢</label>'+
-   '<p>保留铸想、系统与安全服务、终端及后台任务'+(s.desktop?'':'和浏览器')+'。暂停硬件轮询并释放隐藏的作品库预览。退出模式或重启后恢复临时设置。应用可随时手动重开。</p>';
+   '<p>保留铸想、系统与安全服务、终端、远程连接和模型进程。'+(s.desktop?'':'网页版保留浏览器，桌面版可关闭浏览器。')+'暂停硬件轮询并释放隐藏的作品库预览。退出模式或重启后恢复临时设置。应用可随时手动重开。</p>';
   const boxes=[...body.querySelectorAll('[data-app]')];
   const update=()=>{
    const count=boxes.filter(b=>b.checked).length;
-   $('xm-count').textContent='请求关闭 '+count+' 个应用进程';
+   $('xm-count').textContent='关闭应用与窗口 · '+count+'/'+boxes.length;
+   if($('xm-tray-warning')){
+    const names=s.apps.filter((a,i)=>a.can_quit_tray&&boxes[i].checked).map(a=>a.name);
+    $('xm-tray-warning').hidden=!names.length;
+    $('xm-tray-names').textContent=[...new Set(names)].join('、')+'。仅限没有可见窗口的程序；不勾选“直接结束”，这些应用会被跳过。通话、同步或下载可能中断，未保存内容可能丢失。';
+    $('xm-quit-tray').checked=false;
+   }
    if($('xm-all'))$('xm-all').textContent=count===boxes.length?'取消全选':'全选';
   };
   if($('xm-all'))$('xm-all').onclick=()=>{
@@ -933,7 +1010,9 @@ ping(); setInterval(ping, 5000);
   const r=s.result;
   body.innerHTML='<div class="xm-stat">可用内存<strong>'+gb(r.before)+' → '+gb(r.after)+'</strong></div>'+
    '<b>已开启极致模式</b><p>已发送 '+r.sent.length+' 个应用的关闭请求。内存读数会随系统负载变化。</p>'+
-   (r.skipped.length?'<p>窗口已变化或无法关闭，已跳过 '+r.skipped.map(esc).join('、')+'</p>':'')+
+   (r.closed?.length?'<p>已退出 · '+r.closed.map(esc).join('、')+'</p>':'')+
+   (r.remaining?.length?'<p>仍在运行 · '+r.remaining.map(esc).join('、')+'。请检查是否有保存提示或托盘图标。</p>':'')+
+   (r.skipped.length?'<p>未授权直接结束、窗口已变化或无法关闭，已跳过 '+r.skipped.map(esc).join('、')+'</p>':'')+
    (r.services?.length?'<p>已停止 '+r.services.map(esc).join('、')+'。退出时可能再次请求管理员权限。</p>':'')+
    (r.pending?.length?'<p>正在等待停止 '+r.pending.map(esc).join('、')+'</p>':'')+
    (r.unchanged?.length?'<p>状态变化或系统未允许，已跳过 '+r.unchanged.map(esc).join('、')+'</p>':'')+
@@ -967,7 +1046,7 @@ ping(); setInterval(ping, 5000);
     yes.textContent=services.length?'等待授权与释放…':'正在释放…';
     const s=await api('extreme/apply',{ticket:plan.ticket,confirm:true,
      apps:[...body.querySelectorAll('[data-app]:checked')].map(b=>b.dataset.app),
-     background:!!$('xm-bg')?.checked,services,
+     quit_tray:!!$('xm-quit-tray')?.checked,background:!!$('xm-bg')?.checked,services,
      effects:!!$('xm-effects')?.checked,cache:$('xm-cache').checked});
     sync(s);report(s);recordActivity('已开启极致模式');dialog.scrollTop=0;
    }

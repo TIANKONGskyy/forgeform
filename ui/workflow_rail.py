@@ -58,6 +58,15 @@ def render(state: dict | None, ring: str = "") -> str:
     """返回流程轨 + 原来的进度条 HTML。任何异常都退回进度条本身，不挡主流程。"""
     s = state or {}
     idx = _step_of(s)
+    if s.get('dimension_spec') and s.get('stl_path'):
+        labels = [('尺寸', '毫米单位'), ('建模', 'CPU 本地生成'), ('导出', 'GLB / STL')]
+        steps = ''.join(
+            f'<li class="is-done"><span class="wf-dot">✓</span><span class="wf-text"><b>{name}</b><small>{desc}</small></span></li>'
+            for name, desc in labels)
+        return (
+            '<section class="wf-rail" aria-label="尺寸建模流程" data-glb="1" data-stl="1">'
+            f'<ol>{steps}</ol><p class="wf-hint"><b>已完成</b>模型已在本机生成，下方可预览和下载。打印前请检查尺寸和支撑。</p>{ring}</section>'
+        )
     items = []
     for i, (name, desc) in enumerate(STEPS):
         cls = "is-done" if i < idx else ("is-now" if i == idx else "")

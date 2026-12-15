@@ -1,0 +1,33 @@
+/* A stack of three slices is built up into the ForgeForm mark. */
+.ff-stack{display:inline-grid;position:relative;place-items:center;width:1em;height:1em;font-size:28px;color:var(--accent,#92e1d7);flex:none}
+.ff-stack i{position:absolute;width:60%;height:60%;border:1.5px solid currentColor;border-radius:18%;background:color-mix(in srgb,currentColor 25%,transparent);transform:translateY(var(--level)) scaleY(.56) rotate(45deg);animation:ff-stack-in 1.48s cubic-bezier(.35,0,.22,1) infinite;animation-delay:var(--delay)}
+.ff-stack i:nth-child(1){--level:35%;--delay:-.30s}
+.ff-stack i:nth-child(2){--level:0%;--delay:-.15s}
+.ff-stack i:nth-child(3){--level:-35%;--delay:0s;background:color-mix(in srgb,currentColor 65%,transparent)}
+@keyframes ff-stack-in{0%,85%,100%{opacity:.95;transform:translateY(var(--level)) scaleY(.56) rotate(45deg)}32%{opacity:.22;transform:translateY(calc(var(--level) - 36%)) scaleY(.56) rotate(45deg)}}
+body :is(button,[role=button],summary).ff-hit{animation:ff-hit .42s ease-out!important}
+@keyframes ff-hit{0%{box-shadow:inset 0 0 0 1px var(--accent,#88d9cc),0 0 0 1px #77ddca85}100%{box-shadow:inset 0 0 0 1px transparent,0 0 0 7px transparent}}
+#ff-feedback{position:fixed;z-index:2147483000;bottom:24px;left:50%;transform:translate(-50%,0);display:flex;align-items:center;justify-content:center;gap:10px;max-width:calc(100vw - 32px);pointer-events:none;font:500 13px/1.45 "Microsoft YaHei UI",sans-serif;white-space:nowrap;color:#eafbf9;background:#122029f5;border:1px solid #42746f;box-shadow:0 8px 30px #0003;border-radius:16px;padding:9px 16px;animation:ff-arrive .18s ease-out}
+#ff-feedback[hidden]{display:none!important}
+#ff-feedback b{color:#98eee1;font-weight:650;letter-spacing:.1em}
+#ff-feedback span:last-child{overflow:hidden;text-overflow:ellipsis;max-width:48vw}
+body.light #ff-feedback,body[data-ff-theme=light] #ff-feedback{background:#f7fffe;color:#234851;border-color:#aed8d6}
+body.light #ff-feedback b,body[data-ff-theme=light] #ff-feedback :is(b,.ff-stack),body.light .ff-stack{color:#147671}
+@keyframes ff-arrive{from{opacity:0;transform:translate(-50%,5px)}}
+#ws-loading .ws-spin{width:auto;height:auto;display:grid;place-items:center;gap:14px;border:0;animation:none;background:none;color:var(--accent)}
+#ws-loading .ff-stack{font-size:62px}
+#ws-loading .ws-spin strong{font-size:17px;letter-spacing:.2em}
+#ws-loading[hidden]{display:none!important}
+.gradio-container .progress-text svg,.gradio-container .loading > svg,.gradio-container .generating > svg{display:none!important}
+@media(prefers-reduced-motion:reduce){.ff-stack i,#ff-feedback,body :is(button,[role=button],summary).ff-hit{animation:none!important}}
+body.xm-on .ff-stack i,body.xm-on button.ff-hit{animation:none!important}
+.gradio-container .wrap.generating{border-color:transparent!important;animation:none!important;background:transparent!important}
+.gradio-container .generating .eta-bar{background:var(--ff-accent,#72cfc0)!important}
+.gradio-container .wrap.generating:not(.error)>.progress-text{color:var(--ff-text,inherit)!important}
+.gradio-container :is(#stl_file,#glb_viewer) label{background:#16433f!important;color:#bcfff1!important;border-color:#39706d!important}
+body[data-ff-theme=light] .gradio-container :is(#stl_file,#glb_viewer) label{background:#d3f1eb!important;color:#174741!important}
+button.ff-working::before,button[aria-busy=true]::before{content:'铸';display:inline-block;font-size:12px;line-height:20px;width:20px;margin-right:8px;vertical-align:middle;border:1px solid currentColor;border-radius:6px;animation:ff-stamp 1.15s ease-in-out infinite}
+@keyframes ff-stamp{50%{transform:translateY(-2px);opacity:.58}}
+@media(prefers-reduced-motion:reduce){button.ff-working::before,button[aria-busy=true]::before{animation:none}}
+@media(min-width:800px){body:not(:has(dialog[open])) #ff-feedback{left:auto;right:22px;bottom:18px;transform:none;animation:none}}
+@media(max-width:799px){body:not(:has(dialog[open])) #ff-feedback{top:12px;bottom:auto}}
