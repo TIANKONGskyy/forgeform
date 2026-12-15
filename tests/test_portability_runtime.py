@@ -28,7 +28,9 @@ def test_launch_retries_when_selected_port_taken_during_start(tmp_path, monkeypa
     (tmp_path / '.venv').mkdir(); (tmp_path / '.venv' / '.deps-ok').touch()
     (tmp_path / 'config.json').write_text('{}', encoding='utf-8')
     app = Studio(tmp_path, app_port=7860)
-    checks = iter([{'busy': False}, {'busy': True, 'hint': 'race'}, {'busy': True, 'hint': 'race'}])
+    checks = iter([{'busy': False}, {'busy': False}, {'busy': False},
+                   {'busy': True, 'hint': 'race'}, {'busy': True, 'hint': 'race'},
+                   {'busy': True, 'hint': 'race'}])
     monkeypatch.setattr(ports, 'who_is', lambda port: next(checks))
     monkeypatch.setattr(ports, 'pick_free', lambda *a, **kw: 7870)
     first = Mock(); first.poll.return_value = 1

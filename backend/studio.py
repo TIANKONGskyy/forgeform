@@ -1546,7 +1546,13 @@ class Studio:
         if self.app and self.app.poll() is None:
             return True
         if not self.attached_workspace:
-            return False
+            # A non-desktop Studio (e.g. opened as a plain page) may still
+            # share an already-running workspace of this installation. Check
+            # only when something is actually listening, so an idle poll does
+            # not pay a 0.65s HTTP timeout.
+            from backend import ports as _ports
+            if not _ports.who_is(self.app_port).get('busy'):
+                return False
         # A borrowed workspace never becomes an owned child. Verify it on each
         # refresh in case a different application has taken over the port.
         from backend.ports import norm_root

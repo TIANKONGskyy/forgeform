@@ -117,3 +117,18 @@ def test_launch_waits_for_another_studio_instead_of_spawning_twice(tmp_path, mon
     monkeypatch.setattr(sm.time,'sleep',lambda _s: None)
     monkeypatch.setattr(st,'log',lambda _s: None)
     assert st.launch() is None
+
+
+def test_non_desktop_studio_reuses_running_workspace(tmp_path, monkeypatch):
+    import io, json
+    from backend import studio as sm, ports
+    monkeypatch.setattr(ports,'who_is',lambda port: {'busy': True, 'ours': True, 'hint': 'app'})
+    monkeypatch.setattr(sm.urllib.request,'urlopen',
+                        lambda *a, **k: io.BytesIO(json.dumps({'kind':'app','root':str(tmp_path),'workspace_ui':'forge-local-1'}).encode()))
+    st=sm.Studio(tmp_path)
+    st.app_port=7860
+    assert st.workspace_ready() is True
+    called=[]
+    monkeypatch.setattr(st,'_launch_now',lambda: called.append(1))
+    st.launch()
+    assert called==[]

@@ -8,11 +8,13 @@ are limited to user folders / ForgeForm outputs with automatic backups.
 from __future__ import annotations
 
 import html
+import base64
 import ipaddress
 import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -273,7 +275,16 @@ def _public_url(url: str) -> str:
 
 def _http_get(url: str, timeout: int = 12) -> tuple[str, str]:
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ForgeForm-AgentPro/1.0"})
-    with urllib.request.urlopen(req, timeout=max(1, min(int(timeout), 30))) as r:
+    # The embedded Python in a venv does not always inherit the Windows cert
+    # store; use certifi's bundle when available so HTTPS tools work out of box.
+    context = None
+    if url.lower().startswith("https://"):
+        try:
+            import certifi
+            context = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            context = ssl.create_default_context()
+    with urllib.request.urlopen(req, timeout=max(1, min(int(timeout), 30)), context=context) as r:
         raw = r.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
             raw = raw[:1024 * 1024]
@@ -311,23 +322,55 @@ def web_search(query: str, limit: int = 5) -> dict:
     q = str(query or "").strip()
     if not q:
         raise ValueError("query 不能为空")
-    url = "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(q)
-    raw, _ = _http_get(url)
+    n = max(1, min(int(limit or 5), 10))
     items = []
-    for m in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', raw, re.I | re.S):
-        href = html.unescape(m.group(1))
-        if "uddg=" in href:
-            try:
-                href = urllib.parse.unquote(urllib.parse.parse_qs(urllib.parse.urlsplit(href).query)["uddg"][0])
-            except Exception:
-                pass
-        title = html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
-        if title and href.startswith("http"):
-            items.append({"title": title, "url": href})
-        if len(items) >= max(1, min(int(limit or 5), 10)):
+    sources = [
+        ("bing", "https://www.bing.com/search?q=" + urllib.parse.quote(q) + "&setlang=zh-CN"),
+        ("ddg", "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(q)),
+    ]
+    for source, url in sources:
+        try:
+            raw, _ = _http_get(url, timeout=15)
+        except Exception:
+            continue
+        if source == "bing":
+            for block in re.findall(r'<li[^>]+class="[^"]*\bb_algo\b[^"]*"[^>]*>(.*?)</li>', raw, re.I | re.S):
+                m = re.search(r'<h2[^>]*>.*?<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block, re.I | re.S)
+                if not m:
+                    continue
+                href = html.unescape(m.group(1))
+                if "bing.com/ck/a" in href:
+                    try:
+                        u = urllib.parse.parse_qs(urllib.parse.urlsplit(href).query).get("u", [""])[0]
+                        if u.startswith("a1"):
+                            href = base64.urlsafe_b64decode(u[2:] + "=" * (-len(u[2:]) % 4)).decode("utf-8", "replace")
+                    except Exception:
+                        pass
+                title = html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+                if not title or not href.startswith("http"):
+                    continue
+                sn = re.search(r'<p[^>]*>(.*?)</p>', block, re.I | re.S)
+                snippet = html.unescape(re.sub(r"<[^>]+>", "", sn.group(1))).strip() if sn else ""
+                items.append({"title": title, "url": href, "snippet": snippet[:300]})
+                if len(items) >= n:
+                    break
+        else:
+            for m in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', raw, re.I | re.S):
+                href = html.unescape(m.group(1))
+                if "uddg=" in href:
+                    try:
+                        href = urllib.parse.unquote(urllib.parse.parse_qs(urllib.parse.urlsplit(href).query)["uddg"][0])
+                    except Exception:
+                        pass
+                title = html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+                if title and href.startswith("http"):
+                    items.append({"title": title, "url": href, "snippet": ""})
+                if len(items) >= n:
+                    break
+        if items:
             break
     return _result(bool(items), f"搜索 {q}：{len(items)} 条结果" if items else "没有拿到搜索结果（网络/搜索源不可用）",
-                   query=q, results=items)
+                   query=q, results=items, source=source if items else "")
 
 
 # ── Office / PDF reading ──────────────────────────────────────────────────

@@ -2,6 +2,16 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.13.2 — 修复非桌面 Studio 重复拉起工作区
+
+- 非桌面 Studio（普通页面/`--no-browser`）现在也会探测同 root 已在运行的 workspace 并复用，
+  不再由页面 `autoLaunch` 在备用端口再起一个 `app.py`。
+- 修复前实测：打开 7861 的 Studio 页面会在 7864/7865/7866 留下孤儿 `app.py`；修复后只保留
+  7860 一个工作区，页面打开 7 秒无新实例、无新 registry。
+- 补充回归：非桌面 Studio 复用同 root workspace；启动重试测试对齐三次身份探测。
+- Agent Pro 网页工具实测修正：`web_fetch` 用 certifi CA 解决 venv HTTPS 证书校验失败；
+  `web_search` 改用 Bing HTML（DDG 回退）并解码 Bing 跳转链接；真机搜索/抓取已通过。
+
 ## v5.13.1 — 验证后修正
 
 - 实验预设 `sd_turbo` / `tiny_sd`：未预装权重时不再静默从 HuggingFace 拉取，直接给出可读报错；

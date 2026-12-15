@@ -87,6 +87,16 @@ def test_web_search_parses_results(monkeypatch):
     assert r["ok"] and r["results"][0]["title"] == "标题"
 
 
+def test_web_search_parses_bing_and_decodes_redirect(monkeypatch):
+    raw = ('<li class="b_algo" data-id iid=SERP.1><h2><a href="https://www.bing.com/ck/a?u=a1'
+           'aHR0cHM6Ly9leGFtcGxlLmNvbS8&ntb=1">示例标题</a></h2><p>示例摘要</p></li>')
+    monkeypatch.setattr(ap, "_http_get", lambda u, timeout=12: (raw, "text/html"))
+    r = ap.web_search("测试", 3)
+    assert r["ok"] and r["source"] == "bing"
+    assert r["results"][0]["url"] == "https://example.com/"
+    assert r["results"][0]["title"] == "示例标题" and r["results"][0]["snippet"] == "示例摘要"
+
+
 def test_office_readers(sandbox):
     from docx import Document
     from pptx import Presentation

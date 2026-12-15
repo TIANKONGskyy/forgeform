@@ -70,7 +70,9 @@ class StudioTest(unittest.TestCase):
              patch('backend.ports.who_is', return_value={'busy': True, 'ours': True, 'hint': 'existing'}), \
              patch('backend.ports.pick_free', return_value=7862) as pick, \
              patch('backend.studio.subprocess.Popen', return_value=process) as popen, \
-             patch('backend.studio.urllib.request.urlopen', return_value=io.BytesIO(json.dumps({'kind': 'app', 'root': str(self.root)}).encode())):
+             patch('backend.studio.urllib.request.urlopen', side_effect=[
+                 OSError('not ready yet'), OSError('not ready yet'), OSError('not ready yet'),
+                 io.BytesIO(json.dumps({'kind': 'app', 'root': str(self.root)}).encode())]):
             self.studio.launch()
         kill.assert_not_called()
         pick.assert_called_once_with(7861, 20, avoid=(7861, 7863))
