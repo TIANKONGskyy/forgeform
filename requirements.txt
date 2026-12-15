@@ -40,7 +40,7 @@ websocket-client>=1.7
 # ── 可选：拓竹直发（backend/bambu_print.py）───────────────
 # bambu-cli
 
-# Agent �ĵ�/��ʾ/����
+# Agent 文档/演示/表格
 python-pptx>=1.0
 python-docx>=1.1
 XlsxWriter>=3.2

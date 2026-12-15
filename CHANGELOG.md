@@ -2,6 +2,11 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.11.1 — 依赖清单编码修复
+
+- `requirements.txt` 原有一段 GBK 注释混在 UTF-8 文件中；Windows CI 的 pip 默认按 cp1252
+  解码导致 `pip install -r requirements-dev.txt` 直接失败。已统一为 UTF-8。
+
 ## v5.11.0 — Studio 极致模式
 
 - Studio 新增「极致模式」：预览可关闭的普通应用、可暂停的 Windows 自动服务、可临时关闭的
