@@ -831,6 +831,10 @@ def on_agent_pro(command: str):
     from backend import forgeform_ops
     handlers = {"status": forgeform_ops.status, "doctor": forgeform_ops.doctor,
                 "update": forgeform_ops.update, "verify": forgeform_ops.verify}
+    if command == "pro":
+        from backend import agentpro_tools
+        data = agentpro_tools.agentpro_status()
+        return data.get("summary", "")
     data = handlers[command]() if command in handlers else {"error":"操作不可用"}
     if data.get("summary"):
         return data["summary"]
@@ -845,7 +849,17 @@ def on_agent_pro_download():
         return (f"本机已安装 Agent Pro {st.get('version') or ''}：`{st['path']}`\n\n"
                 f"如需重装/升级：[下载 2.0.9]({agent_pro.DOWNLOAD_URL})")
     return (f"[**下载 ZYKT Agent Pro 2.0.9**]({agent_pro.DOWNLOAD_URL})\n\n"
-            "此版为独立客户端，不包含 2.3.x 的铸想工具。")
+            "铸想已内置 Agent Pro 的 PC/文件/网页/文档阅读/记忆/技能能力；"
+            "独立安装版用于完整桌面控制与浏览器自动化，不包含 2.3.x 的铸想工具。")
+
+
+def on_agentpro_shell(enabled: bool):
+    from backend import agentpro_tools
+    r = agentpro_tools.set_shell_enabled(bool(enabled))
+    if r.get("ok"):
+        return ("已开启 Agent 终端能力（高风险）。Agent 执行命令仍需 confirm=true。" if enabled
+                else "已关闭 Agent 终端能力。")
+    return "设置失败：" + str(r.get("error") or "未知错误")
 
 def on_btn_model(state: dict, progress=gr.Progress()):
     """薄封装 → ui/handlers_buttons.on_btn_model（2026-11-29 拆出）。"""
@@ -1498,6 +1512,10 @@ def build():
                            ("verify", C["agent_pro_verify"])):
             _btn.click(fn=lambda c=_cmd: on_agent_pro(c), outputs=[agent_pro_out],
                        concurrency_limit=1)
+        C["agentpro_status_btn"].click(fn=lambda: on_agent_pro("pro"),
+                                       outputs=[agent_pro_out], concurrency_limit=1)
+        C["agentpro_shell"].change(fn=on_agentpro_shell, inputs=[C["agentpro_shell"]],
+                                   outputs=[agent_pro_out])
         agent_pro_download.click(fn=on_agent_pro_download, outputs=[agent_pro_out])
 
         btn_gen.click(fn=on_generate_draft, inputs=[msg, state], outputs=[msg, state] + ui_outputs,

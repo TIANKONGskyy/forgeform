@@ -2,6 +2,20 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.12.0 — Agent Pro 能力集成进铸想
+
+- 铸想内置 Agent 新增 19 个 Agent Pro 原生工具（共 43 个）：本机文件/目录、应用列表、截屏、
+  网页搜索/抓取、Word/PPT/Excel/PDF 阅读、长期记忆、技能、Agent Pro 状态，以及默认关闭的终端。
+- 安全边界：读写白名单、写目录只允许桌面/文档/下载与 outputs/projects/workspace；密钥/配置文件
+  任何路径拒绝；写文件自动 `.bak` 备份；网页抓取禁止本机/内网；终端需 UI 勾选 + `confirm=true`。
+- 确定性路由：列桌面文件、截屏、看应用、读文档、搜网页、看技能、Agent Pro 状态、记住事实，
+  不依赖小模型选对工具；其余由 LLM 从 43 个工具中选择。
+- UI：「本地工具与诊断」新增 Agent Pro 说明、11 张能力卡片、「Pro 能力」按钮、终端开关；
+  新增 `docs/AGENTPRO-INTEGRATION.md`。
+- 依赖：`openpyxl`、`pypdf`。
+- Gitee 镜像脚本 `tools/mirror_gitee.py`：`--asset` 可重复，一次上传 zip/tar/setup 等全部附件；
+  仍需 `GITEE_TOKEN`（projects 权限）才能推送/建 Release。
+
 ## v5.11.2 — CI 测试依赖补全
 
 - `requirements.txt` 增加 `pygltflib`（`tests/test_skeleton_skin.py` 与骨骼工具需要），

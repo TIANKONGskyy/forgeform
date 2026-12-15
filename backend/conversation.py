@@ -11,6 +11,7 @@ from . import phase_machine as _phase
 from . import intent_classifier as ic
 from . import describer
 from . import agent
+from . import agentpro_tools as _ap
 from .friendly_errors import friendly as _friendly
 
 
@@ -895,6 +896,15 @@ class ConversationManager:
                 from . import forgeform_ops as _ff
                 r = _ff.dispatch("forgeform_outputs" if name == "read_outputs" else name, a or {}, st)
                 reply_parts.append(r.get("summary") or ("完成" if r.get("ok") else str(r.get("error") or "失败")))
+
+            elif name in _ap.TOOL_NAMES:
+                r = _ap.dispatch(name, a or {})
+                reply_parts.append(r.get("summary") or ("完成" if r.get("ok") else str(r.get("error") or "失败")))
+                arts = r.get("artifacts") or []
+                if arts:
+                    artifacts += arts
+                    st.setdefault("artifacts", []).extend(arts)
+                    pm.save_project(st)
 
             elif name == "new_conversation":
                 st = self.new_project()

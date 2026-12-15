@@ -383,19 +383,31 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
 
         with gr.Accordion("本地工具与诊断", open=False, elem_id="agent_mode_panel") as agent_mode_panel:
             gr.Markdown("**铸想本地工具** · 查看环境、版本与可用能力。"
-                        "安装/更新不会在这里自动执行。")
+                        "安装/更新不会在这里自动执行。\n\n"
+                        "**Agent Pro 能力已集成到铸想 Agent**：本机文件、运行应用、截屏、"
+                        "网页搜索/抓取、Word/PPT/Excel/PDF 阅读、长期记忆、技能，以及可选终端。"
+                        "可在对话里直接说“列一下桌面文件 / 读一下这份报告.docx / 截个屏”。")
             try:
                 from backend import capability_catalog as _catalog
                 agent_capabilities = gr.HTML(_catalog.html_cards(), elem_id="agent_capabilities")
             except Exception:
                 agent_capabilities = gr.HTML("", visible=False)
             with gr.Row():
+                agentpro_status_btn = gr.Button("Pro 能力", size="sm", variant="secondary")
                 agent_pro_status = gr.Button("状态", size="sm", variant="secondary")
                 agent_pro_doctor = gr.Button("体检", size="sm", variant="secondary")
                 agent_pro_update = gr.Button("检查更新", size="sm", variant="secondary")
                 agent_pro_verify = gr.Button("验证", size="sm", variant="secondary")
                 agent_pro_download = gr.Button("下载 Agent Pro", size="sm", variant="primary")
-            agent_pro_out = gr.Markdown("等待开始")
+            try:
+                from backend import agentpro_tools as _agentpro
+                _shell_default = _agentpro.shell_enabled()
+            except Exception:
+                _shell_default = False
+            agentpro_shell = gr.Checkbox(
+                label="允许 Agent 运行本机 PowerShell（高风险，默认关闭；命令仍需 confirm=true）",
+                value=_shell_default, elem_id="agentpro_shell")
+            agent_pro_out = gr.Markdown("等待开始", elem_id="agent_pro_out")
 
         # 2026-12-06：原生作品库（直接读 projects/）
         gallery_panel = gr.HTML(gallery.gallery_html(), elem_id='gallery_panel')

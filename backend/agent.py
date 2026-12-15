@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import describer
+from . import agentpro_tools
 from .plan_schema import PLAN_SCHEMA
 
 ROOT = Path(__file__).parent.parent
@@ -140,6 +141,9 @@ TOOLS: dict[str, dict] = {
         "args": {},
     },
 }
+# Agent Pro native capabilities (PC/files/apps/screenshot/web/office-read/
+# memory/skills/opt-in shell) share the same whitelist and execution loop.
+TOOLS.update(agentpro_tools.TOOLS)
 
 
 _RICH_ACTS = {"set_requirement", "set_param", "modify_image", "answer"}
@@ -396,6 +400,12 @@ def _build_compact_prompt(user_text: str, state: dict) -> str:
         "forgeform_status{} ｜ forgeform_outputs{limit} ｜ forgeform_doctor{} ｜ "
         "forgeform_update{action,confirm} ｜ forgeform_verify{fast} ｜ "
         "forgeform_config{action,key} ｜ forgeform_download{what}。"
+        " Agent Pro 本机能力（仅用户明确要操作本机/文件/网页/读文档/记忆/技能/终端时选）："
+        "agentpro_status{} ｜ pc_list{path} ｜ pc_read{path} ｜ pc_write{path,content,overwrite} ｜ "
+        "pc_patch{path,old,new} ｜ pc_mkdir{path} ｜ pc_apps{} ｜ pc_screenshot{path} ｜ "
+        "run_shell{command,confirm} ｜ web_fetch{url} ｜ web_search{query} ｜ "
+        "read_docx{path} ｜ read_pptx{path} ｜ read_xlsx{path} ｜ read_pdf{path} ｜ "
+        "memory_add{key,value} ｜ memory_search{query} ｜ skill_list{} ｜ skill_read{name}。"
         "办公产物不要抢走 3D 零件需求；用户明确说文档/网站/表格才用 make_*；"
         "铸想运维只在明确问本机状态/产物/更新/体检/校验/配置/下载安装器时用。"
         '列出最近作品或生成文件用 forgeform_outputs，例如最近三件产物对应 {"name":"forgeform_outputs","args":{"limit":3}}。'
@@ -1194,6 +1204,10 @@ def _cold_start_timeout(timeout: int) -> int:
 
 def _artifact_intent(text: str) -> str:
     t = (text or "").lower()
+    # 读取/打开已有文档不是"生成文档"；交给 Agent Pro 读文档工具或 LLM。
+    if re.match(r"^(?:请|帮我|麻烦)?\s*(?:读|读取|打开|查看|看下|总结|翻译)", t) and not re.search(
+            r"做|生成|写|制作|创建", t):
+        return ""
     # “放文档的收纳盒/网站 logo 形状的钥匙扣”是实体建模需求，不是办公产物。
     # 先排除实体对象词，避免“文档/表格/网站”作为物体描述时抢走 3D 工作流。
     object_cues = ("收纳盒", "支架", "钥匙扣", "挂件", "笔筒", "杯子", "杯",
@@ -1278,6 +1292,65 @@ def _artifact_plan(name: str, text: str) -> dict:
             "actions": [{"name": name, "args": args}], "thinking": ""}
 
 
+def _agentpro_intent(text: str):
+    """Deterministic routing for explicit Agent Pro (PC/web/doc) requests.
+
+    2B often ignores extra tools; explicit verbs must still execute.
+    """
+    t = (text or "").strip()
+    low = t.lower()
+    if not t:
+        return None
+    if re.search(r"agent\s*pro|agentpro", low) and re.search(r"能力|能做什么|集成|工具|状态", low):
+        return {"understanding": ["Agent Pro 能力"], "reply": "查看已集成的 Agent Pro 原生能力。",
+                "actions": [{"name": "agentpro_status", "args": {}}]}
+    if re.search(r"技能列表|有哪些技能|看看技能|列出技能", low):
+        return {"understanding": ["技能"], "reply": "列出可用技能。",
+                "actions": [{"name": "skill_list", "args": {}}]}
+    m = re.search(r"(?:读一下|读取|打开|看看|看下|总结|翻译)\s*[《「\"']?([^\"'《》<>|]+?\.(?:docx|pptx|xlsx|pdf))", t, re.I)
+    m2 = re.search(r"([A-Za-z]:[\\/][^\"'<>|]+?\.(?:docx|pptx|xlsx|pdf))", t, re.I)
+    path = (m2.group(1) if m2 else (m.group(1) if m else ""))
+    if path:
+        ext = Path(path).suffix.lower()
+        tool = {".docx": "read_docx", ".pptx": "read_pptx", ".xlsx": "read_xlsx", ".pdf": "read_pdf"}[ext]
+        return {"understanding": ["读取文档"], "reply": f"读取 {Path(path).name}。",
+                "actions": [{"name": tool, "args": {"path": path}}]}
+    url = re.search(r"https?://[^\s<>\"']+", t)
+    if url and re.search(r"抓取|抓一下|打开网页|读取网页|fetch", low):
+        return {"understanding": ["网页抓取"], "reply": "抓取网页正文。",
+                "actions": [{"name": "web_fetch", "args": {"url": url.group(0)}}]}
+    if re.search(r"截个屏|截屏|截图|screenshot", low):
+        return {"understanding": ["屏幕截图"], "reply": "截取当前屏幕。",
+                "actions": [{"name": "pc_screenshot", "args": {}}]}
+    if re.search(r"哪些应用|什么应用|运行中的应用|开着.*应用|进程列表", low):
+        return {"understanding": ["运行应用"], "reply": "查看当前运行的应用。",
+                "actions": [{"name": "pc_apps", "args": {}}]}
+    if (re.search(r"(?:列出|列一下|看看|看下|查看).{0,8}(?:桌面|下载|文档|文件夹|目录|文件)", low)
+            or re.search(r"(?:桌面|下载|文档|文件夹|目录|文件).{0,8}(?:列出|列一下|看看|看下|查看)", low)):
+        if "桌面" in low:
+            p = str(Path.home() / "Desktop")
+        elif "下载" in low:
+            p = str(Path.home() / "Downloads")
+        elif "文档" in low:
+            p = str(Path.home() / "Documents")
+        else:
+            p = str(Path.home())
+        return {"understanding": ["本机文件"], "reply": f"列出 {p}。",
+                "actions": [{"name": "pc_list", "args": {"path": p}}]}
+    if re.search(r"搜索网页|搜一下|搜索一下|联网搜|查一下.*网页|web\s*search", low):
+        q = re.sub(r"^(?:请|帮我|麻烦)?\s*(?:搜索网页|搜索一下|搜一下|联网搜|查一下|web\s*search)\s*[:：]?", "", t, flags=re.I).strip()
+        if q:
+            return {"understanding": ["网页搜索"], "reply": f"搜索：{q[:60]}。",
+                    "actions": [{"name": "web_search", "args": {"query": q}}]}
+    if re.search(r"记住|记一下", t):
+        m = re.search(r"(?:记住|记一下)[：:，,\s]*(.+?)(?:[，,；;]\s*(?:我|这是|以后|scope|标签))?$", t)
+        val = (m.group(1) if m else "").strip()
+        if val and len(val) <= 500:
+            return {"understanding": ["长期记忆"], "reply": "记住这条偏好/事实。",
+                    "actions": [{"name": "memory_add", "args": {"key": "user.note", "value": val}}]}
+    return None
+
+
 def _forgeform_intent(text: str):
     """铸想本机运维意图：显式说状态/产物/体检/更新/校验时直接确定性路由。
 
@@ -1322,6 +1395,9 @@ def plan(user_text: str, state: dict, timeout: int = 75) -> Optional[dict]:
     _ff = _forgeform_intent(user_text)
     if _ff:
         return _ff
+    _ap = _agentpro_intent(user_text)
+    if _ap:
+        return _ap
     _artifact = _artifact_intent(user_text)
     if _artifact:
         return _artifact_plan(_artifact, user_text)
@@ -1424,6 +1500,10 @@ def plan_stream(user_text: str, state: dict, timeout: int = 180):
     _ff = _forgeform_intent(user_text)
     if _ff:
         yield {"plan": _ff}
+        return
+    _ap = _agentpro_intent(user_text)
+    if _ap:
+        yield {"plan": _ap}
         return
     _artifact = _artifact_intent(user_text)
     if _artifact:
