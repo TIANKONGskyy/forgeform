@@ -90,6 +90,7 @@ def test_no_undefined_name_in_do_post():
     在 `do_POST` 作用域里，任何「加载」但从未被赋值的名字都是 NameError 候选。
     """
     import ast
+    import builtins
 
     tree = ast.parse((ROOT / "backend" / "studio.py").read_text(encoding="utf-8"))
     targets = [n for n in ast.walk(tree)
@@ -109,7 +110,9 @@ def test_no_undefined_name_in_do_post():
         elif isinstance(node, ast.ExceptHandler) and node.name:
             bound.add(node.name)
     # 模块级/内建/self/导入的名字不算
-    module_names = set(dir(__builtins__)) | {"self"}
+    # `__builtins__` is a dict when accessed as a module attribute (not a module),
+    # so dir(__builtins__) misses dict/isinstance/... under some runners.
+    module_names = set(dir(builtins)) | {"self"}
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for a in node.names:

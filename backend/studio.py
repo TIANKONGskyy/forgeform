@@ -190,6 +190,8 @@ class Studio:
         self.app_port = app_port
         self.lock = threading.RLock()
         self.token = secrets.token_urlsafe(32)
+        from backend.extreme_mode import ExtremeMode
+        self.extreme = ExtremeMode(self)
         self.job = {'status': 'idle', 'label': '准备就绪', 'step': 0, 'total': 0, 'logs': [],
                     # 下载进度：大模型几十分钟起步，只给"第几步"用户会以为卡死
                     'file': '', 'percent': 0.0, 'speed_mbps': 0.0,
@@ -568,11 +570,40 @@ class Studio:
         return {'ok': True}
 
     def shutdown(self):
+        try:
+            self.extreme.restore()
+        except (OSError, RuntimeError) as exc:
+            self._extreme_recovery_failed(exc)
+            try:
+                if os.name == 'nt':
+                    import ctypes
+                    ctypes.windll.user32.MessageBoxW(
+                        0,
+                        '极致模式未能完全恢复：' + str(exc)[:200] +
+                        '\n请重开铸想后退出极致模式，或重启 Windows。',
+                        '铸想 ForgeForm', 0x10)
+            except (AttributeError, OSError):
+                pass
         with self.lock:
             resumable = self.job.get('status') == 'running' and self.job.get('kind') == 'install'
         if resumable:
             return self.pause()
         return self.cancel()
+
+    def _extreme_recovery_failed(self, exc):
+        """Keep a durable breadcrumb; silence here would hide stopped services."""
+        msg = f'{time.strftime("%Y-%m-%d %H:%M:%S")} extreme restore failed: {type(exc).__name__}: {exc}'
+        try:
+            self.log('极致模式恢复失败：' + str(exc)[:200])
+        except Exception:
+            pass
+        try:
+            base = Path(os.environ.get('LOCALAPPDATA') or tempfile.gettempdir()) / 'ForgeForm'
+            base.mkdir(parents=True, exist_ok=True)
+            with open(base / 'extreme-recovery.log', 'a', encoding='utf-8') as fh:
+                fh.write(msg + '\n')
+        except OSError:
+            pass
 
     def _stop_children(self, children=None):
         with self.lock:
@@ -2101,6 +2132,20 @@ class Studio:
         """
         def _die():
             import time as _t
+            try:
+                self.extreme.restore()
+            except (OSError, RuntimeError) as exc:
+                self._extreme_recovery_failed(exc)
+                try:
+                    if os.name == 'nt':
+                        import ctypes
+                        ctypes.windll.user32.MessageBoxW(
+                            0,
+                            '极致模式未能完全恢复：' + str(exc)[:200] +
+                            '\n请重开铸想后退出极致模式，或重启 Windows。',
+                            '铸想 ForgeForm', 0x10)
+                except (AttributeError, OSError):
+                    pass
             _t.sleep(delay)
             os._exit(0)
         import threading as _th
@@ -2195,6 +2240,7 @@ class Studio:
     def status(self):
         with self.lock:
             return {'job': copy.deepcopy(self.job), 'snapshot': self.snapshot,
+                'extreme_active': self.extreme.result is not None,
                 'install_session': self._read_install_session(),
                 'ready': bool(self.app and self.app.poll() is None),
                 'app_url': f'http://127.0.0.1:{self.app_port}',
@@ -2308,13 +2354,24 @@ def make_server(studio, port=7861):
                 self.send({'error': str(exc)}, 500)
 
         def do_POST(self):
-            if not self.trusted() or not secrets.compare_digest(self.headers.get('X-Studio-Token', ''), studio.token):
+            token = self.headers.get('X-Studio-Token', '')
+            if (not self.trusted() or not token.isascii()
+                    or not secrets.compare_digest(token, studio.token)):
                 return self.send({'error': '请刷新页面后重试'}, 403)
             try:
                 size = int(self.headers.get('Content-Length', '0'))
                 if size > 16384: raise ValueError('请求过大')
                 data = json.loads(self.rfile.read(size) or b'{}')
-                if self.path == '/api/scan': result = studio.start_job('检测硬件与已有环境', lambda: studio.scan(data.get('model_root', '')))
+                if self.path.startswith('/api/extreme/'):
+                    if not isinstance(data, dict):
+                        raise ValueError('请求无效')
+                    mode = studio.extreme
+                    if self.path == '/api/extreme/preview': result = mode.preview()
+                    elif self.path == '/api/extreme/status': result = mode.status()
+                    elif self.path == '/api/extreme/apply': result = mode.apply(data)
+                    elif self.path == '/api/extreme/restore': result = mode.restore()
+                    else: return self.send({'error': '未找到'}, 404)
+                elif self.path == '/api/scan': result = studio.start_job('检测硬件与已有环境', lambda: studio.scan(data.get('model_root', '')))
                 elif self.path == '/api/install': result = studio.start_job('准备安装方案', lambda: studio.install(data.get('key', ''), data.get('llm', '')), kind='install', install_intent=(data.get('key', ''), data.get('llm', '')))
                 elif self.path == '/api/pause': result = studio.pause()
                 elif self.path == '/api/resume': result = studio.resume_install()

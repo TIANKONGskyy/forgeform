@@ -20,6 +20,27 @@ def open_desktop(webview, url, server=None, studio=None):
         background_color="#0a1019",
     )
     window.events.shown += lambda: print(f"ForgeForm Desktop: {url}", flush=True)
+    def _before_close():
+        """Restore extreme mode while the window still exists, not after it is gone."""
+        if studio is None:
+            return None
+        try:
+            if studio.extreme.status().get('active'):
+                studio.extreme.restore()
+        except (OSError, RuntimeError) as exc:
+            try:
+                if sys.platform == 'win32':
+                    import ctypes
+                    ctypes.windll.user32.MessageBoxW(
+                        0,
+                        '极致模式未能完全恢复：' + str(exc)[:200] +
+                        '\n请重试退出极致模式，或重启 Windows。',
+                        '铸想 ForgeForm', 0x10)
+            except (AttributeError, OSError):
+                pass
+            return False  # keep the window open so the user can retry
+        return None
+    window.events.closing += _before_close
     if server is not None:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -88,6 +109,7 @@ def main():
 
     studio = Studio(app_port=args.app_port)
     threading.Thread(target=studio.restore_scan, daemon=True).start()
+    studio.extreme.desktop = args.desktop
     server = make_server(studio, _port)
     if args.desktop:
         open_desktop(webview, f'http://127.0.0.1:{_port}', server, studio)
@@ -98,9 +120,13 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        studio.shutdown()
+        pass
     finally:
         server.server_close()
+        try:
+            studio.shutdown()
+        except Exception:
+            pass
 
 if __name__ == '__main__':
     main()

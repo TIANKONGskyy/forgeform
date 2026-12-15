@@ -233,6 +233,20 @@ class Handler(BaseHTTPRequestHandler):
         _validate(body, self.path)
         return body
 
+    def _discard_body(self) -> None:
+        """Drain a small/available request body before an early rejection.
+
+        Windows can turn a close with unread request bytes into RST, which
+        discards the 401/403/413 response before the client reads it.
+        """
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            if 0 < n <= _MAX_BODY + 1:
+                self.connection.settimeout(0.05)
+                self.connection.recv(min(n, 65536))
+        except (OSError, ValueError):
+            pass
+
     def _authorized(self) -> bool:
         raw = self.headers.get("X-Agent-Token") or ""
         if not raw:
@@ -278,12 +292,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         if not self._trusted():
+            self._discard_body()
             return self._send(403, {"ok": False, "error": "invalid origin"})
         if not self._authorized():
+            self._discard_body()
             return self._send(401, {"ok": False, "error": "unauthorized"})
         try:
             body = self._body()
         except OverflowError:
+            self._discard_body()
             return self._send(413, {"ok": False, "error": "请求体上限为 4 MB"})
         except (ValueError, RecursionError, TypeError):
             return self._send(400, {"ok": False, "error": "请检查 JSON 格式、参数类型和长度"})

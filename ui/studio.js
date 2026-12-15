@@ -81,6 +81,7 @@ function page(id){
   if(id==='models'){if(!settingsEdited&&!catalogLoading)catalog();refreshDelModel();if(typeof refreshKeys==='function')refreshKeys();}
   if(id==='overview'){hwStart();}else{hwStop();}
   if(id==='assets'){syncAssetsFrame();}
+  else if(document.body.classList.contains('xm-on'))releaseAssetViewer();
   if(id==='create'){autoEnterCreate();}
   window.scrollTo(0,0);
 }
@@ -180,6 +181,14 @@ $('settings').onsubmit=async e=>{e.preventDefault();
 // A live process is not yet a listening Gradio service. Probe its real
 // config before assigning iframe.src; browsers fire iframe load even for an
 // error page, so an early assignment otherwise leaves a permanently blank tab.
+function releaseAssetViewer(){
+  const target=$('assets-frame');
+  if(target && target.dataset.appBase && $('assets').hidden){
+    target.hidden=true;
+    target.removeAttribute('src');
+    delete target.dataset.appBase;
+  }
+}
 function syncAssetsFrame(){
   const source=$('workspace'), target=$('assets-frame'), empty=$('assets-empty');
   if(!source || !target || !source.dataset.appBase){if(empty)empty.hidden=false;return;}
@@ -296,6 +305,7 @@ function renderDownload(j){
   }else parallel.replaceChildren();
 }
 async function poll(){try{const s=await api('status'),j=s.job;window.connectionError=false;
+  if(typeof s.extreme_active==='boolean')window.syncExtreme?.(s.extreme_active);
   jobBusy=jobIsBusy(j.status);observeJob(j);
   const showJob=$('show-job'); if(showJob) showJob.hidden=j.status==='idle';
   try{if(launchPending&&!s.ready){const el=document.querySelector('#create-empty p');if(el)el.textContent='创作空间正在启动（约 10-20 秒，首次加载更久）…'}}catch(_){}
@@ -512,7 +522,7 @@ async function hardware() {
 }
 
 function hwStart() {
-  if (HW.timer) return;
+  if (HW.timer || document.body.classList.contains('xm-on')) return;
   hardware();
   HW.timer = setInterval(hardware, 2000);
 }
@@ -845,6 +855,128 @@ ping(); setInterval(ping, 5000);
   scan();new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
 })();
 
+
+// Preview tokens bind confirmation to the windows that the user actually saw.
+(()=>{
+ const trigger=$('extreme'), dialog=$('extreme-dialog');
+ if(!trigger||!dialog)return;
+ const body=$('xm-body'), yes=$('xm-yes'), cancel=$('xm-cancel'), error=$('xm-error');
+ const gb=n=>(n/1073741824).toFixed(2)+' GB';
+ let busy=false, plan=null, active=false, serial=0;
+ function sync(s){
+  active=s.active;
+  trigger.dataset.on=String(active);
+  trigger.querySelector('small').hidden=!active;
+  document.body.classList.toggle('xm-on',active);
+  if(active){hwStop();releaseAssetViewer();}
+  else if(!$('overview').hidden) hwStart();
+ }
+ function waiting(flag){
+  busy=flag;
+  yes.disabled=cancel.disabled=$('xm-x').disabled=flag;
+  body.inert=flag;
+  error.hidden=true;
+ }
+ function fail(e){
+  waiting(false);
+  error.hidden=false;
+  error.textContent=e.message;dialog.scrollTop=dialog.scrollHeight;
+  // A failed restore can be retried from the same dialog; only an apply
+  // failure before activation has nothing to confirm.
+  yes.hidden=!active;
+  if(active) yes.textContent='重试退出';
+  cancel.textContent='关闭';
+ }
+ function preview(s){
+  plan=s;
+  body.innerHTML='<div class="xm-stat">当前可用内存<strong>'+gb(s.available)+'</strong></div>'+
+   '<p>请先保存文件。仅向勾选的窗口发送一次关闭请求，应用可能提示保存或继续驻留托盘。</p>'+
+   '<div class="xm-row"><b id="xm-count"></b>'+(s.apps.length?'<button id="xm-all">取消全选</button>':'')+'</div>'+
+   (s.apps.length?'<div class="xm-list">'+s.apps.map(a=>'<label><input type="checkbox" checked data-app="'+esc(a.id)+'"><span>'+esc(a.name)+(a.count>1?' · '+a.count+' 个窗口':'')+'</span><small>'+gb(a.rss)+'</small></label>').join('')+'</div>':'<p>没有可关闭的普通应用窗口。</p>')+
+   (s.services?.length?
+    '<div class="xm-row"><b id="xm-service-count"></b><button id="xm-services-all">取消全选</button></div>'+
+    '<p>勾选服务后将请求管理员授权，取消授权不会关闭应用。服务影响所有登录用户，重启后按原设置启动。</p>'+
+    '<div class="xm-list xm-services">'+s.services.map(v=>'<label><input type="checkbox" checked data-service="'+esc(v.name)+'"><span>'+esc(v.title)+' <small>'+esc(v.name)+'</small><em>'+esc(v.impact)+'</em></span></label>').join('')+'</div>':
+    '<p>'+(s.services?'当前没有可临时停止的自动启动服务，无需管理员授权。':'请重新启动新版铸想，以加载服务清单。')+'</p>')+
+   (s.effects.length?'<label><input id="xm-effects" type="checkbox" checked>暂时关闭 Windows 界面动画</label><p>'+s.effects.map(esc).join('、')+'</p>':'')+
+   (s.background.length?'<label><input id="xm-bg" type="checkbox" checked>回收后台驻留内存，不退出程序</label><p>'+s.background.map(esc).join('、')+'</p>':'')+
+   '<label><input id="xm-cache" type="checkbox" checked>释放空闲建模缓存，下一次生成可能较慢</label>'+
+   '<p>保留铸想、系统与安全服务、终端及后台任务'+(s.desktop?'':'和浏览器')+'。暂停硬件轮询并释放隐藏的作品库预览。退出模式或重启后恢复临时设置。应用可随时手动重开。</p>';
+  const boxes=[...body.querySelectorAll('[data-app]')];
+  const update=()=>{
+   const count=boxes.filter(b=>b.checked).length;
+   $('xm-count').textContent='请求关闭 '+count+' 个应用进程';
+   if($('xm-all'))$('xm-all').textContent=count===boxes.length?'取消全选':'全选';
+  };
+  if($('xm-all'))$('xm-all').onclick=()=>{
+   const check=boxes.some(b=>!b.checked);
+   boxes.forEach(b=>b.checked=check);update();
+  };
+  boxes.forEach(b=>b.onchange=update);update();
+  const services=[...body.querySelectorAll('[data-service]')];
+  if(services.length){
+   const toggle=$('xm-services-all');
+   const refresh=()=>{
+    const n=services.filter(b=>b.checked).length;
+    $('xm-service-count').textContent='临时停止 Windows 服务 · '+n+'/'+services.length;
+    toggle.textContent=n===services.length?'取消全选':'全选';
+   };
+   toggle.onclick=()=>{
+    const check=services.some(b=>!b.checked);
+    services.forEach(b=>b.checked=check);refresh();
+   };
+   services.forEach(b=>b.onchange=refresh);refresh();
+  }
+  yes.textContent='确定';yes.hidden=false;
+ }
+ function report(s){
+  const r=s.result;
+  body.innerHTML='<div class="xm-stat">可用内存<strong>'+gb(r.before)+' → '+gb(r.after)+'</strong></div>'+
+   '<b>已开启极致模式</b><p>已发送 '+r.sent.length+' 个应用的关闭请求。内存读数会随系统负载变化。</p>'+
+   (r.skipped.length?'<p>窗口已变化或无法关闭，已跳过 '+r.skipped.map(esc).join('、')+'</p>':'')+
+   (r.services?.length?'<p>已停止 '+r.services.map(esc).join('、')+'。退出时可能再次请求管理员权限。</p>':'')+
+   (r.pending?.length?'<p>正在等待停止 '+r.pending.map(esc).join('、')+'</p>':'')+
+   (r.unchanged?.length?'<p>状态变化或系统未允许，已跳过 '+r.unchanged.map(esc).join('、')+'</p>':'')+
+   r.notes.map(n=>'<p>'+esc(n)+'</p>').join('')+
+   '<p>可随时手动重开应用。退出会恢复临时停止的服务、动画和工作台监控，不会重开已关闭的应用。</p>';
+  yes.textContent='退出极致模式';yes.hidden=false;cancel.textContent='完成';
+ }
+ trigger.onclick=async()=>{
+  const id=++serial;
+  plan=null;yes.hidden=true;cancel.textContent='取消';error.hidden=true;
+  body.textContent='正在检查可关闭的窗口和可用内存…';dialog.showModal();cancel.focus();
+  try{
+   const s=await api('extreme/preview',{});
+   if(!dialog.open||id!==serial)return;
+   sync({active:!!s.active});if(active)report(s);else preview(s);
+  }catch(e){if(id===serial)fail(e)}
+ };
+ dialog.oncancel=e=>{if(busy)e.preventDefault()};
+ dialog.onclose=()=>{serial++;plan=null;body.textContent=''};
+ cancel.onclick=$('xm-x').onclick=()=>{if(!busy)dialog.close()};
+ yes.onclick=async()=>{
+  if(busy||(!active&&!plan))return;
+  waiting(true);
+  try{
+   if(active){
+    yes.textContent='正在恢复…';
+    sync(await api('extreme/restore',{}));
+    recordActivity('已退出极致模式');dialog.close();toast('已恢复工作台和临时系统设置');
+   }else{
+    const services=[...body.querySelectorAll('[data-service]:checked')].map(b=>b.dataset.service);
+    yes.textContent=services.length?'等待授权与释放…':'正在释放…';
+    const s=await api('extreme/apply',{ticket:plan.ticket,confirm:true,
+     apps:[...body.querySelectorAll('[data-app]:checked')].map(b=>b.dataset.app),
+     background:!!$('xm-bg')?.checked,services,
+     effects:!!$('xm-effects')?.checked,cache:$('xm-cache').checked});
+    sync(s);report(s);recordActivity('已开启极致模式');dialog.scrollTop=0;
+   }
+   waiting(false);if(dialog.open)cancel.focus();
+  }catch(e){fail(e)}
+ };
+ window.syncExtreme=on=>{if(!dialog.open && !busy && on!==active)sync({active:on})};
+ api('extreme/status',{}).then(s=>{if(!serial&&s.active)sync(s)}).catch(()=>{});
+})();
 
 /* 2026-12-06：双击快捷方式后自动把创作空间拉起来。
  * 原来的流程是「打开 Studio → 还得点一次『打开创作空间』」，
