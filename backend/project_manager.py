@@ -152,6 +152,7 @@ def load_project(folder_name: str) -> dict:
         "img_stage": meta.get("img_stage", ""),
         "auto_params": meta.get("auto_params") or {},   # 2026-09-22：原先不返回此键
         "quality": meta.get("quality", "高质量"),
+        "preview_candidates": meta.get("preview_candidates"),
         "image_model": meta.get("image_model", ""),
         "model_3d": meta.get("model_3d", ""),
         "req_notes": meta.get("req_notes") or [],       # 需求聊天多轮上下文
@@ -195,7 +196,7 @@ def save_project(state: dict):
         meta["stl_add_base"] = state["stl_add_base"]
     else:
         meta.pop("stl_add_base", None)
-    for key in ("quality", "image_model", "model_3d", "img_stage"):
+    for key in ("quality", "image_model", "model_3d", "img_stage", "preview_candidates"):
         if key in state:
             meta[key] = state[key]
     # 2026-09-22：auto_params（颜色/尺寸/风格/模型）原先不落盘，
@@ -327,7 +328,9 @@ def save_candidate_image(folder: Path, image_data: bytes, idx: int) -> str:
     """保存候选图，返回路径"""
     cand_dir = folder / "candidates"
     cand_dir.mkdir(exist_ok=True)
-    path = cand_dir / f"cand_{idx}.jpg"
+    ext = "png" if image_data.startswith(bytes.fromhex("89504e470d0a1a0a")) else (
+        "webp" if image_data[:4] == b"RIFF" and image_data[8:12] == b"WEBP" else "jpg")
+    path = cand_dir / f"cand_{idx}.{ext}"
     path.write_bytes(image_data)
     return str(path)
 

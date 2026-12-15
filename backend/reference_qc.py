@@ -25,7 +25,7 @@ from PIL import Image
 
 def _load(path: str) -> Image.Image:
     with Image.open(path) as im:
-        return im.convert("RGB")
+        return im.convert("RGBA")
 
 
 def _border_gray(img: Image.Image, ratio: float = 0.05) -> float:
@@ -75,19 +75,9 @@ def _subject_components(img: Image.Image) -> list[float]:
 
 
 def _waterline(img: Image.Image) -> bool:
-    """有没有一条横贯画面的水平"水线"（下半个画面与上半个镜像）。"""
-    a = np.asarray(img.convert("L"), dtype=np.float32) / 255.0
-    h, w = a.shape
-    for y in range(int(h * 0.45), int(h * 0.85)):
-        k = min(y, h - y, int(h * 0.2))
-        if k < 20:
-            continue
-        top = a[y - k:y][::-1]
-        bot = a[y:y + k]
-        d = np.abs(top - bot).mean()
-        if d < 0.06:                   # 上下几乎一样 → 倒影
-            return True
-    return False
+    """Apply the same conservative geometry check used before 3D generation."""
+    from .preprocess import _reflection_axis
+    return _reflection_axis(img) is not None
 
 
 def check_reference(path: str) -> dict:
@@ -99,6 +89,10 @@ def check_reference(path: str) -> dict:
     except Exception as exc:                       # noqa: BLE001
         return {"ok": False, "issues": [f"读不到图片: {exc!r}"], "metrics": {}}
 
+    waterline = _waterline(img)
+    # Transparent pixels often carry black RGB. Composite them before
+    # estimating background brightness and counting subjects.
+    img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img).convert("RGB")
     bg = _border_gray(img)
     metrics["border_gray"] = round(bg, 1)
     metrics["background_uniform"] = _background_uniform(img)
@@ -106,7 +100,7 @@ def check_reference(path: str) -> dict:
     metrics["h_lines"], metrics["v_lines"] = hl, vl
     comps = _subject_components(img)
     metrics["components"] = [round(c, 4) for c in comps[:4]]
-    metrics["waterline"] = _waterline(img)
+    metrics["waterline"] = waterline
 
     if hl >= 2 or vl >= 2:
         severe.append("画面里有贯通的直边框/分栏线（像图纸或截图），模型会把边框也建成几何")

@@ -686,13 +686,18 @@ def build_profiles(hw: Hardware, assets: dict, model_root: str = "") -> list[Pro
 
 
 def pick_default(profiles: list[Profile]) -> Profile | None:
-    """默认选哪个：优先 fits 的、名字里带"零下载"的，其次 fits 的最后一个（质量最高）。"""
+    """默认选哪个：复用已有 > 完整 ComfyUI > 标准 > 从零开始 > 最小。
+
+    旧实现取 `ok[-1]`，但 `starter` 排在 `standard` 后面；全空 32 GB 机器
+    会因此选到 14.86 GB 的 SD1.5 方案，而不是 23 GB 的 FLUX.2 标准方案。
+    """
     ok = [p for p in profiles if p.fits and p.key != "ssd1b_trial"]
     if not ok:
         return profiles[0] if profiles else None
-    for p in ok:
-        if p.key == "reuse":
-            return p
+    for preferred in ("reuse", "full-comfy", "standard", "starter", "minimal"):
+        for p in ok:
+            if p.key == preferred:
+                return p
     return ok[-1]
 
 

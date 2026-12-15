@@ -2,6 +2,23 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.10.0 — Agent 内置 + 全流程修复 + 更新/下载统一
+
+- **Agent 内置**：取消顶部四模式切换；底部统一为生成图片 / 只出图 / 生成 3D / 开始工作；
+  对话不自动贴底，提供“回到底部”；所有产物统一在页面下方展示。
+- **3D 关键修复**：候选选图/张数滑块读取当前会话 state，不再重置项目；
+  `preprocess._fade_mirror` 不再把蘑菇柄等实体误判成水面倒影；
+  有真实 GLB/STL 时查看器与文件卡正常显示。
+- **Agent 能力**：新增 7 个 `forgeform_*` 运维工具；修复实体词被 `make_*` 抢走；
+  补齐 compact prompt 的 13 个扩展动作；2B 工具探针 5/5；新增意图路由回归测试。
+- **Agent API**：默认 token 鉴权、请求体/参数校验、下载内容与 SHA 校验；
+  `start-all.ps1` 校验 7862 身份；`forgeform_status` 不再只看端口。
+- **更新/安装**：`update.ps1` 改读站点 manifest（本站 + Gitee 镜像），校验 SHA、拒绝降级；
+  `bootstrap` / `ff_boot` 站点清单优先；官网 `/foundry` 与首页一键安装改本站 bat + Gitee。
+- **UI**：浅色/深色完整覆盖、主题切换按钮、折叠与移动端布局修复、glb/stl 查看器修复。
+- **验证**：全量 pytest 1199 passed / 5 skipped；verify --fast 152/152；
+  真实蘑菇链路出图→3D→STL 成功（蘑菇.glb 9.46 MB / STL 10.00 MB）。
+
 ## v5.9.4 — 一键安装入口 + 创作区按键统一
 
 - 站点首页“下载一键安装（.bat）”改指向本站 `/downloads/forgeform-setup.bat`，

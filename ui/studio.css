@@ -284,3 +284,58 @@ body.light .hw-card small,body.light .hw-card .hw-foot{color:var(--muted)!import
 
 /* 创作页打开时，别再显示 Studio 自己的页脚（否则页脚 + 创作区内容抢位置） */
 body:has(#create:not([hidden])) footer { display: none; }
+
+/* Studio command surfaces — preserve the mint palette and existing layout. */
+body { --focus:color-mix(in srgb,var(--accent) 36%,transparent); --danger:#ffaaaa }
+body.light { --danger:#a32936 }
+button:not(.plan){min-height:40px;line-height:1.45}
+button{transition:background-color .16s,border-color .16s,box-shadow .16s,color .16s}
+button:enabled:hover:not(.primary):not(.danger){border-color:color-mix(in srgb,var(--accent) 60%,var(--line));background:color-mix(in srgb,var(--accent) 8%,var(--panel))}
+button:enabled:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button.primary{background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 87%,white),var(--accent));color:#102b2b;border-color:transparent;box-shadow:inset 0 1px 0 #ffffff35,0 4px 15px #10252a25}
+body.light button.primary,body.light .ff-select-icon{background:#22736e;color:white}
+button.primary:enabled:hover{box-shadow:0 0 0 3px var(--focus);filter:none}
+button:disabled{opacity:.64;box-shadow:none;filter:none;cursor:not-allowed}
+button[aria-busy=true]{cursor:progress;opacity:.88}
+button.danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 38%,var(--line));background:transparent}
+button.danger:enabled:hover{background:color-mix(in srgb,var(--danger) 12%,var(--panel));border-color:var(--danger)}
+.rail{overflow-y:auto;scrollbar-width:thin}
+.rail nav button.active{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--panel));box-shadow:inset 3px 0 var(--accent)}
+.rail nav button{min-height:43px}
+.rail .new.active{box-shadow:0 0 0 1px var(--panel),0 0 0 3px var(--focus)}
+.rail-foot button{width:100%}
+.rail-ver{padding-block:10px}
+#top-status{max-width:40vw;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#root-hint:empty,#save-result:empty,#key-new:empty{display:none}
+#ops-items{margin-top:18px}
+.op-entry{display:flex;align-items:baseline;gap:20px;border-bottom:1px solid var(--line);padding:15px 4px;overflow-wrap:anywhere}
+.op-entry time{font:13px Consolas,monospace;color:var(--accent)}
+.uninstall-area{padding-top:22px;margin-top:24px;border-top:1px solid var(--line)}
+.catalog-search{display:block;margin:14px 0 4px}
+#catalog .catalog-item[hidden]{display:none}
+#catalog{max-height:56vh;overflow:auto;scrollbar-width:thin}
+.toolbar{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.toolbar label,.model-layout>*,.plans>*,.toolbar .grow,.panel,.panel label,.hardware article,.hw-card{min-width:0}
+.toolbar label{max-width:100%}
+.toolbar>button{min-height:44px}
+#model-root,.panel input{min-height:44px}
+.plan.selected{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.plan.selected .tag::before{content:'✓  '}
+.ff-select-trigger{padding:7px 12px;border-radius:11px}
+.ff-select-icon{order:2;margin-left:auto;flex-basis:26px;width:26px;height:26px;font-size:19px}
+.ff-fan-option[aria-selected=true]{background:color-mix(in srgb,var(--accent) 12%,var(--input));border-color:var(--accent)}
+.ff-fan-option[aria-selected=true]::before{content:'✓  ';color:var(--accent)}
+.ff-fan-list .ff-fan-option:focus-visible{outline-offset:-3px}
+@media(max-width:1050px){.model-layout{grid-template-columns:minmax(0,1fr)}.plans{grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}}
+@media(max-width:700px){
+ .rail{overflow-x:auto;overflow-y:hidden}
+ .rail nav button{flex:none;white-space:nowrap}
+ .toolbar label{flex-basis:100%}
+ .page .panel{padding:18px}
+ .job-heading{flex-wrap:wrap}
+ .job-heading>div{display:flex;gap:6px;flex-wrap:wrap}
+ .job-heading h3{width:100%}
+ .hw,.hardware{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){button,.ff-fan-panel{transition:none;animation:none}}
+

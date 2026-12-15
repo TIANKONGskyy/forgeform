@@ -38,6 +38,8 @@ UA = {"User-Agent": "ForgeForm-Boot/1.0"}
 # 2026-12-07 实测：国内代理全不通，直连且 codeload 是唯一可用通道
 MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"]
 REPO = "TIANKONGskyy/forgeform"
+SITE_MANIFEST = "https://zykt.space/downloads/forgeform-latest.json"
+SITE_DOWNLOADS = "https://zykt.space/downloads"
 CHUNK = 1 << 20
 
 
@@ -123,6 +125,11 @@ def mirror_urls(path: str) -> list[str]:
     if override:
         return [f"{override.rstrip('/')}/{path.lstrip('/')}"]
     out = []
+    # 站点是发布事实来源：有本站资产时优先，Gitee 只作镜像回退。
+    if path.startswith("releases/download/"):
+        name = path.rsplit("/", 1)[-1]
+        if name:
+            out.append(f"{SITE_DOWNLOADS}/{name}")
     # 国内默认：Gitee Release 资产优先（2026-12-10）。
     if path.startswith("releases/download/"):
         out.append(f"https://gitee.com/zyktspace/forgeform/{path.lstrip('/')}")
@@ -162,7 +169,18 @@ def probe() -> dict:
 
 
 def resolve_tag(mirror: str | None = None) -> str:
-    """拿最新 tag：Gitee 优先，GitHub/镜像兜底。"""
+    """拿最新 tag：站点清单优先，Gitee/GitHub 兜底。"""
+    try:
+        r = _req(SITE_MANIFEST, timeout=12)
+        if r.status_code == 200:
+            d = r.json() or {}
+            tag = str(d.get("tag") or "").strip()
+            if not tag and d.get("version"):
+                tag = "v" + str(d.get("version")).lstrip("v")
+            if tag:
+                return tag
+    except Exception:
+        pass
     try:
         r = _req("https://gitee.com/api/v5/repos/zyktspace/forgeform/releases/latest", timeout=12)
         if r.status_code == 200:

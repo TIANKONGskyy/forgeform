@@ -233,10 +233,16 @@ def check_update(timeout: int = 3) -> dict:
     超时短（4 秒）—— 启动时不能让用户干等。失败就当作没有网络。
     """
     cur = local_version()
-    # 默认国内源：Gitee。它通就不再去等 GitHub（国内直连经常 4 秒白等）。
+    # 站点清单是发布事实来源（本地发版/无 Gitee 令牌时也能让用户看到新版）。
+    # 站点已经更新就直接返回；站点还没更新时再问 Gitee，避免漏掉 Gitee 上的新版。
+    site = _site_latest(cur, timeout=max(3, timeout))
+    if site and site.get("newer"):
+        return site
     gitee = _gitee_latest(cur, timeout=max(3, timeout))
-    if gitee:
+    if gitee and (not site or _version_tuple(gitee["latest"]) > _version_tuple(site["latest"])):
         return gitee
+    if site:
+        return site
     # ★ 2026-11-14：改成 gh-proxy 优先 + 并行查。
     #   实测：国内直连 api.github.com 必超时（4 秒白等），再走 gh-proxy 又花几秒，
     #   加起来 12.7 秒 —— 双击启动时用户会以为程序卡死了。

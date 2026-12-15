@@ -20,6 +20,8 @@ def test_four_modes_and_agent_panel_are_wired():
     root = Path(__file__).resolve().parent.parent
     layout = (root / "ui" / "layout.py").read_text(encoding="utf-8")
     app = (root / "app.py").read_text(encoding="utf-8")
-    for mode in ("对话", "出图", "建模", "Agent"):
-        assert f'"{mode}"' in layout
-    assert "agent_mode_panel" in app and "on_agent_pro" in app
+    # 顶部模式条已移除：Agent 内置在对话/工作流里。
+    assert "workspace_mode" not in layout
+    assert "agent_mode_panel" in layout
+    assert 'initial["mode"] = "Agent"' in app
+    assert "on_agent_pro" in app

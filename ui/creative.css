@@ -682,3 +682,11 @@ body[data-ff-theme="light"] .ast-card{background:#fff!important;border-color:#d7
   #cand_gallery .grid-container{grid-template-columns:repeat(2,minmax(0,1fr))!important}
   #cand_gallery .grid-wrap,#cand_gallery button.thumbnail-item{height:150px!important}
 }
+/* Unified artifacts below the workspace. */
+.ff-g-type{height:110px;display:flex;align-items:center;justify-content:center;font:700 26px/1 system-ui;color:#a78bfa;background:linear-gradient(135deg,#171f35,#0f1420)}
+.ff-g-website .ff-g-type{color:#67e8f9}
+.ff-g-pptx .ff-g-type{color:#f59e0b}
+.ff-g-docx .ff-g-type{color:#60a5fa}
+.ff-g-xlsx .ff-g-type{color:#34d399}
+#gallery_panel{margin-top:18px}
+#gallery_panel .ff-g-grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}

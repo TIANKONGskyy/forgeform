@@ -51,10 +51,13 @@ class TestChatboxScrolls:
 
     def test_app_binds_autoscroll(self):
         src = (ROOT / "app.py").read_text(encoding="utf-8")
+        layout = (ROOT / "ui" / "layout.py").read_text(encoding="utf-8")
         assert "__forgeChatScrollBound" in src
-        assert "stickToBottom" in src
-        # 用户往上翻时不要被拽回去
-        assert "__forgeChatUserScrolledAt" in src
+        assert "chat_bottom_btn" in src
+        assert "autoscroll=False" in layout
+        # 用户要求取消自动贴底，只保留一键回到底部。
+        assert "stickToBottom" not in src
+        assert "__forgeChatUserScrolledAt" not in src
 
 
 class TestConversationContext:

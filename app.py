@@ -220,26 +220,54 @@ THEME_JS = r"""() => {
       if (button) button.click();
     }, 800);
   }
-  if (!assetView) {
-    const arrangeWorkspace = () => {
-      const row = document.querySelector('.main-wrap');
-      const chat = document.querySelector('.main-wrap > .chat-col');
-      const details = document.getElementById('workspace_details');
-      if (!row || !chat || !details) return false;
-      row.style.setProperty('display', 'flex', 'important');
-      row.style.setProperty('flex-direction', 'column', 'important');
-      row.style.setProperty('max-width', '1440px', 'important');
-      row.style.setProperty('margin', '0 auto', 'important');
-      for (const el of [chat, details]) {
-        el.style.setProperty('width', '100%', 'important');
-        el.style.setProperty('max-width', 'none', 'important');
-      }
-      return true;
+  if (!window.__ffActionsBound) {
+    window.__ffActionsBound = true;
+    const themeButton = () => document.getElementById('ff_theme');
+    const repaint = () => {
+      const btn = themeButton();
+      const light = document.body.dataset.ffTheme === 'light';
+      const label = light ? '夜间' : '日间';
+      if (btn && btn.textContent !== label) btn.textContent = label;
+      if (btn) btn.setAttribute('aria-label', '切换到' + label + '主题');
     };
-    if (!arrangeWorkspace()) {
-      const observer = new MutationObserver(() => { if (arrangeWorkspace()) observer.disconnect(); });
-      observer.observe(document.body, {childList:true, subtree:true});
+    if (!document.body.dataset.ffEmbed && !new URLSearchParams(location.search).has('__theme')) {
+      try { setTheme(localStorage.getItem('ff-work-theme')); } catch (_) {}
     }
+    document.addEventListener('click', e => {
+      if (!e.target.closest('#ff_theme')) return;
+      const mode = document.body.dataset.ffTheme === 'dark' ? 'light' : 'dark';
+      setTheme(mode);
+      try { localStorage.setItem('ff-work-theme', mode); } catch (_) {}
+      repaint();
+    });
+    const tips = {
+      send_btn:'发送当前内容，也可以按 Enter', ref_up:'从设备添加一张参考图',
+      btn_gen:'使用输入框中的要求出图。多张候选需要手动选图',btn_image_only:'只生成图片，不自动建模',
+      btn_model:'用当前选中的参考图生成模型',btn_work:'由铸想理解当前要求并执行工作',
+      btn_stl:'按当前尺寸导出 STL 文件',btn_edit:'进入改图对话',btn_adopt:'使用这张图作为建模参考',
+      history_delete:'仅删除对话，生成的文件保留',new_project_top:'开始一件新作品，保留已有项目',
+      btn_calib:'测量本地对话模型的实际速度',asset_copy_file:'复制所选文件，也可按 Ctrl + Shift + C',
+      asset_copy:'复制所选产物的完整路径', quick_run:'执行选中的模型处理操作'
+    };
+    const refreshActions = () => {
+      repaint();
+      for (const [id, title] of Object.entries(tips)) {
+        const el = document.getElementById(id);
+        if (el && !el.title) el.title = title;
+      }
+      const box = document.querySelector('#chat_input textarea');
+      if (box && !box.hasAttribute('aria-label')) box.setAttribute('aria-label','创作要求');
+    };
+    let pending = false;
+    new MutationObserver(() => {
+      if (!pending) requestAnimationFrame(() => { pending=false; refreshActions(); });
+      pending = true;
+    }).observe(document.body, {childList:true,subtree:true});
+    refreshActions();
+    document.addEventListener('pointerover', e => {
+      const input = e.target.closest('#img_model_dd, #model_3d_dd, #history_dd, #model_mgmt_dd')?.querySelector('input');
+      if (input) input.title = input.value || input.placeholder;
+    });
   }
   if (!window.__forgeThemeBound) {
     window.__forgeThemeBound = true;
@@ -248,14 +276,8 @@ THEME_JS = r"""() => {
     });
   }
   if (!window.__forgeChatScrollBound) {
-    // ★ 2026-12-08：对话区现在有自己的滚动条（见 ui/desktop_workspace.css 末尾那段）。
-    //   有滚动条就必须"新消息自动到底"，否则用户发完消息还得自己往下拨。
-    //   只在用户**本来就在底部附近**时自动滚 —— 他在往上翻历史时不要把镜头拽走。
-    //
-    //   ⚠️ 实测坑二：Gradio Chatbot 的滚动是**异步**的 —— 设完 scrollTop 立刻读
-    //   拿到的是旧值（实测 scrollTop=4000 后马上读是 0，0.5 秒后才是 3304）。
-    //   所以"是否已经在底部"的判断必须延后做，不能在设值之后同步读。
     window.__forgeChatScrollBound = true;
+    if (window.__forgeChatScrollTimer) { clearInterval(window.__forgeChatScrollTimer); window.__forgeChatScrollTimer = null; }
     const scrollerOf = () => {
       const box = document.getElementById('chatbox');
       if (!box) return null;
@@ -265,55 +287,12 @@ THEME_JS = r"""() => {
         && !['visible', 'hidden'].includes(getComputedStyle(e).overflowY));
       return hit || (canScroll(box) ? box : null);
     };
-    const stickToBottom = () => {
+    document.addEventListener('click', event => {
+      if (!event.target.closest('#chat_bottom_btn')) return;
+      event.preventDefault();
       const el = scrollerOf();
-      if (!el) return;
-      // 不在这里判"是否已在底部" —— 实测 Gradio 的滚动动画期间 scrollTop 是
-      // 逐渐逼近的中间值，任何位置判断都会误判成"用户在翻历史"从而不滚。
-      // 真正防打扰靠下面的用户手势标记（用户主动往上滚时暂停自动贴底 8 秒）。
-      if (window.__forgeChatUserScrolledAt &&
-          Date.now() - window.__forgeChatUserScrolledAt < 8000) return;
-      el.scrollTop = el.scrollHeight;
-    };
-    const watchChat = () => {
-      const box = document.getElementById('chatbox');
-      if (!box) { window.setTimeout(watchChat, 600); return; }
-      // 首屏和每条新消息之后各贴一次底；延后两帧，等 Gradio 把 DOM 和滚动位置定下来。
-      const later = () => {
-        if (window.requestAnimationFrame) {
-          window.requestAnimationFrame(() => window.requestAnimationFrame(stickToBottom));
-        } else {
-          window.setTimeout(stickToBottom, 50);
-        }
-      };
-      later();
-      try {
-        const mo = new MutationObserver(later);
-        mo.observe(box, {childList: true, subtree: true, characterData: true});
-      } catch (e) { /* 老浏览器没有 MutationObserver 就不自动滚，不影响使用 */ }
-      // 轮询兜底：Gradio 内部流式更新不一定触发 MutationObserver。
-      // 同时监听**用户手势**：他在往上翻历史时，暂停 8 秒自动贴底，别把镜头拽回去。
-      if (!window.__forgeChatScrollTimer) {
-        window.__forgeChatScrollTimer = window.setInterval(stickToBottom, 1200);
-      }
-      if (!window.__forgeChatUserScrollBound) {
-        window.__forgeChatUserScrollBound = true;
-        const mark = ev => {
-          // 只有"向上翻"才算用户接管；向下滚到尾部是我们要的效果
-          if (ev && ev.deltaY !== undefined && ev.deltaY > 0) return;
-          const el = scrollerOf();
-          if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 120) {
-            window.__forgeChatUserScrolledAt = Date.now();
-          }
-        };
-        const boxEl = document.getElementById('chatbox');
-        if (boxEl) {
-          boxEl.addEventListener('wheel', mark, {passive: true});
-          boxEl.addEventListener('touchmove', () => mark(null), {passive: true});
-        }
-      }
-    };
-    watchChat();
+      if (el) el.scrollTo({top: el.scrollHeight, behavior: 'smooth'});
+    });
   }
   if (!window.__forgeClockBound) {
     window.__forgeClockBound = true;
@@ -417,13 +396,24 @@ def on_calibrate(state: dict):
         import sys as _sys
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT)
+        env["PYTHONIOENCODING"] = "utf-8"
         proc = subprocess.run(
             [_sys.executable, "-u", str(ROOT / "tools" / "calibrate.py"), "--quick"],
-            cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=180)
-        lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if "tok/s" in ln]
-        msg = lines[-1] if lines else "校准完成（没拿到吞吐数字）"
+            cwd=str(ROOT), env=env, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=180)
+        # Only the current probe carries ✓. The summary may contain an old median.
+        import re
+        sample = re.search(r"✓[^\n]*?([\d.]+)\s*tok/s", proc.stdout or "")
+        if proc.returncode:
+            msg = f"校准失败（退出码 {proc.returncode}），请检查本地对话服务。"
+        elif not sample:
+            msg = "未测到吞吐量。请检查本地对话服务是否已启动并支持计时。"
+        else:
+            msg = f"本次对话速度 · {sample.group(1)} tok/s"
+    except subprocess.TimeoutExpired:
+        msg = "校准超时，请检查本地对话服务后重试。"
     except Exception as exc:
-        msg = f"校准失败：{type(exc).__name__}: {exc}"
+        msg = f"校准失败：{type(exc).__name__}"
     return build_sidebar(state or {}), msg
 
 
@@ -542,7 +532,7 @@ def _select_prepared_reference(state: dict, source: str) -> str:
 
 
 def on_reference_uploaded(file_obj, state: dict):
-    """用户上传一张参考图 → 直接作为本组的"已选图"，点「生成建模」就按它建模。
+    """用户上传一张参考图 → 直接作为本组的"已选图"，点「生成 3D」就按它建模。
 
     为什么需要这一步（用户 2026-09-23："我要熊大，但图像只是给了一个卡通小熊"）：
     熊大是 IP 角色，**任何纯文字生图模型都只能猜** ✗ —— 换多大的模型都一样。
@@ -671,7 +661,7 @@ def on_upload_and_edit(file_obj, prompt: str, state: dict):
 
 
 def on_edit_with_prompt(prompt: str, state: dict):
-    """上传图片 + 提示词 → 按提示词改图；不自动建模，用户再点「生成建模」。"""
+    """上传图片 + 提示词 → 按提示词改图；不自动建模，用户再点「生成 3D」。"""
     if state is None:
         state = {}
     src = state.get("ref_upload") or state.get("selected")
@@ -782,12 +772,41 @@ def on_btn_image_only(state: dict, progress=gr.Progress()):
     """只出图：完整走生图，但立刻取消出图后的自动建模。"""
     last = None
     for last in on_btn_generate(state, progress):
-        yield last
-    if last:
-        try:
+        if last[0] and last[0].get("auto_deadline"):
             ConversationManager(project=last[0]).cancel_autopilot(last[0], "只出图")
-        except Exception:
-            pass
+            yield last[0], *_update_ui(last[0])
+        else:
+            yield last
+
+
+def _generate_from_input(draft, state, image_only, progress):
+    """Direct generation uses the visible draft even before Enter is pressed."""
+    text = (draft or "").strip()
+    current = state or {}
+    if text:
+        from ui.handlers_buttons import _busy_note
+        busy = _busy_note("生成图片")
+        if busy:
+            yield gr.skip(), current, *_update_ui_with_note(current, busy)
+            return
+        from backend.conversation import _apply_refinement, _build_prompt
+        if current.get("base_prompt") or current.get("user_prompt"):
+            if text != _build_prompt(current):
+                _apply_refinement(current, text)
+        else:
+            current["base_prompt"] = current["user_prompt"] = text
+        ConversationManager(project=current)._append_conversation(current, "user", text)
+    handler = on_btn_image_only if image_only else on_btn_generate
+    for i, row in enumerate(handler(current, progress)):
+        yield ("" if text and i == 0 else gr.skip()), *row
+
+
+def on_generate_draft(draft: str, state: dict, progress=gr.Progress()):
+    yield from _generate_from_input(draft, state, False, progress)
+
+
+def on_image_only_draft(draft: str, state: dict, progress=gr.Progress()):
+    yield from _generate_from_input(draft, state, True, progress)
 
 
 def on_mode_change(mode: str, state: dict):
@@ -809,7 +828,12 @@ def on_mode_change(mode: str, state: dict):
 
 def on_agent_pro(command: str):
     from backend import agent_pro
-    data = agent_pro.run(command)
+    from backend import forgeform_ops
+    handlers = {"status": forgeform_ops.status, "doctor": forgeform_ops.doctor,
+                "update": forgeform_ops.update, "verify": forgeform_ops.verify}
+    data = handlers[command]() if command in handlers else {"error":"操作不可用"}
+    if data.get("summary"):
+        return data["summary"]
     body = json.dumps(data, ensure_ascii=False, indent=2)
     return f"```json\n{body[:6000]}\n```"
 
@@ -821,7 +845,7 @@ def on_agent_pro_download():
         return (f"本机已安装 Agent Pro {st.get('version') or ''}：`{st['path']}`\n\n"
                 f"如需重装/升级：[下载 2.0.9]({agent_pro.DOWNLOAD_URL})")
     return (f"[**下载 ZYKT Agent Pro 2.0.9**]({agent_pro.DOWNLOAD_URL})\n\n"
-            "安装后重启铸想；Agent 模式会自动检测。")
+            "此版为独立客户端，不包含 2.3.x 的铸想工具。")
 
 def on_btn_model(state: dict, progress=gr.Progress()):
     """薄封装 → ui/handlers_buttons.on_btn_model（2026-11-29 拆出）。"""
@@ -887,7 +911,7 @@ def on_switch_project(folder_name: str):
 
 def _history_choices(projects):
     """Show a useful title while retaining the folder as the stable value."""
-    return [(f'{(p.get("user_prompt") or "新对话")[:32]} · {p["folder"][:19]}', p["folder"])
+    return [(f'{(p.get("user_prompt") or "新对话")[:32]} · {p["folder"]}', p["folder"])
             for p in projects]
 
 
@@ -948,7 +972,7 @@ def _update_ui(state: dict, glb_override: str = None, ring: str = None):
     改这里务必同步 ui_outputs。"""
     phase = state.get("phase", "empty")
     conv_list = state.get("conversation", [])
-    chat = _chat_value(conv_list)
+    chat = _chat_value(conv_list) or [[None, conv.get_initial_message()]]
     btns = _buttons_for_phase(phase, state)
     # 欢迎页只在「还没有任何对话」时显示
     hero = gr.update(visible=False)
@@ -975,7 +999,7 @@ def _update_ui(state: dict, glb_override: str = None, ring: str = None):
         btns["refine"], btns["gen"], btns["edit"], btns["model"], btns["new"], btns["stl"], btns["adopt"],
         build_sidebar(state),
         refresh_history(state),
-        _rail_ring(state, ring),      # 第 12 个：流程轨 + 环形进度条
+        _rail_ring(dict(state, glb_path=viewer or '', stl_path=stl_path if stl_ok else ''), ring),      # 第 12 个：流程轨 + 环形进度条
         # 第 13 个：STL 文件卡片 —— 只显示**当前组**的 STL。
         # ★ 同上面 viewer：gr.File 不支持 gr.update，只能给路径或 None。
         #   没导出过就给 None（不会画空框）。
@@ -1018,7 +1042,8 @@ _heal_config()
 
 def build():
     initial = conv.current_project
-    initial.setdefault("mode", "出图")
+    # 顶部模式条已移除：Agent 内置，对话里直接走 Agent/工具链。
+    initial["mode"] = "Agent"
     initial_msg = conv.get_initial_message()
     projects = conv.list_projects()
     hist_choices = _history_choices(projects)
@@ -1103,7 +1128,7 @@ def build():
                 if not isinstance(obj, dict):
                     return
                 allowed = {'chatbox', 'chat_input', 'send_btn', 'history_dd', 'new_project_top',
-                           'btn_gen', 'btn_model', 'btn_stl', 'btn_edit', 'btn_refine', 'btn_new',
+                           'btn_gen', 'btn_work', 'btn_image_only', 'btn_model', 'btn_stl', 'btn_edit', 'btn_refine', 'btn_new',
                            'quality_radio', 'img_model_dd', 'model_3d_dd', 'glb_viewer', 'stl_file',
                            'asset_drawer', 'asset_gallery', 'asset_pick', 'setup_hint', 'hw_panel'}
                 ids = obj.get('elem_ids') if isinstance(obj.get('elem_ids'), list) else []
@@ -1212,7 +1237,7 @@ def build():
         btn_refine = C["btn_refine"]
         btn_gen = C["btn_gen"]
         btn_image_only = C["btn_image_only"]
-        mode_bar = C["mode_bar"]
+        gallery_panel = C["gallery_panel"]
         agent_mode_panel = C["agent_mode_panel"]
         agent_pro_out = C["agent_pro_out"]
         agent_pro_download = C["agent_pro_download"]
@@ -1256,7 +1281,7 @@ def build():
             """按 state 算候选图区的 (值, 可见性, 提示文案)。"""
             cands = [c for c in ((st or {}).get("candidates") or []) if c and Path(c).is_file()]
             if len(cands) <= 1:
-                return gr.update(visible=False), ""
+                return gr.update(visible=False, value=[]), ""
             sel = (st or {}).get("selected") or ""
             sel_no = ""
             for i, c in enumerate(cands):
@@ -1264,48 +1289,59 @@ def build():
                     sel_no = str(i + 1)
                     break
             if sel_no:
-                tip = f"✅ 已选第 **{sel_no}** 张 —— 可以点「生成建模」了。"
+                tip = f"已选第 **{sel_no}** 张。"
+                if st.get("stl_path") and Path(st["stl_path"]).is_file():
+                    tip += " 已导出 STL，可在下方预览模型或下载文件。"
+                elif st.get("glb_path") and Path(st["glb_path"]).is_file():
+                    tip += " 模型已生成，可在下方预览或导出 STL。"
+                else:
+                    tip += " 点击「生成 3D」开始建模。"
             else:
                 tip = (f"👆 共 **{len(cands)}** 张候选，**点一张选中它**，"
-                       "选中后才能「生成建模」。")
+                       "选中后才能「生成 3D」。")
             gal = [(c, f"图 {i+1}") for i, c in enumerate(cands)]
             return gr.update(value=gal, visible=True), tip
 
-        def on_candidate_count(n):
-            st = state.value if hasattr(state, "value") else {}
-            try:
-                n = max(1, min(9, int(n)))
-            except (TypeError, ValueError):
-                n = 1
-            if isinstance(st, dict):
-                st["preview_candidates"] = n
+        def on_candidate_count(n, current):
+            st = dict(current or {})
+            st["preview_candidates"] = conv._candidate_count({"preview_candidates": n})
+            if st.get("path"):
+                pm.save_project(st)
             return st
 
-        def on_pick_candidate(evt: gr.SelectData):
-            st = state.value if hasattr(state, "value") else {}
-            if not isinstance(st, dict):
-                return st, *_gallery_updates(st or {})
-            cands = [c for c in ((st or {}).get("candidates") or []) if c and Path(c).is_file()]
-            idx = getattr(evt, "index", 0)
-            if isinstance(idx, (tuple, list)):
-                idx = idx[0]
+        def on_pick_candidate(current, evt: gr.SelectData):
+            st = current or {}
+            shown = [c for c in st.get("candidates", []) if c and Path(c).is_file()]
+            index = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
+            if not isinstance(index, int) or not 0 <= index < len(shown):
+                return st, *_gallery_updates(st), *_update_ui_with_note(st, "候选图已变化，请重新选择。")
             try:
-                idx = int(idx)
-            except (TypeError, ValueError):
-                idx = 0
-            if not cands:
-                return st, *_gallery_updates(st)
-            idx = max(0, min(idx, len(cands) - 1))
-            # 走产品自己的选图逻辑（会落盘 selected.jpg、写 phase、发对话气泡）
-            try:
-                out = conv._do_select_image(st, idx)
-                st = out.get("project") or st
-            except Exception as exc:
-                print(f"[DSH] 选图失败: {exc!r}")
-                st["selected_idx"] = idx
-                st["selected"] = cands[idx]
-            pm.save_project(st)
-            return st, *_gallery_updates(st)
+                # Keep original indexes when a candidate file has disappeared.
+                selected = shown[index]
+                result = ConversationManager(project=st)._do_select_image(st, st["candidates"].index(selected))
+                st = result["project"]
+                pm.save_project(st)
+            except (OSError, ValueError) as exc:
+                return st, *_gallery_updates(st), *_update_ui_with_note(st, f"未能选择图片：{exc}")
+            return st, *_gallery_updates(st), *_update_ui(st)
+
+        def _restore_controls(st):
+            st = st or {}
+            return (conv._candidate_count(st), *_gallery_updates(st), arm_heartbeat(st),
+                    st.get("quality") or "高质量", st.get("image_model") or img_model_dd.value or None,
+                    st.get("model_3d") or model_3d_dd.value or None)
+
+        restore_outputs = [cand_count, cand_gallery, cand_hint, auto_timer, quality_radio, img_model_dd, model_3d_dd]
+        def _open_workspace(st):
+            # Gradio freezes initial state at build time. Reload a saved project on page refresh.
+            folder = (st or {}).get("folder")
+            if folder and (pm.PROJECTS_DIR / folder / "meta.json").is_file():
+                st = pm.load_project(folder)
+                st["mode"] = "Agent"
+            return st, *_update_ui(st), *_restore_controls(st)
+
+        C["app_root"].load(_open_workspace, inputs=[state], outputs=[state, *ui_outputs, *restore_outputs],
+                           show_progress="hidden", api_name=False)
 
         quality_radio.change(fn=on_quality_change, inputs=[quality_radio, state],
                          outputs=[state, sidebar], concurrency_id='ff_quality_change',
@@ -1383,7 +1419,7 @@ def build():
                                  concurrency_limit=1, api_name=False)
 
         btn_calib.click(fn=on_calibrate, inputs=[state],
-                        outputs=[sidebar, msg])
+                        outputs=[sidebar, C["calib_result"]], show_progress="minimal", trigger_mode="once")
 
         img_model_dd.change(fn=on_model_change, inputs=[img_model_dd, model_3d_dd, state],
                         outputs=[state, sidebar])
@@ -1391,7 +1427,8 @@ def build():
                        outputs=[state, sidebar])
 
         def _asset_refresh():
-            return asset_ui.sidebar_html(), gr.update(choices=asset_ui.choices())
+            from backend import gallery as _gallery
+            return asset_ui.sidebar_html(), gr.update(choices=asset_ui.choices()), _gallery.gallery_html()
 
         def _sync_model_choices(current):
             current = current or {}
@@ -1400,23 +1437,32 @@ def build():
 
         send.click(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
                     fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
-                    _asset_refresh, outputs=[asset_side, asset_pick]).then(
-                    _sync_model_choices, inputs=[state], outputs=[img_model_dd, model_3d_dd])
+                    _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel]).then(
+                    _sync_model_choices, inputs=[state], outputs=[img_model_dd, model_3d_dd]).then(
+            _gallery_updates, inputs=[state], outputs=[cand_gallery, cand_hint], show_progress="hidden")
+        btn_work = C["btn_work"]
+        btn_work.click(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
+            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
+            _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel]).then(
+            _sync_model_choices, inputs=[state], outputs=[img_model_dd, model_3d_dd]).then(
+            _gallery_updates, inputs=[state], outputs=[cand_gallery, cand_hint], show_progress="hidden")
         msg.submit(fn=on_submit, inputs=[msg, state], outputs=[msg, state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
-            _asset_refresh, outputs=[asset_side, asset_pick]).then(
-            _sync_model_choices, inputs=[state], outputs=[img_model_dd, model_3d_dd])
+            _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel]).then(
+            _sync_model_choices, inputs=[state], outputs=[img_model_dd, model_3d_dd]).then(
+            _gallery_updates, inputs=[state], outputs=[cand_gallery, cand_hint], show_progress="hidden")
 
         def _quick_action(text, current):
             if not cap_router.route(text, current or {}):
-                yield "", current, *_update_ui_with_note(current or {}, "请先生成或引用一个 3D 模型，再开始处理。")
+                yield gr.skip(), current, *_update_ui_with_note(current or {}, "请先生成或引用一个 3D 模型，再开始处理。")
                 return
-            yield from on_submit(text, current)
+            for row in on_submit(text, current):
+                yield gr.skip(), *row[1:]
 
         C["quick_run"].click(fn=_quick_action, inputs=[C["quick_action"], state],
                              outputs=[msg, state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
-            _asset_refresh, outputs=[asset_side, asset_pick])
+            _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
 
         # 上传参考图：直接进"已选图"状态（phase=selecting）→ 点生成建模就按它建模
         ref_up.upload(fn=on_reference_uploaded, inputs=[ref_up, state],
@@ -1424,7 +1470,7 @@ def build():
 
         # 上传图片 + 提示词 → 改图；不自动建模
         btn_edit_submit.click(fn=on_upload_and_edit, inputs=[ref_up, edit_prompt, state],
-                              outputs=[state] + ui_outputs).then(_asset_refresh, outputs=[asset_side, asset_pick])
+                              outputs=[state] + ui_outputs).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
 
         # 2026-09-25：去掉了「🌐 联网找」入口（界面精简）——
         # 想联网找就点 🖼 上传按钮旁边的"联网找"提示（todo）。
@@ -1436,7 +1482,7 @@ def build():
         # 「自动继续」心跳接线：outputs = state + 11 个 UI + timer（timer 让心跳能关自己）。
         # 布防方（on_submit / on_btn_generate）负责把它打开，所以那两个事件也要带 timer 输出。
         auto_timer.tick(fn=on_autopilot_tick, inputs=[state], outputs=[state] + ui_outputs + [auto_timer]).then(
-            _asset_refresh, outputs=[asset_side, asset_pick])
+            _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
 
         # 用户一开始打字就取消「自动继续」（"5 秒内没有输入修改需求"里的"输入"）
         # trigger_mode="always_last"：打字停下后才发一次（每次按键都发会让界面一直闪 ✗）
@@ -1446,9 +1492,6 @@ def build():
         btn_refine.click(fn=on_btn_refine, inputs=[state], outputs=[state] + ui_outputs)
         # generator 事件：outputs 需含 state + 所有 UI
 
-        mode_bar.change(fn=on_mode_change, inputs=[mode_bar, state],
-                        outputs=[state, agent_mode_panel],
-                        concurrency_id='ff_mode_change', concurrency_limit=1)
         for _cmd, _btn in (("status", C["agent_pro_status"]),
                            ("doctor", C["agent_pro_doctor"]),
                            ("update", C["agent_pro_update"]),
@@ -1457,32 +1500,37 @@ def build():
                        concurrency_limit=1)
         agent_pro_download.click(fn=on_agent_pro_download, outputs=[agent_pro_out])
 
-        btn_gen.click(fn=on_btn_generate, inputs=[state], outputs=[state] + ui_outputs).then(
+        btn_gen.click(fn=on_generate_draft, inputs=[msg, state], outputs=[msg, state] + ui_outputs,
+                       concurrency_id="ff_image_draft", concurrency_limit=1).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
-            _asset_refresh, outputs=[asset_side, asset_pick]).then(
+            _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel]).then(
             # 出图后刷新候选图选择区（2026-12-08：多图要让人挑）
             fn=_gallery_updates, inputs=[state], outputs=[cand_gallery, cand_hint])
 
         # 只出图：不布防自动建模，用户满意后再手动点「生成 3D」
-        btn_image_only.click(fn=on_btn_image_only, inputs=[state], outputs=[state] + ui_outputs).then(
-            _asset_refresh, outputs=[asset_side, asset_pick]).then(
+        btn_image_only.click(fn=on_image_only_draft, inputs=[msg, state], outputs=[msg, state] + ui_outputs,
+                       concurrency_id="ff_image_draft", concurrency_limit=1).then(
+            fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
+            _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel]).then(
             fn=_gallery_updates, inputs=[state], outputs=[cand_gallery, cand_hint])
 
         # 出图张数：改了就写进本组 state，下一次出图生效（不触发重新生成）
-        cand_count.change(fn=on_candidate_count, inputs=[cand_count], outputs=[state],
+        cand_count.input(fn=on_candidate_count, inputs=[cand_count, state], outputs=[state],
                           concurrency_id='ff_quality_change', concurrency_limit=1)
-        # 点缩略图 → 选中该张（选中后「生成建模」才放行）
-        cand_gallery.select(fn=on_pick_candidate, inputs=None,
-                            outputs=[state, cand_gallery, cand_hint])
+        # 点缩略图 → 选中该张（选中后「生成 3D」才放行）
+        cand_gallery.select(fn=on_pick_candidate, inputs=[state],
+                            outputs=[state, cand_gallery, cand_hint] + ui_outputs, trigger_mode="always_last")
         btn_edit.click(fn=on_btn_edit, inputs=[state], outputs=[state] + ui_outputs)
         btn_model.click(fn=on_btn_model, inputs=[state], outputs=[state] + ui_outputs).then(
             fn=arm_heartbeat, inputs=[state], outputs=[auto_timer]).then(
-            _asset_refresh, outputs=[asset_side, asset_pick])
+            _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
         btn_stl.click(fn=on_btn_export_stl, inputs=[state], outputs=[state] + ui_outputs).then(
-            _asset_refresh, outputs=[asset_side, asset_pick])
-        btn_new.click(fn=on_btn_new, inputs=[state], outputs=[state] + ui_outputs)
+            _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
+        btn_new.click(fn=on_btn_new, inputs=[state], outputs=[state] + ui_outputs).then(
+            _restore_controls, inputs=[state], outputs=restore_outputs)
         btn_new_top.click(fn=on_btn_new, inputs=[state], outputs=[state] + ui_outputs,
-                          concurrency_id='ff_quality_change', concurrency_limit=1)
+                          concurrency_id='ff_quality_change', concurrency_limit=1).then(
+            _restore_controls, inputs=[state], outputs=restore_outputs)
 
         # ── 产物库：刷新 / 打开 ─────────────────────────────
         def _asset_open(path):
@@ -1530,7 +1578,7 @@ def build():
                          inputs=[C["model_paths"], C["model_page"]],
                          outputs=[asset_pick, asset_preview, asset_model_preview, asset_msg])
 
-        asset_refresh.click(_asset_refresh, outputs=[asset_side, asset_pick],
+        asset_refresh.click(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel],
                             api_name="asset_refresh", concurrency_id='ff_quality_change', concurrency_limit=1).then(
                                 lambda page: _library_page(page, 0), inputs=[C["model_page"]], outputs=library_outputs,
                                 concurrency_id='ff_quality_change', concurrency_limit=1)
@@ -1613,7 +1661,7 @@ def build():
                         outputs=[state, asset_msg] + ui_outputs)
         asset_rev.click(_revise_asset, inputs=[asset_pick, asset_revision_prompt, state],
                         outputs=[state, asset_msg] + ui_outputs).then(
-                            _asset_refresh, outputs=[asset_side, asset_pick])
+                            _asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
 
         model_mgmt_dd.change(_mu.panel_html, inputs=[model_mgmt_dd], outputs=[model_mgmt_html])
         def _model_action(choice, action, confirmed=False):
@@ -1661,9 +1709,7 @@ def build():
         history_dd.input(fn=on_switch_project, inputs=[history_dd], outputs=[state],
                          concurrency_id='ff_quality_change', concurrency_limit=1).then(
             fn=_update_ui, inputs=[state], outputs=ui_outputs).then(
-            fn=lambda s: (s.get("quality") or "高质量", s.get("image_model") or img_model_dd.value or None,
-                          s.get("model_3d") or model_3d_dd.value or None),
-            inputs=[state], outputs=[quality_radio, img_model_dd, model_3d_dd])
+            _restore_controls, inputs=[state], outputs=restore_outputs)
 
 
     app, _C = build_layout(initial, hist_choices, _init_btns,

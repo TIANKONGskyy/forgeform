@@ -26,8 +26,9 @@ def test_submit_uses_current_session_not_shared_manager(tmp_path, monkeypatch):
 def test_generation_buttons_remain_visible_when_empty():
     from ui.pure import _buttons_for_phase
     updates = _buttons_for_phase('empty', {})
+    # 空态仍要能出图；没有参考图时不显示“生成 3D”，避免制造无输入的死按钮。
     assert updates['gen']['visible'] is True
-    assert updates['model']['visible'] is True
+    assert updates['model']['visible'] is False
 
 
 def test_interleaved_real_chat_handlers_preserve_project_context(tmp_path, monkeypatch):

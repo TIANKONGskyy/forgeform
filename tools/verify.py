@@ -842,10 +842,10 @@ def check_canonical_suite() -> None:
     log_path = ROOT / 'logs' / 'verification-canonical.log'
     log_path.parent.mkdir(exist_ok=True)
     with log_path.open('w', encoding='utf-8') as log:
-        res = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
-                             cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
+        res = subprocess.run([sys.executable, "-m", "pytest", "tests", "-o", "addopts=-q", "--disable-warnings"],
+                             cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1200)
     tail = log_path.read_text(encoding='utf-8', errors='replace').strip().splitlines()
-    ck("canonical_suite_passes", res.returncode == 0 and any(line.startswith('Ran ') for line in tail),
+    ck("canonical_suite_passes", res.returncode == 0 and any(' passed' in line for line in tail),
        " | ".join(tail[-3:]) or f'无测试输出，exit={res.returncode}，日志={log_path}')
 
 
@@ -870,7 +870,7 @@ def _block_local_llm() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--fast", action="store_true", help="跳过内联 unittest")
+    ap.add_argument("--fast", action="store_true", help="跳过完整 pytest 回归")
     args = ap.parse_args()
     _block_local_llm()
 

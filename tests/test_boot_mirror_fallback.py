@@ -17,8 +17,9 @@ def test_release_lookup_tries_mirrors_then_direct(monkeypatch):
     monkeypatch.setattr(ff_boot, '_req', request)
     assert ff_boot.resolve_tag() == 'v1'
     assert len(calls) == 3
-    # 2026-12-10：Gitee 是默认源；GitHub 只做兜底。
-    assert calls[0].startswith('https://gitee.com/')
+    # 站点清单是发布事实来源；Gitee/GitHub 只做兜底。
+    assert calls[0].startswith('https://zykt.space/')
+    assert calls[1].startswith('https://gitee.com/')
     assert any(c.startswith('https://api.github.com/') for c in calls)
 
 

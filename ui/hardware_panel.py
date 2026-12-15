@@ -85,7 +85,7 @@ def tick(stats: dict | None = None) -> str:
     return render(stats)
 
 
-def wire(components: dict, interval: float = 2.0):
+def wire(components: dict, interval: float = 6.0):
     """挂计时器：独立输出，不和对话/生成的输出元数纠缠。"""
     import gradio as gr
     panel = components.get("hw_panel")

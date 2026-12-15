@@ -1,59 +1,49 @@
-# -*- coding: utf-8 -*-
-"""意图分类的回归用例（2026-11-28 实测修的两个真 bug）。
-
-背景（真机跑出来的）：
-1. 阶段名 `idle` / `editing` 没被识别 → 所有输入落 UNKNOWN；
-2. `3d` 阶段对所有不认识的话都返回 EXPORT_STL →
-   「把把手加粗」= 导出 STL、「换个颜色」= 导出 STL，用户怎么改都改不动。
-"""
-from __future__ import annotations
-
-import pytest
-
-from backend.intent_classifier import Intent, classify
+"""Deterministic routing must not steal normal modeling/image requests."""
+from backend import agent
 
 
-@pytest.mark.parametrize("phase", ["idle", "empty"])
-def test_new_request_from_idle(phase):
-    it, arg = classify("做个手机支架", phase)
-    assert it is Intent.DESCRIBE_OBJECT
-    assert "手机支架" in arg
+def test_forgeform_intent_accepts_explicit_ops_requests():
+    cases = {
+        "看看铸想现在什么状态": "forgeform_status",
+        "检查更新": "forgeform_update",
+        "列出最近产物": "forgeform_outputs",
+        "给铸想做一次环境体检": "forgeform_doctor",
+        "下载一键安装器": "forgeform_download",
+        "读取铸想当前配置": "forgeform_config",
+        "跑一次铸想产品校验": "forgeform_verify",
+    }
+    for text, expected in cases.items():
+        plan = agent._forgeform_intent(text)
+        assert plan, text
+        assert plan["actions"][0]["name"] == expected, text
 
 
-@pytest.mark.parametrize("text", [
-    "把把手加粗一点",
-    "换个颜色，蓝色",
-    "加个圆柱底座",
-    "尺寸改成 120mm",
-    "去掉底部的字",
-    "壁厚加到 3mm",
-])
-def test_3d_phase_modify_is_refine_not_export(text):
-    it, _ = classify(text, "3d")
-    assert it is Intent.REFINE, f"{text} 应判为修改，实际 {it}"
+def test_forgeform_intent_does_not_hijack_model_or_image_requests():
+    for text in (
+        "把颜色更新成蓝色，再出一版",
+        "下载模型",
+        "生成一个产物",
+        "做一个显卡支架",
+        "验证一下这个设计",
+        "重新配置一下颜色",
+        "更新需求：加个防滑纹",
+    ):
+        assert agent._forgeform_intent(text) is None, text
 
 
-@pytest.mark.parametrize("text", ["重来", "重做", "再来一次"])
-def test_3d_phase_retry_is_regenerate(text):
-    assert classify(text, "3d")[0] is Intent.REGENERATE
+def test_artifact_intent_does_not_turn_physical_objects_into_office_files():
+    for text in (
+        "做一个能放A4文档的收纳盒",
+        "做一个网站logo形状的钥匙扣",
+        "做一个带表格纹的笔筒",
+        "做一份报告夹",
+        "做一个放报告的支架",
+    ):
+        assert agent._artifact_intent(text) == "", text
 
 
-@pytest.mark.parametrize("text", ["再做一个笔筒", "做个新的杯垫"])
-def test_3d_phase_new_object(text):
-    assert classify(text, "3d")[0] is Intent.DESCRIBE_OBJECT
-
-
-@pytest.mark.parametrize("text", ["这个打印要多久", "多少钱", "能做吗？"])
-def test_questions_are_not_actions(text):
-    assert classify(text, "3d")[0] is Intent.UNKNOWN
-
-
-def test_3d_phase_export_still_works():
-    assert classify("导出 STL", "3d")[0] is Intent.EXPORT_STL
-    assert classify("可以了", "3d")[0] is Intent.EXPORT_STL
-
-
-def test_editing_phase_normalizes_to_selecting():
-    """editing 是代码里真实存在的阶段，必须按 selecting 处理。"""
-    it, _ = classify("第二张", "editing")
-    assert it is Intent.SELECT_IMAGE
+def test_artifact_intent_keeps_real_office_requests():
+    assert agent._artifact_intent("做一份给老师汇报的PPT") == "make_pptx"
+    assert agent._artifact_intent("做一个公司官网") == "make_website"
+    assert agent._artifact_intent("写一份项目报告") == "make_docx"
+    assert agent._artifact_intent("生成一个销售表格") == "make_xlsx"

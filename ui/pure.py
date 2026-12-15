@@ -55,13 +55,14 @@ def _buttons_for_phase(phase: str, state: dict = None) -> dict:
     phase = _phase.buttons_visible_phase(phase)
 
     v = lambda b: gr.update(visible=b)
-    off = {"refine": v(False), "gen": v(True), "edit": v(False), "model": v(True),
+    off = {"refine": v(False), "gen": v(True), "edit": v(False), "model": v(False),
            "new": v(False), "stl": v(False), "adopt": v(False)}
     has_model = bool((state or {}).get("glb_path"))
     def with_stl(d):
         d = dict(d)
         d["gen"] = v(True)
-        d["model"] = v(True)
+        d["model"] = v(bool((state or {}).get("selected") or (state or {}).get("ref_upload")
+                            or (state or {}).get("candidates") or has_model))
         d["stl"] = v(has_model)
         d["adopt"] = v(bool((state or {}).get("ref_upload_pending")))
         return d
@@ -95,46 +96,6 @@ def _buttons_for_phase(phase: str, state: dict = None) -> dict:
         # 导出之后同样要能回退：改图/重新建模/新建，而不是只能干看着文件卡片。
         return with_stl({"refine": v(False), "gen": v(True), "edit": v(True),
                          "model": v(True), "new": v(True)})
-        # ★★ 2026-10-19 修「出图后按钮全消失」★★
-        #
-        # 现象（用户报的、我按官方启动入口复现）：
-        #   说需求 → 出图那一步 → 界面上「修改图片」「生成 3D」都不见了，
-        #   只剩「发送」。用户以为核心功能没了。
-        #
-        # 根因：`_do_generate_images` 一进来就把 phase 设成 "generating" 并落盘。
-        #   出图**失败/超时/服务重启**时，phase 永远停在 "generating"，
-        #   而这里**没有 generating 的分支** → 落到函数最后 return with_stl(off)
-        #   → 所有按钮隐藏 ✗（实测组 2026-10-19_131808：phase=generating、candidates=[]）
-        #
-        # 修法：generating 但**还没图** → 说明这一步没成，把"生成图片"还回来让用户重试；
-        #   已经有图（生成过程中的二次调用）→ 按 selecting 处理（能改图、能建模）。
-        if (state or {}).get("candidates"):
-            return with_stl({"refine": v(False), "gen": v(False), "edit": v(True),
-                             "model": v(True), "new": v(False)})
-        return with_stl({"refine": v(True), "gen": v(True), "edit": v(False),
-                         "model": v(False), "new": v(True)})
-    if phase == "3d":
-        # ★★ 2026-10-19 修「核心功能全消失」★★
-        #
-        # 现象（用户报的）：进铸想 → 说需求 → 界面**没有任何可点的按钮**，
-        #   像是核心功能全没了。
-        #
-        # 根因：phase 停在 "3d" 时这里 return with_stl(off) —— 把**所有**按钮藏起来。
-        #   而 "3d" 是"正在建模"的中间态：建模正常跑完会推到 stl，没问题；
-        #   但**建模失败/被打断/服务重启**时 phase 就永远卡在 "3d"，
-        #   glb_path 一直是 None → 界面永久无按钮，用户只能刷新或新建组 ✗
-        #   （实测组 2026-10-19_105832：phase=3d、glb=None、按钮全空）
-        #
-        # 修法：3d 阶段**只有真的还在建**才藏按钮；没有模型就当"选题"阶段处理，
-        #   让用户能重新点「生成 3D」重试，而不是卡死在那里。
-        if has_model:
-            return with_stl(off)
-        # 没有模型 → 说明这一步没成，给回可操作按钮（重试建模 / 改图 / 新建）
-        return with_stl({"refine": v(False), "gen": v(False), "edit": v(True),
-                         "model": v(True), "new": v(True)})
-    if phase == "stl":
-        return with_stl({"refine": v(False), "gen": v(False), "edit": v(False),
-                        "model": v(False), "new": v(True)})
     return with_stl(off)
 
 def ring_html(stage: str = "", elapsed: float = 0.0, done: bool = False, *, started_at: float | None = None, model_key: str = "") -> str:

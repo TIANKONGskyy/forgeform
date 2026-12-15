@@ -40,6 +40,13 @@ ACTION_NAMES: Final[tuple[str, ...]] = (
     "make_website",
     "rig_model",
     "paint_model",
+    "forgeform_status",
+    "forgeform_outputs",
+    "forgeform_doctor",
+    "forgeform_update",
+    "forgeform_verify",
+    "forgeform_config",
+    "forgeform_download",
 )
 
 PLAN_SCHEMA: Final[dict] = {

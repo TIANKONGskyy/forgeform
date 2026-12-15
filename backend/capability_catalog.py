@@ -44,6 +44,23 @@ CAPABILITIES = [
     {"id": "cloud", "label": "云端 API", "group": "Agent", "tool": "cloud",
      "input": {"base_url": "OpenAI 兼容", "model": "模型名"}, "output": "云端规划",
      "example": "把规划切到云端", "eta": "0.1–2 s"},
+    {"id": "ff_status", "label": "铸想状态", "group": "铸想运维", "tool": "forgeform_status",
+     "input": {}, "output": "版本/端口/模型/磁盘",
+     "example": "铸想现在什么状态", "eta": "0.2–1 s"},
+    {"id": "ff_outputs", "label": "读取产物", "group": "铸想运维", "tool": "forgeform_outputs",
+     "input": {"kind": "image/model/office/website"}, "output": "产物路径列表",
+     "example": "列一下最近的产物", "eta": "0.2–1 s"},
+    {"id": "ff_doctor", "label": "环境体检", "group": "铸想运维", "tool": "forgeform_doctor",
+     "input": {}, "output": "体检结果", "example": "体检一下环境", "eta": "5–60 s"},
+    {"id": "ff_update", "label": "检查更新", "group": "铸想运维", "tool": "forgeform_update",
+     "input": {"action": "check/update"}, "output": "更新状态",
+     "example": "检查有没有新版本", "eta": "2–20 s"},
+    {"id": "ff_verify", "label": "产品校验", "group": "铸想运维", "tool": "forgeform_verify",
+     "input": {"fast": "true"}, "output": "通过/总数",
+     "example": "跑一次产品校验", "eta": "30–120 s"},
+    {"id": "ff_download", "label": "下载安装器", "group": "铸想运维", "tool": "forgeform_download",
+     "input": {"what": "setup"}, "output": "bat 路径",
+     "example": "下载一键安装器", "eta": "1–10 s"},
 ]
 
 

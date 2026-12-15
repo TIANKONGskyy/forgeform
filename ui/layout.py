@@ -25,7 +25,19 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                  theme, js: str, wire=None):
     """摆好所有组件，返回 (blocks, {名字: 组件})。"""
 
-    with gr.Blocks(title="铸想 ForgeForm", css=css,
+    # Babylon in Gradio 5 picks WebGPU by property presence, even on systems
+    # where Chromium exposes the API but has no adapter. Limit fallback to this page.
+    viewer_head = """<script>
+    (async () => {
+      if (!navigator.gpu || !("chrome" in window)) return;
+      try { if (await navigator.gpu.requestAdapter()) return; } catch (_) {}
+      const proto = Object.getPrototypeOf(navigator);
+      if (Object.getOwnPropertyDescriptor(proto, "gpu")?.configurable) {
+        Reflect.deleteProperty(proto, "gpu");
+      }
+    })();
+    </script>"""
+    with gr.Blocks(title="铸想 ForgeForm", css=css, head=viewer_head,
                    theme=theme, js=js) as app:
         state = gr.State(initial)
         # Only DOM observations enter this channel; no Agent credential is sent to the page.
@@ -33,13 +45,14 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
         agent_ui_events = gr.HTML("", elem_id="ff_ui_events")
         agent_ui_command = gr.HTML("", elem_id="ff_ui_command")
         agent_ui_cursor = gr.State(0)
-        agent_ui_timer = gr.Timer(value=2, active=True)
+        agent_ui_timer = gr.Timer(value=2, active=False)
 
         # ── 顶部导航条 ──────────────────────────────────
         with gr.Row(elem_classes="navbar"):
             gr.HTML(
                 '<div class="nav-logo"><span class="nav-mark">铸</span><span>创作空间<small>FORGEFORM WORKSPACE</small></span></div>'
             )
+            gr.HTML('<button type="button" id="ff_theme">日间</button>', elem_id="ff_theme_wrap")
             history_dd = gr.Dropdown(
                 choices=hist_choices,
                 value=initial.get("folder", ""),
@@ -52,31 +65,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
             btn_new_top = gr.Button("新建作品", variant="secondary", scale=1, min_width=96, elem_id="new_project_top")
             history_delete = gr.Button("删除对话", variant="secondary", scale=0, min_width=84, elem_id="history_delete")
 
-        mode_bar = gr.Radio(
-            choices=["对话", "出图", "建模", "Agent"],
-            value=initial.get("mode") or "出图",
-            label="工作模式",
-            show_label=False,
-            container=False,
-            elem_id="workspace_mode",
-        )
-
-        with gr.Group(visible=False, elem_id="agent_mode_panel") as agent_mode_panel:
-            gr.Markdown("**Agent 工具** · 通过 ZYKT Agent Pro 的稳定入口检查铸想；"
-                        "安装/更新不会在这里自动执行。")
-            try:
-                from backend import capability_catalog as _catalog
-                agent_capabilities = gr.HTML(_catalog.html_cards(), elem_id="agent_capabilities")
-            except Exception:
-                agent_capabilities = gr.HTML("", visible=False)
-            with gr.Row():
-                agent_pro_status = gr.Button("状态", size="sm", variant="secondary")
-                agent_pro_doctor = gr.Button("体检", size="sm", variant="secondary")
-                agent_pro_update = gr.Button("检查更新", size="sm", variant="secondary")
-                agent_pro_verify = gr.Button("验证", size="sm", variant="secondary")
-                agent_pro_download = gr.Button("下载 Agent Pro", size="sm", variant="primary")
-            agent_pro_out = gr.Markdown("等待开始")
-
         with gr.Group(visible=False, elem_id="delete_conversation_confirm") as delete_conversation_panel:
             gr.Markdown("确定删除这段对话吗？对话记录将被清除，生成的图片和模型会保留。")
             with gr.Row():
@@ -84,13 +72,18 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 delete_conversation_no = gr.Button("取消", variant="secondary", size="sm")
 
         gr.HTML('<nav class="workspace-jumps" aria-label="创作区快捷导航">'
-                '<a href="#chatbox">对话</a><a href="#asset_pick">产物库</a>'
-                '<a href="#workspace_details">项目与模型</a></nav>')
+                '<a href="#chatbox">对话</a><a href="#gallery_panel">产物</a>'
+                '<a href="#workspace_details">项目设置</a><a href="?__view=assets" target="_blank" rel="noopener">作品库 ↗</a></nav>')
 
         # 实时硬件读数条：跑图/建模时能看见 GPU 利用率、显存、温度、功率、核心频率。
         # 独立 Timer 刷新，不参与对话那 11 个输出。
         from ui import hardware_panel as _hw
-        hw_panel = gr.HTML(_hw.render(None), elem_id="hw_panel")
+        try:
+            from backend import monitor as _monitor
+            _hw_init = _hw.render(_monitor.get_stats())
+        except Exception:
+            _hw_init = _hw.render(None)
+        hw_panel = gr.HTML(_hw_init, elem_id="hw_panel")
 
         # ── 主体：左侧对话区（宽）+ 右侧侧边栏（窄）────
         with gr.Row(elem_classes="main-wrap"):
@@ -125,7 +118,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     with gr.Row(elem_classes="asset-actions"):
                         asset_refresh = gr.Button("刷新", size="sm", elem_id="asset_refresh")
                         asset_open = gr.Button("打开选中", size="sm", variant="secondary",
-                                               visible=False, elem_id="asset_open")
+                                               visible=True, elem_id="asset_open")
                     asset_preview = gr.Image(label="图片预览", visible=False, interactive=False,
                                              elem_id="asset_preview")
                     asset_model_preview = gr.Model3D(label="模型预览", visible=False, height=240,
@@ -162,13 +155,13 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 # 用户一眼看到"我在第几步 / 下一步该点什么"。
                 try:
                     from ui import workflow_rail as _rail
-                    _rail_init = _rail.render(initial)
+                    _rail_init = _rail.render(dict(initial, glb_path=init_glb if init_glb_ok else "", stl_path=init_stl if init_stl_ok else ""))
                 except Exception:
                     _rail_init = ring_html("")
                 progress = gr.HTML(_rail_init, elem_id="progress_ring")
 
                 hero = gr.HTML("", visible=False, elem_classes="hero-block")
-                gr.HTML('<div class="conversation-heading"><div><span class="live-dot"></span><strong>创作对话</strong></div></div>')
+                gr.HTML('<div class="conversation-heading"><div><span class="live-dot"></span><strong>创作对话</strong></div><button id="chat_bottom_btn" type="button">↓ 回到底部</button></div>')
                 chatbot = gr.Chatbot(
                     label="",
                     # 显式声明元组格式：不写的话 Gradio 每启动一次就警告一遍
@@ -180,7 +173,10 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     show_label=False,
                     elem_id="chatbox",
                     height=420,
+                    # 对话不自动贴底；用聊天区下方的“回到底部”按钮。
+                    autoscroll=False,
                 )
+
 
                 # Keep message entry directly beside the conversation, even with a 3D preview.
                 with gr.Row(elem_classes="input-row input-row-chat"):
@@ -194,13 +190,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 #   放在输入行下面、动作条上面 —— 它修饰的是"生成图片"这个动作。
                 #   多张 = 让他从几张里挑，而不是一张定生死（6 GB 档 SD1.5 只有
                 #   约 2/3 的图能过白底闸，单张的成功率就是这么低）。
-                with gr.Row(elem_classes="candidate-count-row"):
-                    cand_count = gr.Slider(
-                        minimum=1, maximum=9, step=1,
-                        value=int((initial.get("preview_candidates") or 1)),
-                        label="生成图片张数",
-                        info="1–9 张；出图后点一张选中的再建模",
-                        elem_id="cand_count")
                 # 动作按钮行（对话里紧跟的交互按键，初始按阶段显示）
                 with gr.Row(elem_classes="action-bar"):
                     btn_gen = gr.Button("生成图片", variant="primary", visible=init_btns["gen"]["visible"], elem_id="btn_gen")
@@ -208,6 +197,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                                visible=init_btns["gen"]["visible"], elem_id="btn_image_only")
                     btn_model = gr.Button("生成 3D", variant="secondary", scale=0, min_width=104,
                                           visible=init_btns["model"]["visible"], elem_id="btn_model")
+                    btn_work = gr.Button("开始工作", variant="secondary", elem_id="btn_work")
                     btn_refine = gr.Button("补充要求", variant="secondary", visible=init_btns["refine"]["visible"], elem_id="btn_refine")
                     btn_edit = gr.Button("按描述改图", variant="secondary", visible=init_btns["edit"]["visible"], elem_id="btn_edit")
                     btn_new = gr.Button("新建作品", variant="secondary", visible=init_btns["new"]["visible"], elem_id="btn_new")
@@ -231,6 +221,19 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 )
                 cand_hint = gr.Markdown("", elem_id="cand_hint")
 
+                # 「自动继续」心跳：**默认不跳**（active=False）。
+                # 2026-09-23 踩坑：一开始写成常驻 active=True + 1 秒一跳，结果 Gradio 每秒
+                # 都在这个事件上显示"处理中"加载指示，用户在页面上看到的就是**一直在弹** ✗。
+                # 现在只有"图片就绪、布防生效"那几秒里才由布防方打开，跳完立刻自己关掉。
+                # 延时一次性心跳：value = 配置里的等待秒数（布防后跳一次就自关）。
+                # 绝不能用常驻 1 秒一跳 —— Gradio 会为每个事件显示"处理中"，界面看着一直在弹 ✗
+                auto_timer = gr.Timer(value=float(conv.autopilot_cfg()["delay_sec"]), active=False)
+
+            # 侧边栏（窄）
+            with gr.Column(elem_classes="side-col", elem_id="workspace_details"):
+                gr.HTML('<div class="side-panel-title">项目与设置</div>')
+                sidebar = gr.HTML(build_sidebar(initial), elem_id="sidebar")
+
                 with gr.Accordion("一键处理当前模型", open=False, elem_classes="workspace-menu"):
                     with gr.Row():
                         quick_action = gr.Dropdown(
@@ -239,7 +242,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                      ("精修模型", "精修当前模型"),
                                      ("走路动作", "让当前模型做走路动画")],
                             value="给当前模型绑定骨骼", label="选择操作", scale=3)
-                        quick_run = gr.Button("开始", variant="primary", scale=1)
+                        quick_run = gr.Button("开始", variant="primary", scale=1, elem_id="quick_run")
                     gr.Markdown("也可以直接在对话中说出要求。动画目前支持人形模板和预设动作。")
 
                 with gr.Accordion("参考图修改", open=False, elem_classes="reference-panel"):
@@ -253,26 +256,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         # 2026-11-29：动作条里已有「修改图片」，这里不再重复
                         btn_edit_submit = gr.Button("按描述改图", variant="secondary",
                                                     scale=0, min_width=96, elem_id="btn_edit_submit")
-
-                # 3D 查看器（旧版同款 gr.Model3D，v3 改版漏移植）：
-                # 建模完成后在这里展示 GLB，可拖动旋转/缩放
-                # ★★ 2026-12-08 修（P0）：**Model3D / File 不能吃 gr.update()** ★★
-                #   gradio 5.50 的这两个组件没有实现 gr.update 分支 —— postprocess 直接
-                #   `FileData(path=str(value))`，收到 dict 就抛
-                #     TypeError: expected str, bytes or os.PathLike object, not dict
-                #   而 _update_ui() 恒返回 gr.update(visible=...)，于是**每一个**走
-                #   `outputs=[state] + ui_outputs` 的入口（发送/生成图/生成3D/换模型/导STL/新建/上传参考图）
-                #   在**序列化阶段**就整包失败 —— 服务端看不到异常，前端只表现为"点了没反应"。
-                #   实测：客户端收到 8/16 个值后中断（Model3D 是第 4 个、File 是第 15 个输出）。
-                #
-                #   修法：这两个组件用普通属性，让 postprocess 自己处理 None
-                #   （显隐交给 CSS/查看器自身的空态）。**不要**为了"隐藏"再换回 gr.update。
-                viewer = gr.Model3D(
-                    label="3D 模型（拖动旋转 · 滚轮缩放）",
-                    value=init_glb if init_glb_ok else None,
-                    height=320,
-                    elem_id="glb_viewer",
-                )
 
                 # ★ 2026-11-15：精度档一键选择。
                 #   原来只能靠对话里说"高质量"来改，用户根本不知道有这个开关。
@@ -290,6 +273,13 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                             elem_id="quality_radio",
                         )
 
+                    with gr.Row(elem_classes="candidate-count-row"):
+                        cand_count = gr.Slider(
+                            minimum=1, maximum=9, step=1,
+                            value=int((initial.get("preview_candidates") or 1)),
+                            label="生成图片张数",
+                            info="1–9 张；出图后点一张选中的再建模",
+                            elem_id="cand_count")
                     # ★ 2026-11-15：模型切换。config 里有 5 个出图 + 5 个建模模型，
                     #   但之前只能改 config.json —— 界面上完全没有入口。
                     #   现在两个下拉直接从 config 拿候选，选了就写进 state，
@@ -324,6 +314,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         btn_calib = gr.Button("校准本机耗时", variant="secondary",
                                               size="sm", elem_id="btn_calib")
 
+                    calib_result = gr.Markdown("", elem_id="calib_result")
                     with gr.Row(elem_classes="model-bar"):
                         img_model_dd = gr.Dropdown(
                             choices=_img_choices, value=initial.get("image_model") or _img_def or None,
@@ -336,26 +327,6 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                             choices=_3d_choices, value=_selected_3d,
                             label="建模模型", show_label=True, container=True,
                             elem_id="model_3d_dd", scale=1)
-
-                # 导出 STL 后在这里给一个可点下载/可拖进切片软件的文件卡片
-                # 默认 hidden：gr.File 即使 value=None 也会画一个空框，用户会觉得"一直在那里" ✗
-                # 只有当前组真有 STL 时才显示（值由 _update_ui 按 state["stl_path"] 决定）
-                # 同 viewer：gr.File 也不支持 gr.update（见上面 Model3D 的说明）。
-                # 给 None 时尺寸为 0、不占位，等于"没导出之前不显示"。
-                stl_file = gr.File(label="STL 文件（下载 / 拖进 Bambu）", value=init_stl if init_stl_ok else None,
-                                   elem_id="stl_file")
-
-                # 「自动继续」心跳：**默认不跳**（active=False）。
-                # 2026-09-23 踩坑：一开始写成常驻 active=True + 1 秒一跳，结果 Gradio 每秒
-                # 都在这个事件上显示"处理中"加载指示，用户在页面上看到的就是**一直在弹** ✗。
-                # 现在只有"图片就绪、布防生效"那几秒里才由布防方打开，跳完立刻自己关掉。
-                # 延时一次性心跳：value = 配置里的等待秒数（布防后跳一次就自关）。
-                # 绝不能用常驻 1 秒一跳 —— Gradio 会为每个事件显示"处理中"，界面看着一直在弹 ✗
-                auto_timer = gr.Timer(value=float(conv.autopilot_cfg()["delay_sec"]), active=False)
-
-            # 侧边栏（窄）
-            with gr.Accordion("项目详情与模型", open=False, elem_classes="side-col", elem_id="workspace_details"):
-                sidebar = gr.HTML(build_sidebar(initial), elem_id="sidebar")
 
                 # ── 模型管理（2026-11-28）：单独下载 / 切换默认 / 删除 ──
                 with gr.Accordion("模型管理", open=False, elem_classes="model-mgmt"):
@@ -373,6 +344,36 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     gr.Markdown("下载会安装所选类型的模型套件，可能包含多个模型。")
                     model_mgmt_msg = gr.Markdown("", elem_id="model_mgmt_msg")
 
+        with gr.Accordion("当前模型 / STL", open=True, elem_id="current_artifacts"):
+                # 3D 查看器（旧版同款 gr.Model3D，v3 改版漏移植）：
+                # 建模完成后在这里展示 GLB，可拖动旋转/缩放
+                # ★★ 2026-12-08 修（P0）：**Model3D / File 不能吃 gr.update()** ★★
+                #   gradio 5.50 的这两个组件没有实现 gr.update 分支 —— postprocess 直接
+                #   `FileData(path=str(value))`，收到 dict 就抛
+                #     TypeError: expected str, bytes or os.PathLike object, not dict
+                #   而 _update_ui() 恒返回 gr.update(visible=...)，于是**每一个**走
+                #   `outputs=[state] + ui_outputs` 的入口（发送/生成图/生成3D/换模型/导STL/新建/上传参考图）
+                #   在**序列化阶段**就整包失败 —— 服务端看不到异常，前端只表现为"点了没反应"。
+                #   实测：客户端收到 8/16 个值后中断（Model3D 是第 4 个、File 是第 15 个输出）。
+                #
+                #   修法：这两个组件用普通属性，让 postprocess 自己处理 None
+                #   （显隐交给 CSS/查看器自身的空态）。**不要**为了"隐藏"再换回 gr.update。
+                viewer = gr.Model3D(
+                    label="3D 模型（拖动旋转 · 滚轮缩放）",
+                    value=init_glb if init_glb_ok else None,
+                    height=320,
+                    elem_id="glb_viewer",
+                )
+
+                # 导出 STL 后在这里给一个可点下载/可拖进切片软件的文件卡片
+                # 默认 hidden：gr.File 即使 value=None 也会画一个空框，用户会觉得"一直在那里" ✗
+                # 只有当前组真有 STL 时才显示（值由 _update_ui 按 state["stl_path"] 决定）
+                # 同 viewer：gr.File 也不支持 gr.update（见上面 Model3D 的说明）。
+                # 给 None 时尺寸为 0、不占位，等于"没导出之前不显示"。
+                stl_file = gr.File(label="STL 文件（下载 / 拖进 Bambu）", value=init_stl if init_stl_ok else None,
+                                   elem_id="stl_file")
+
+
         # ★ 2026-11-27：五项能力工作台挪到主区下方 —— 放在对话上方会让
         #   首屏变成"三个折叠面板 + 对话框"，而且和产物库重复（产物都进左列了）。
         from backend.capability_ui import render as render_capabilities
@@ -380,12 +381,29 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
             render_capabilities()
 
 
+        with gr.Accordion("本地工具与诊断", open=False, elem_id="agent_mode_panel") as agent_mode_panel:
+            gr.Markdown("**铸想本地工具** · 查看环境、版本与可用能力。"
+                        "安装/更新不会在这里自动执行。")
+            try:
+                from backend import capability_catalog as _catalog
+                agent_capabilities = gr.HTML(_catalog.html_cards(), elem_id="agent_capabilities")
+            except Exception:
+                agent_capabilities = gr.HTML("", visible=False)
+            with gr.Row():
+                agent_pro_status = gr.Button("状态", size="sm", variant="secondary")
+                agent_pro_doctor = gr.Button("体检", size="sm", variant="secondary")
+                agent_pro_update = gr.Button("检查更新", size="sm", variant="secondary")
+                agent_pro_verify = gr.Button("验证", size="sm", variant="secondary")
+                agent_pro_download = gr.Button("下载 Agent Pro", size="sm", variant="primary")
+            agent_pro_out = gr.Markdown("等待开始")
+
         # 2026-12-06：原生作品库（直接读 projects/）
         gallery_panel = gr.HTML(gallery.gallery_html(), elem_id='gallery_panel')
         components = {
             name: val for name, val in locals().items()
             if not name.startswith("_") and name not in ("app", "components")
         }
+        components["app_root"] = app
         _hw.wire(components)
         if callable(wire):
             wire(components)   # 必须在 with 块内绑定事件

@@ -171,17 +171,22 @@ class UpdateRegressionTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('powershell') or shutil.which('pwsh'), 'PowerShell required')
     def test_updater_resolves_actual_release_asset(self):
-        # Execute the real resolver with a mocked GitHub API; stop before any download.
+        # Execute the real resolver with a mocked site manifest; stop before any download.
+        # The updater must not use GitHub latest (stale v4.6.22) as its default.
         prefix = (ROOT/'update.ps1').read_text(encoding='utf-8').split('$tmp = Join-Path')[0]
         prefix = prefix.replace('$root = Split-Path -Parent $MyInvocation.MyCommand.Path', "$root = (Get-Location).Path")
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp)/'check.ps1'
             prelude = """function Invoke-RestMethod {
-              return @{tag_name='v9.8.7'; assets=@(@{name='forgeform-v9.8.7.zip'; browser_download_url='https://github.com/TIANKONGskyy/forgeform/releases/download/v9.8.7/forgeform-v9.8.7.zip';size=42})}
+              return [pscustomobject]@{
+                tag='v9.8.7'; released='2026-12-15';
+                assets=[pscustomobject]@{ 'forgeform-v9.8.7.zip'=[pscustomobject]@{ bytes=42; sha256='ab'*32; url='/downloads/forgeform-v9.8.7.zip' } };
+                mirrors=[pscustomobject]@{ gitee='https://gitee.com/zyktspace/forgeform/releases/download/v9.8.7/forgeform-v9.8.7.zip' }
+              }
             }
             """
             # param must remain first in the script.
             prefix = prefix.replace("$ErrorActionPreference = 'Stop'", prelude + "$ErrorActionPreference = 'Stop'")
-            script.write_text(prefix + "\nif ($zipName -ne 'forgeform-v9.8.7.zip' -or $sources[0] -ne $asset.browser_download_url) { throw 'wrong asset' }", encoding='utf-8-sig')
+            script.write_text(prefix + "\nif ($tag -ne 'v9.8.7' -or $zipName -ne 'forgeform-v9.8.7.zip' -or $sources.Count -ne 2 -or $sources[0] -ne 'https://zykt.space/downloads/forgeform-v9.8.7.zip' -or $sources[1] -notmatch 'gitee.com/zyktspace/forgeform' -or $asset.size -ne 42) { throw 'wrong asset' }", encoding='utf-8-sig')
             result = subprocess.run([shutil.which('powershell') or shutil.which('pwsh'), '-NoProfile', '-NonInteractive', '-File', str(script)], capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))

@@ -5,7 +5,7 @@ Agent（本机或 ZYKT Agent Pro）通过同一个入口驱动铸想的**安装 
 
   doctor    环境体检（tools/doctor.py --json + capability_doctor）
   setup     一键装齐（默认只出计划；--confirm 才真装）
-  update    检查更新（默认只检查；--auto --confirm 才更新）
+  update    只读查看当前版本，更新必须在 Studio 手动确认
   repair    自愈（backend.repair）
   verify    产品守卫（tools/verify.py --fast）
   launch    启动创作空间并等端口
@@ -104,6 +104,9 @@ def _port_open(port: int, timeout: float = 1.5) -> bool:
 
 def _version() -> str:
     try:
+        version = ROOT / "VERSION"
+        if version.is_file():
+            return version.read_text(encoding="utf-8-sig").strip()
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")
         m = re.search(r"##\s+v(\d+\.\d+\.\d+)", text)
         return m.group(1) if m else ""
@@ -144,15 +147,11 @@ def setup(dry_run: bool = True, plan: str = "", llm: str = "", verify: bool = Fa
 
 
 def update(check_only: bool = True, auto: bool = False, confirm: bool = False) -> dict:
-    if auto and not confirm:
-        return {"ok": False, "error": "自动更新需要 confirm=true"}
-    if check_only or not auto:
-        res = run(["tools/bootstrap.py", "--check-only"], timeout=120)
-        res.update(_payload(res["stdout"]) or {})
-        return res
-    res = run(["tools/bootstrap.py", "--auto-update"], timeout=1800)
-    res["updated"] = res["ok"]
-    return res
+    """Never run the bootstrapper on behalf of a model, including for a check."""
+    if auto or check_only is not True:
+        return {"ok": False, "error": "请在 Studio 的版本与更新页面手动确认更新"}
+    return {"ok": True, "read_only": True, "update": {"current": _version()},
+            "summary": f"当前版本 {_version()}。请在 Studio 的版本与更新页面联网检查。"}
 
 
 def repair() -> dict:
@@ -176,8 +175,10 @@ def verify(fast: bool = True) -> dict:
 
 
 def launch(wait: bool = True) -> dict:
-    if _port_open(7860):
+    if _service(7860) == "app":
         return {"ok": True, "already": True, "url": "http://127.0.0.1:7860/"}
+    if _port_open(7860):
+        return {"ok": False, "error": "端口 7860 已由其他服务占用"}
     bat = ROOT / "启动铸想.bat"
     if not bat.is_file():
         return {"ok": False, "error": "缺少 启动铸想.bat"}
@@ -191,7 +192,7 @@ def launch(wait: bool = True) -> dict:
         return {"ok": True, "started": True, "url": "http://127.0.0.1:7860/"}
     deadline = time.time() + 120
     while time.time() < deadline:
-        if _port_open(7860):
+        if _service(7860) == "app":
             return {"ok": True, "started": True, "url": "http://127.0.0.1:7860/",
                     "seconds": round(120 - (deadline - time.time()), 1)}
         time.sleep(2)
@@ -203,13 +204,30 @@ def _config_path() -> Path:
     return ROOT / "config.json"
 
 
+_SENSITIVE = re.compile(r"key|token|secret|password|passwd|header|authorization|credential|cookie|signature", re.I)
+
+
 def _redact(key: str, value):
-    if re.search(r"(key|token|secret|password)", key or "", re.I):
+    if _SENSITIVE.search(str(key)):
         return "***"
+    if isinstance(value, dict):
+        return {k: _redact(k, v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact("", item) for item in value]
+    if isinstance(value, str):
+        value = re.sub(r"(?i)(https?://)[^/\s@]+@", r"\1***@", value)
+        value = re.sub(r"(?i)([?&][^\s?&=#]*(?:key|token|secret|password|auth|signature|sig)[^?&=#]*=)[^&#\s]*", r"\1***", value)
+        value = re.sub(r"(?i)\b(Bearer\s+)[^\s,;]+", r"\1***", value)
     return value
 
 
+def _valid_key(key):
+    return isinstance(key, str) and len(key) <= 256 and all(re.fullmatch(r"[\w-]+", part) for part in key.split("."))
+
+
 def config_get(key: str = "") -> dict:
+    if key != "" and not _valid_key(key):
+        return {"ok": False, "error": "配置路径格式无效"}
     try:
         data = json.loads(_config_path().read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -226,9 +244,9 @@ def config_get(key: str = "") -> dict:
 
 
 def config_set(key: str, value: str) -> dict:
-    if not key or "." not in key:
+    if not _valid_key(key) or "." not in key or not isinstance(value, str):
         return {"ok": False, "error": "key 必须是 a.b 形式"}
-    if re.search(r"(key|token|secret|password)", key, re.I):
+    if _SENSITIVE.search(key) or _redact("", value) != value:
         return {"ok": False, "error": "拒绝通过 Agent 写密钥字段"}
     path = _config_path()
     try:
@@ -239,6 +257,8 @@ def config_set(key: str, value: str) -> dict:
         parsed = json.loads(value)
     except ValueError:
         parsed = value
+    if isinstance(parsed, (dict, list)):
+        return {"ok": False, "error": "只允许单个配置值"}
     cur = data
     parts = key.split(".")
     for part in parts[:-1]:
@@ -246,6 +266,8 @@ def config_set(key: str, value: str) -> dict:
         if not isinstance(cur, dict):
             return {"ok": False, "error": "路径不是对象: " + part}
     old = cur.get(parts[-1], "<unset>")
+    if isinstance(old, (dict, list)):
+        return {"ok": False, "error": "不允许覆盖整个配置分组"}
     cur[parts[-1]] = parsed
     backup = path.with_name("config.json.bak-agent-" + time.strftime("%Y%m%d-%H%M%S"))
     try:
@@ -257,9 +279,51 @@ def config_set(key: str, value: str) -> dict:
             "backup": str(backup)}
 
 
+def _probe(port, path):
+    # Loopback probes must not consult a configured HTTP proxy or follow redirects.
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.8)
+    try:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        if response.status != 200:
+            return {}
+        obj = json.loads(response.read(32768))
+        return obj if isinstance(obj, dict) else {}
+    except (OSError, ValueError, http.client.HTTPException, RecursionError):
+        return {}
+    finally:
+        conn.close()
+
+
+def _service(port):
+    if not _port_open(port, timeout=0.25):
+        return "free"
+    if port == 8188:
+        data = _probe(port, "/queue")
+        return "comfyui" if {"queue_running", "queue_pending"} <= data.keys() else "other"
+    if port == 8090:
+        data = _probe(port, "/health")
+        return "xingshu" if data.get("engine") == "llama.cpp" and "loaded" in data else "other"
+    ident = _probe(port, "/__forgeform_id")
+    if ident.get("kind") in ("app", "studio", "agent") and ident.get("root"):
+        return ident["kind"] if os.path.normcase(os.path.normpath(str(ident["root"]))) == os.path.normcase(str(ROOT)) else "other-install/" + ident["kind"]
+    if _probe(port, "/api/ping").get("app") == "forgeform-studio":
+        return "studio"
+    if _probe(port, "/agent/health").get("service") == "forgeform-agent":
+        return "agent"
+    return "other"
+
+
 def status() -> dict:
+    from concurrent.futures import ThreadPoolExecutor
+    ports = (7860, 7861, 7862, 8188, 8090)
+    with ThreadPoolExecutor(max_workers=len(ports)) as pool:
+        identities = dict(zip(ports, pool.map(_service, ports)))
     return {"ok": True, "root": str(ROOT), "version": _version(),
-            "app_7860": _port_open(7860), "studio_7861": _port_open(7861),
+            "app_7860": identities[7860] == "app", "studio_7861": identities[7861] == "studio",
+            "agent_api_7862": identities[7862] == "agent", "comfyui_8188": identities[8188] == "comfyui",
+            "xingshu_8090": identities[8090] == "xingshu", "services": identities,
             "python": str(PY), "venv": (ROOT / ".venv").is_dir(),
             "agent_token": (ROOT / "runtime" / "agent-token.txt").is_file()}
 

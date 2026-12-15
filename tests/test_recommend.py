@@ -69,6 +69,19 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(ps[0].downloads, [])
         self.assertIs(pick_default(ps), ps[0])
 
+    def test_blank_machine_prefers_standard_when_it_fits(self):
+        """全空 32 GB 机器应默认标准 FLUX.2 方案，不是较差的 starter。"""
+        ps = build_profiles(hw(32, ram=64, disk=200), assets())
+        keys = {p.key: p for p in ps}
+        self.assertTrue(keys["standard"].fits)
+        self.assertTrue(keys["starter"].fits)
+        self.assertEqual(pick_default(ps).key, "standard")
+
+    def test_6gb_laptop_falls_back_to_starter(self):
+        ps = build_profiles(hw(6, ram=16, disk=100), assets())
+        self.assertFalse(next(p for p in ps if p.key == "standard").fits)
+        self.assertEqual(pick_default(ps).key, "starter")
+
     def test_8g_laptop(self):
         """8G 显存 + 16G 内存 + 什么都没有 → 只能走 starter，且标"装不下"。"""
         ps = build_profiles(hw(8, ram=16), assets())

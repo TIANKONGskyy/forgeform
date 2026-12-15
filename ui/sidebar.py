@@ -177,14 +177,14 @@ def build_sidebar(state: dict) -> str:
         from backend.model_info import display_name
         _img_name = display_name(_img_key, _img_m) or "—"
         _3d_name = display_name(_3d_key, _3d_m) or "—"
-        _oct = _3d_m.get("octree_resolution") or _3d_m.get("octree") or "—"
+        _quality = (state.get("auto_params") or {}).get("quality_3d") or state.get("quality") or "高质量"
         _guid = _3d_m.get("guidance_scale") or "—"
         _stp = _3d_m.get("steps") or "—"
         model_html = (
             '<div class="sb-sec"><div class="sb-label">当前模型</div>'
             f'<div class="kv"><span class="k">出图</span><span class="v">{_escape(_img_name)}</span></div>'
             f'<div class="kv"><span class="k">建模</span><span class="v">{_escape(_3d_name)}</span></div>'
-            f'<div class="kv"><span class="k">精度</span><span class="v">octree {_escape(_oct)} · {_escape(_stp)} 步 · gs {_escape(_guid)}</span></div>'
+            f'<div class="kv"><span class="k">精度</span><span class="v">{_escape(_quality)} · 运行参数见建模日志</span></div>'
             '</div>'
         )
     except Exception:
@@ -224,8 +224,6 @@ def build_sidebar(state: dict) -> str:
         {model_html}
         {detail_html}
         {art_html}
-        {glb_html}
-        {stl_html}
         <div class="sb-sec">
             <div class="sb-label">链路进度</div>
             {pipe_html}

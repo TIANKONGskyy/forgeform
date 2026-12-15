@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import time
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional
@@ -149,6 +150,13 @@ class MeshOptimizer:
         t0 = time.time()
         
         try:
+            try:
+                target_mm = float(config.target_size_mm)
+                if not np.isfinite(target_mm) or target_mm <= 0:
+                    raise ValueError
+            except (ValueError, TypeError, OverflowError):
+                raise ValueError("导出尺寸无效，请输入大于 0 的有限毫米数") from None
+
             # Load
             result.log.append(f"[Load] {input_path}")
             mesh = self._load_mesh(input_path)
@@ -157,7 +165,8 @@ class MeshOptimizer:
             result.log.append(f"  → {result.input_vertices} verts, {result.input_faces} faces")
             
             # Scale and ground the copy. Never cut existing geometry by default.
-            mesh = self._scale_to_target(mesh, config.target_size_mm)
+            node_count = mesh.metadata.get("forgeform_mesh_nodes", 1)
+            mesh = self._scale_to_target(mesh, target_mm)
             if config.slice_bottom_mm > 0:
                 mesh = self._slice_bottom(mesh, config.slice_bottom_mm, result.log)
             if abs(mesh.bounds[0][2]) > 1e-6:
@@ -167,7 +176,14 @@ class MeshOptimizer:
             # 2026-10-20：漂浮碎片先删，再进 repair/flatten（用户要求"建模不要有浮空"）
             # ★ 2026-11-26：先做小壳过滤（碎屑），再做"只留主体"。
             #   顺序不能反：反过来会先用最大块把分离件全删掉，小壳过滤就没意义了。
-            if config.remove_floating:
+            if node_count > 1:
+                # Explicit scene nodes describe parts or instances. Disconnected
+                # bodies here are not necessarily reconstruction noise.
+                result.log.append(f"[Scene] 已按场景变换保留 {node_count} 个部件实例")
+            elif config.remove_floating:
+                # Join coincident geometry across texture seams before splitting.
+                if config.remove_duplicates:
+                    mesh.merge_vertices(merge_tex=True, merge_norm=True)
                 mesh = self._remove_debris(mesh, config, result.log)
                 mesh = self._remove_floating(mesh, result.log)
 
@@ -213,19 +229,6 @@ class MeshOptimizer:
                 mesh = self._solidify(mesh, config, result.log)
                 result.log.append(f"[Solidify] {time.time() - t1:.2f}s")
 
-            # 末尾重新缩放到目标尺寸（切底/加底座会改变外接尺寸，
-            # 原实现只在校准前缩放，实测最终 201mm 远超目标 120mm）
-            try:
-                ext = mesh.extents
-                if len(ext):
-                    cur_long = float(max(ext))
-                    if cur_long > 0 and abs(cur_long - config.target_size_mm) > 1.0:
-                        mesh.apply_scale(config.target_size_mm / cur_long)
-                        result.log.append(
-                            f"[Rescale] {cur_long:.0f}mm → {config.target_size_mm:.0f}mm")
-            except Exception as e:
-                result.log.append(f"[Rescale] skipped: {e}")
-            
             # Smooth
             if config.smooth:
                 t1 = time.time()
@@ -239,6 +242,15 @@ class MeshOptimizer:
                 mesh = self._remesh(mesh, config, result.log)
                 result.log.append(f"[Remesh] {time.time() - t1:.2f}s")
             
+            # Smoothing and remeshing can both change size. Recenter and
+            # scale after all geometry edits, without repeating axis rotation.
+            cur_long = self._long_edge(mesh)
+            if not np.isclose(cur_long, target_mm, rtol=1e-9, atol=0):
+                mesh.apply_scale(target_mm / cur_long)
+                result.log.append(f"[Rescale] {cur_long:.4g}mm → {target_mm:g}mm")
+            center = mesh.bounds.mean(axis=0)
+            mesh.apply_translation([-center[0], -center[1], 0])
+
             # Final checks
             result.watertight = mesh.is_watertight
             result.oriented = mesh.is_volume  # is_volume implies oriented
@@ -264,7 +276,6 @@ class MeshOptimizer:
 
             # Export
             output_path = self._export(mesh, input_path, config)
-            result.output_path = str(output_path)
             result.log.append(f"[Export] {output_path}")
             # STL stores triangle coordinates as float32 and does not preserve
             # vertex identity. Two distinct vertices can collapse on reload,
@@ -272,6 +283,11 @@ class MeshOptimizer:
             exported = trimesh.load(str(output_path), force="mesh")
             if not isinstance(exported, trimesh.Trimesh) or not len(exported.faces):
                 raise ValueError("导出的 STL 无法读取或没有三角面")
+            actual_mm = self._long_edge(exported)
+            if not np.isclose(actual_mm, target_mm, rtol=1e-5, atol=0):
+                result.log.append(f"[Warn] STL 长边与目标不符，目标 {target_mm:g} mm，实际 {actual_mm:g} mm")
+            result.output_path = str(output_path)
+            result.log.append("[Size] " + " × ".join(f"{x:.3f}" for x in exported.extents) + " mm")
             result.watertight = bool(exported.is_watertight)
             result.oriented = bool(exported.is_volume)
             if not result.watertight:
@@ -301,14 +317,26 @@ class MeshOptimizer:
         且只转一次（STL 没有上轴约定，它本身就是我们产出的 Z-up 资产，不要再转）。
         """
         scene = trimesh.load(str(path), force="scene")
-        meshes = [g for g in scene.geometry.values() if isinstance(g, trimesh.Trimesh)]
-        if not meshes:
-            raise ValueError("No mesh data in file")
-        mesh = meshes[0].copy() if len(meshes) == 1 else trimesh.util.concatenate(meshes)
+        # Geometry definitions do not include instance transforms. Bake the
+        # node graph in the original coordinate system, then convert Y-up once.
+        nodes = [g for g in scene.dump() if isinstance(g, trimesh.Trimesh) and len(g.faces)]
+        if not nodes:
+            raise ValueError("文件中没有三角网格，请检查模型是否为空")
+        mesh = nodes[0] if len(nodes) == 1 else trimesh.util.concatenate(nodes)
         if str(path).lower().endswith((".glb", ".gltf")):
             mesh = y_up_to_z_up(mesh)
+        mesh.metadata["forgeform_mesh_nodes"] = len(nodes)
         return mesh
-    
+
+    @staticmethod
+    def _long_edge(mesh: trimesh.Trimesh) -> float:
+        if not len(mesh.faces) or not np.isfinite(mesh.vertices).all():
+            raise ValueError("网格为空或包含无效坐标，请重新生成或修复模型")
+        length = float(np.max(mesh.extents))
+        if not np.isfinite(length) or length <= 0:
+            raise ValueError("模型尺寸为零或无效，请检查输入网格")
+        return length
+
     def _scale_to_target(self, mesh: trimesh.Trimesh, target_mm: float) -> trimesh.Trimesh:
         """缩放到目标尺寸、居中、底面落在 Z=0。
 
@@ -320,11 +348,8 @@ class MeshOptimizer:
         """
         import math
         lay_down = os.environ.get("LAY_DOWN_FOR_PRINT", "").strip().lower() in ("1", "true", "yes", "on")
-        bounds = mesh.bounds
-        dims = bounds[1] - bounds[0]
-        scale = target_mm / max(dims) if max(dims) > 0 else 1.0
-        mesh.apply_scale(scale)
-        
+        mesh.apply_scale(target_mm / self._long_edge(mesh))
+
         # Center XY, ground Z at 0
         b = mesh.bounds
         cx = (b[0][0] + b[1][0]) / 2
@@ -475,24 +500,15 @@ class MeshOptimizer:
         # Remove unreferenced vertices
         mesh.remove_unreferenced_vertices()
         
-        # 2026-08-14：无浮空——只保留最大的连通组件（主体），移除所有漂浮碎片
-        # （用户要求"建模不要有浮空的地方"；原逻辑保留 >0.5% 体积的组件，仍会留漂浮装饰）
-        try:
-            comps = trimesh.graph.connected_components(mesh.face_adjacency, min_len=1)
-            if len(comps) > 1:
-                total = len(mesh.faces)
-                largest = max(comps, key=len)
-                removed = total - len(largest)
-                mesh.update_faces(largest)
-                mesh.remove_unreferenced_vertices()
-                log.append(f"  Removed {len(comps) - 1} floating parts ({removed} faces)，只保留主体")
-        except Exception as e:
-            log.append(f"  [fragments] {e}")
-        
+        # Component removal belongs to the explicit filtering stage only.
         if config.fix_normals:
             mesh.fix_normals()
             log.append("  Fixed normals")
         
+        if mesh.is_watertight and mesh.is_winding_consistent:
+            log.append("  [repair] 已水密，跳过补洞与重建")
+            return mesh
+
         # Advanced repair (pymeshfix)
         if config.fill_holes or config.fix_non_manifold:
             # 2026-08-11：先用 pymeshlab 保形补洞（pymeshfix 对大网格会退化）
@@ -532,13 +548,13 @@ class MeshOptimizer:
                     
                     if config.fix_non_manifold:
                         # This handles non-manifold edges and vertices
-                        meshfix.repair()
+                        meshfix.repair(remove_smallest_components=False)
                         log.append("  Fixed non-manifold edges")
                     
                     if config.fill_holes:
                         # repair() also fills small holes (already called above if fix_non_manifold)
                         if not config.fix_non_manifold:
-                            meshfix.repair()
+                            meshfix.repair(remove_smallest_components=False)
                         log.append("  Filled holes")
                     
                     # Get repaired mesh back
@@ -646,14 +662,22 @@ class MeshOptimizer:
         优先 **Taubin**（λ=0.5 / μ=-0.53）：两步一正一负，把台阶磨掉但几乎不收缩体积。
         退到 Laplacian 时才用老参数 —— 它每轮都缩，细件会变小。
         """
+        if config.smooth_iterations <= 0:
+            return mesh
+        if len(mesh.faces) < 50:
+            # A few large triangles describe hard edges, not sampling noise.
+            log.append("  [smooth] 低面数网格保留原轮廓")
+            return mesh
         if getattr(config, "smooth_taubin", True):
             try:
+                # Trimesh subtracts nu on odd passes. A negative nu would
+                # shrink twice. Always finish the last shrink/dilate pair.
+                passes = int(config.smooth_iterations)
+                passes += passes % 2
                 trimesh.smoothing.filter_taubin(
-                    mesh,
-                    lamb=0.5, nu=-0.53,
-                    iterations=max(2, config.smooth_iterations),
+                    mesh, lamb=0.5, nu=0.52, iterations=passes,
                 )
-                log.append(f"  Taubin smoothed {max(2, config.smooth_iterations)} iterations")
+                log.append(f"  Taubin smoothed {passes} passes")
                 return mesh
             except Exception as exc:
                 log.append(f"  Taubin 失败（{type(exc).__name__}），退回 Laplacian")
@@ -842,8 +866,28 @@ class MeshOptimizer:
         stem = Path(input_path).stem
         output_path = self.output_dir / f"{stem}_optimized.stl"
         
-        # Use binary STL (smaller, faster)
-        mesh.export(str(output_path), file_type="stl")
+        # Write beside the destination. A failed or interrupted export must
+        # not truncate the previously exported STL.
+        if config.export_binary_stl:
+            # Binary STL uses float32; fail before replacing an earlier export
+            # if the target cannot be represented at that precision.
+            with np.errstate(over="ignore", invalid="ignore"):
+                stored = np.ptp(mesh.bounds.astype(np.float32), axis=0)
+            if not np.all(np.isfinite(stored)) or not np.isclose(
+                float(max(stored)), float(config.target_size_mm), rtol=1e-5, atol=0
+            ):
+                raise ValueError("尺寸超出二进制 STL 的有效精度，请调整毫米尺寸")
+        temp_path = None
+        try:
+            with NamedTemporaryFile(dir=self.output_dir, suffix=".tmp", delete=False) as f:
+                temp_path = Path(f.name)
+                mesh.export(file_obj=f, file_type="stl" if config.export_binary_stl else "stl_ascii")
+            if temp_path.stat().st_size < 84:
+                raise ValueError("STL 写入不完整，请检查磁盘可用空间")
+            os.replace(temp_path, output_path)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
         return output_path
 
 

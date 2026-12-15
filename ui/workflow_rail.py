@@ -68,12 +68,20 @@ def render(state: dict | None, ring: str = "") -> str:
             f'<small>{html.escape(desc)}</small></span></li>'
         )
     hint = HINTS[max(0, min(idx, len(HINTS) - 1))]
+    if s.get("stl_path"):
+        hint = "已导出 STL，可在下方下载。打印前请在切片软件中检查尺寸和支撑。"
+    elif s.get("glb_path"):
+        hint = "模型已就绪，可在下方旋转查看，或点「导出 STL」。"
+    elif idx == 2:
+        hint = ("已选参考图，可以生成 3D 或按描述改图。" if s.get("selected") else "从候选图中挑一张，再点「生成 3D」。")
+    elif s.get("phase") == "confirm":
+        hint = "确认描述后点「生成图片」，或继续补充要求。"
     auto = ""
     if s.get("auto_deadline"):
         auto = ('<p class="wf-auto">⏳ 已布防自动建模：点「生成 3D」立即开始，'
                 '在输入框说一句话即可取消</p>')
     return (
-        '<section class="wf-rail" aria-label="创作流程">'
+        f'<section class="wf-rail" aria-label="创作流程" data-glb="{int(bool(s.get("glb_path")))}" data-stl="{int(bool(s.get("stl_path")))}">'
         f'<ol>{"".join(items)}</ol>'
         f'<p class="wf-hint"><span>下一步</span>{html.escape(hint)}</p>'
         f'{auto}</section>'

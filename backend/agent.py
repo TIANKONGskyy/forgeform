@@ -101,6 +101,34 @@ TOOLS: dict[str, dict] = {
         "args": {"title": "str", "tagline": "str（可选）",
                  "sections": "list[{heading, body, items}]"},
     },
+    "forgeform_status": {
+        "desc": "查看铸想本机状态：版本、7860/7862/8188/8090 端口、星枢模型、磁盘余量",
+        "args": {},
+    },
+    "forgeform_outputs": {
+        "desc": "读取铸想本机产物列表（图片/3D/STL/PPT/Word/Excel/网站），返回路径和大小",
+        "args": {"kind": "image/model/office/website/all（可选）", "limit": "int（可选，默认20）"},
+    },
+    "forgeform_doctor": {
+        "desc": "给铸想做环境体检（Python/GPU/ComfyUI/权重/端口）",
+        "args": {},
+    },
+    "forgeform_update": {
+        "desc": "检查铸想更新；action=update 且 confirm=true 才真正更新",
+        "args": {"action": "check/update", "confirm": "bool"},
+    },
+    "forgeform_verify": {
+        "desc": "跑铸想产品守卫（默认快速）",
+        "args": {"fast": "bool（默认 true）"},
+    },
+    "forgeform_config": {
+        "desc": "读取/修改 config.json（密钥字段拒绝写入与回显）",
+        "args": {"action": "get/set", "key": "a.b", "value": "str"},
+    },
+    "forgeform_download": {
+        "desc": "下载铸想一键安装器到 outputs/downloads（只下载，不执行）",
+        "args": {"what": "setup"},
+    },
     "new_conversation": {"desc": "新建对话组（开始做下一个东西）", "args": {}},
     "switch_conversation": {
         "desc": "切换到历史对话组",
@@ -303,7 +331,7 @@ _COMPACT_SYS = """你是「铸想 ForgeForm」3D 打印工作流的专家 agent�
 你是 ZYKT studio 的铸想助手。只根据当前运行信息回答所用模型，信息不足时说不确定；
 不要把其他设备的模型、硬件、隐私和网络配置当成本机事实。
 
-可执行动作（只能选这些名字）：
+基础动作（扩展动作同样可选）：
 set_requirement{"text": 需求原文} ｜ set_param{"color","size_mm","style","model","resolution"} ｜
 generate_image{} ｜ enhance_image{} ｜ modify_image{"note"} ｜ generate_3d{"model"} ｜
 export_stl{"size_mm"} ｜ new_conversation{} ｜ switch_conversation{"folder"} ｜ open_bambu{} ｜ answer{}
@@ -318,18 +346,11 @@ export_stl{"size_mm"} ｜ new_conversation{} ｜ switch_conversation{"folder"} �
 6. 纯咨询/建议（问 3D 打印、建模、材料、尺寸、结构相关）→ answer，不动工作流
 7. 换一个东西做 → new_conversation 再 set_requirement
 
-8. **守住本职，别跑题**（每次生成都很贵，算力只花在零件上）：
-   · 你只做「把一句话变成可打印的零件」这件事。3D 建模、3D 打印、材料/结构/尺寸、
-     你这套流程怎么用 —— 这些都在范围内，正常回答。
-   · 与做零件**无关**的请求（写代码、写作文/文案、翻译、算数学题、讲历史、
-     聊新闻八卦、陪闲聊、通用知识问答、角色扮演…）→ **一律 answer，礼貌回绝**，
-     一两句说清「我只负责建模这条线」，然后把话头带回零件。
-   · 回绝时**不要**真的去完成那件事，也不要长篇解释为什么不帮。
-   · 判断标准：这件事做出来**是为了得到一张图/一个模型/一个 STL 吗**？不是 → 回绝。
-   · 例外（要答）：问你自己是谁、谁做的你、你能干什么 —— 照实答，别推。
-
+8. 允许处理建模、打印、下列扩展动作及铸想自身问题。无关请求用 answer 简短说明范围。
+9. 明确要求执行支持的任务时必须给出对应动作。状态查询、列出产物、体检分别调用 forgeform_status、forgeform_outputs、forgeform_doctor。制作 Excel 表用 make_xlsx。不要声称已经执行，等工具返回结果。
+10. 不替用户确认更新、下载或更改设置。单纯询问如何操作只用 answer。
 输出：只输出一个 JSON 对象，不要围栏、不要解释。
-{"understanding": ["权衡：考虑过 X 还是 Y，选 Y 因为…"], "reply": "中文回话，篇幅见下", "actions": [{"name": "…", "args": {…}}]}
+{"actions":[{"name":"动作名","args":{}}],"understanding":[],"reply":"简短中文答复"}
 
 ═══ reply 篇幅（★ 重要，别一律写长）═══
 · 首次接触（这组还没有需求 / 用户刚说第一句）→ 60-100 字，硬上限 120 字。
@@ -366,9 +387,23 @@ def _build_compact_prompt(user_text: str, state: dict) -> str:
         _mem = context_block(user_text, state.get("folder", ""), max_chars=1200)
     except Exception:
         _mem = ""
-    return (f"{_COMPACT_SYS}{_cap}\n\n【工作流状态】{st}\n\n"
+    # 扩展动作只在明确需要时选择；2B 的 compact prompt 原来只列了 12 个基础动作，
+    # 导致办公产物、骨骼/贴图、铸想运维即使 schema 里有也不会被选中。
+    _extra = (
+        "【扩展动作（仅在用户明确要求时选）】"
+        "make_pptx{title,slides} ｜ make_docx{title,paragraphs} ｜ make_xlsx{title,sheets} ｜ "
+        "make_website{title,tagline,sections} ｜ rig_model{template} ｜ paint_model{} ｜ "
+        "forgeform_status{} ｜ forgeform_outputs{limit} ｜ forgeform_doctor{} ｜ "
+        "forgeform_update{action,confirm} ｜ forgeform_verify{fast} ｜ "
+        "forgeform_config{action,key} ｜ forgeform_download{what}。"
+        "办公产物不要抢走 3D 零件需求；用户明确说文档/网站/表格才用 make_*；"
+        "铸想运维只在明确问本机状态/产物/更新/体检/校验/配置/下载安装器时用。"
+        '列出最近作品或生成文件用 forgeform_outputs，例如最近三件产物对应 {"name":"forgeform_outputs","args":{"limit":3}}。'
+        "forgeform_status 仅返回运行状态，不能列文件。"
+    )
+    return (f"{_COMPACT_SYS}{_cap}\n\n{_extra}\n\n【工作流状态】{st}\n\n"
             f"【长期记忆】{_mem}\n\n【最近对话】{recent_turns(state)}\n\n"
-            f"【用户这句话】{(user_text or '').strip()}")
+            f"【用户这句话】{(user_text or '').strip()}\n只返回 JSON，actions 必须为动作数组，每项包含 name 和 args。")
 
 
 def _post(url: str, payload: dict, timeout: int) -> dict:
@@ -1159,6 +1194,13 @@ def _cold_start_timeout(timeout: int) -> int:
 
 def _artifact_intent(text: str) -> str:
     t = (text or "").lower()
+    # “放文档的收纳盒/网站 logo 形状的钥匙扣”是实体建模需求，不是办公产物。
+    # 先排除实体对象词，避免“文档/表格/网站”作为物体描述时抢走 3D 工作流。
+    object_cues = ("收纳盒", "支架", "钥匙扣", "挂件", "笔筒", "杯子", "杯",
+                   "模型", "零件", "外壳", "盒子", "底座", "夹子", "报告夹",
+                   "手机壳", "摆件", "挂饰")
+    if any(cue in t for cue in object_cues):
+        return ""
     if re.search(r"ppt|演示文稿|幻灯片|slide", t):
         return "make_pptx"
     if re.search(r"网站|官网|网页|落地页|web ?site", t):
@@ -1236,10 +1278,50 @@ def _artifact_plan(name: str, text: str) -> dict:
             "actions": [{"name": name, "args": args}], "thinking": ""}
 
 
+def _forgeform_intent(text: str):
+    """铸想本机运维意图：显式说状态/产物/体检/更新/校验时直接确定性路由。
+
+    2B 模型经常忽略工具表、用一段泛泛的自我介绍回答；这些操作必须真执行。
+    """
+    t = (text or "").strip()
+    if not t:
+        return None
+    # Match an explicit request, not a word embedded in an object's description.
+    query = re.sub(r"[\s，。！？?!、,：:]", "", t.lower())
+    query = re.sub(r"^(?:请问|请|帮我|麻烦|能否|能不能|给我|我想|我要|现在|可以)+", "", query)
+    query = re.sub(r"(?:一下|好吗|可以吗|吧|呢|吗|谢谢)+$", "", query)
+    app = r"(?:铸想|forgeform|软件|本机|系统|程序)"
+    ask = r"(?:查看|看看|看下|看一下|查一下|检查|查询|显示|告诉我|获取|列出|打开|读取|看)?"
+    rules = [
+        (rf"(?:{app})?(?:检查更新|检查版本更新|更新检查|有没有新版本|有新版本|检查新版|检查升级|有更新|升级|更新)|(?:检查|更新|升级|检查一下){app}(?:版本|更新)?",
+         "forgeform_update", {"action":"check"}, "检查一下铸想更新。"),
+        (rf"(?:下载|获取|提供)?(?:{app})?(?:一键)?(?:安装器|安装包)(?:下载|链接|下载链接)?|下载{app}",
+         "forgeform_download", {"what":"setup"}, "下载一键安装器。"),
+        (rf"(?:做一次|做个|运行|执行|跑一次|给)?(?:{app})?(?:做一次|做个)?(?:体检|自检|环境检查|环境检测|环境体检)|检查(?:{app})?环境",
+         "forgeform_doctor", {}, "给铸想做一次环境体检。"),
+        (rf"(?:跑一次|运行|执行|开始)?(?:{app})?(?:产品|快速)?(?:校验|验证|回归测试)",
+         "forgeform_verify", {"fast":True}, "跑一次铸想产品校验。"),
+        (rf"{ask}(?:{app})?(?:我|我的)?(?:最近|历史|已有|全部|所有|刚刚|刚才|当前|之前)?(?:生成的)?(?:产物|作品|输出列表|产物列表|作品列表|生成了什么|输出)(?:有哪些|在哪里|列表)?",
+         "forgeform_outputs", {"limit":10}, "列出最近的产物。"),
+        (rf"{ask}(?:{app})?(?:当前|现在)?(?:的)?配置(?:摘要|信息)?",
+         "forgeform_config", {"action":"get","key":"agent"}, "读取铸想配置摘要。"),
+        (rf"{ask}(?:{app})?(?:现在|当前|运行中)?(?:的)?(?:什么|啥)(?:运行状态|状态)|{ask}(?:{app})?(?:现在|当前|运行中)?(?:的)?(?:运行状态|状态|版本|版本号|端口|磁盘|显卡|运行情况)(?:如何|怎么样|是多少|信息)?",
+         "forgeform_status", {}, "查看铸想本机状态。"),
+    ]
+    for pattern, name, args, reply in rules:
+        if re.fullmatch(pattern, query):
+            return {"understanding": ["铸想本机运维", f"命中：{name}"],
+                    "reply": reply, "actions": [{"name": name, "args": args}]}
+    return None
+
+
 def plan(user_text: str, state: dict, timeout: int = 75) -> Optional[dict]:
     """让 LLM 决定这一轮要做什么。返回 {understanding, reply, actions} 或 None（走兜底）"""
     if not (user_text or "").strip():
         return None
+    _ff = _forgeform_intent(user_text)
+    if _ff:
+        return _ff
     _artifact = _artifact_intent(user_text)
     if _artifact:
         return _artifact_plan(_artifact, user_text)
@@ -1338,6 +1420,10 @@ def plan_stream(user_text: str, state: dict, timeout: int = 180):
     """
     if not (user_text or "").strip():
         yield {"plan": None}
+        return
+    _ff = _forgeform_intent(user_text)
+    if _ff:
+        yield {"plan": _ff}
         return
     _artifact = _artifact_intent(user_text)
     if _artifact:

@@ -15,7 +15,9 @@ def resolve(text: str, rows: list[dict]) -> dict | None:
         if row.get("kind") not in ("image", "3d"):
             continue
         aliases = {str(row.get("key") or ""), str(row.get("name") or "").split(" · ")[0]}
-        for alias in aliases:
+        if row.get("key") == "z_image":
+            aliases.update(("z-image turbo", "z image turbo", "zimage turbo", "z-image", "zimage"))
+        for alias in sorted(aliases, key=len, reverse=True):
             alias = alias.strip().lower()
             if not alias:
                 continue

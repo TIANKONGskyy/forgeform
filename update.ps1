@@ -10,7 +10,8 @@
   Chinese comments into parser errors.
 #>
 param(
-    [string]$Repo = 'TIANKONGskyy/forgeform',
+    [string]$Repo = 'zyktspace/forgeform',
+    [string]$ManifestUrl = 'https://zykt.space/downloads/forgeform-latest.json',
     [string]$Version = 'latest',
     [switch]$DryRun
 )
@@ -34,25 +35,37 @@ Say "install dir:     $root"
 Say ''
 
 # ── download ───────────────────────────────────────────────
+$sources = @()
 if ($Version -eq 'latest') {
-    $api = "https://api.github.com/repos/$Repo/releases/latest"
+    # Prefer the site manifest: it carries the current tag, byte size, SHA256
+    # and the Gitee mirror. GitHub latest is stale (v4.6.22) and must not be
+    # used as the default update source.
+    $manifest = Invoke-RestMethod -Uri $ManifestUrl -UseBasicParsing -TimeoutSec 30
+    $tag = [string]$manifest.tag
+    if ($tag -notmatch '^v\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?$') { throw 'Invalid manifest tag' }
+    $zipName = "forgeform-$tag.zip"
+    $info = $manifest.assets.PSObject.Properties[$zipName].Value
+    if (-not $info) { throw "Manifest has no $zipName asset" }
+    $asset = [pscustomobject]@{
+        size = [int64]$info.bytes
+        digest = "sha256:$($info.sha256)"
+    }
+    if ($info.url) { $sources += "https://zykt.space$($info.url)" }
+    if ($manifest.mirrors -and $manifest.mirrors.gitee) { $sources += [string]$manifest.mirrors.gitee }
 } else {
-    $api = "https://api.github.com/repos/$Repo/releases/tags/$([uri]::EscapeDataString($Version))"
+    $api = "https://gitee.com/api/v5/repos/$Repo/releases/tags/$([uri]::EscapeDataString($Version))"
+    $rel = Invoke-RestMethod -Uri $api -UseBasicParsing -TimeoutSec 30
+    $tag = $rel.tag_name
+    $zipName = "forgeform-$tag.zip"
+    $asset = @($rel.assets | Where-Object { $_.name -eq $zipName })
+    if ($asset.Count -ne 1) { throw "Release has no unique $zipName asset" }
+    $asset = $asset[0]
+    if ($asset.browser_download_url) { $sources += [string]$asset.browser_download_url }
+    $sources += "https://zykt.space/downloads/$zipName"
 }
-$rel = Invoke-RestMethod -Uri $api -UseBasicParsing -TimeoutSec 30
-$tag = $rel.tag_name
 if ($tag -notmatch '^v\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?$') { throw 'Invalid release tag' }
+if ($sources.Count -eq 0) { throw 'No update source available' }
 Say "target release: $tag"
-
-$zipName = "forgeform-$tag.zip"
-$asset = @($rel.assets | Where-Object { $_.name -eq $zipName })
-if ($asset.Count -ne 1) { throw "Release has no unique $zipName asset" }
-$asset = $asset[0]
-$downloadUrl = $asset.browser_download_url
-if ($downloadUrl -ne "https://github.com/$Repo/releases/download/$tag/$zipName") { throw 'Unexpected release asset URL' }
-$sources = @(
-    $downloadUrl
-)
 
 $tmp = Join-Path $env:TEMP ('forgeform-update-' + [guid]::NewGuid().ToString('N').Substring(0,8))
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
@@ -66,7 +79,7 @@ foreach ($src in $sources) {
         $sw = [Diagnostics.Stopwatch]::StartNew()
         Invoke-WebRequest -Uri $src -OutFile $zip -UseBasicParsing -TimeoutSec 180
         $mb = [math]::Round((Get-Item $zip).Length / 1MB, 2)
-        if ((Get-Item $zip).Length -ne $asset.size) { throw 'Asset size mismatch' }
+        if ($asset.size -and (Get-Item $zip).Length -ne $asset.size) { throw 'Asset size mismatch' }
         if ($asset.digest -match '^sha256:(.+)$') {
             if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'Asset checksum mismatch' }
         }
@@ -104,6 +117,15 @@ if ($newVer -ne 'unknown' -and $newVer -eq $localVer) {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     Read-Host 'Press Enter to close'
     exit 0
+}
+if ($newVer -match '^\d+\.\d+\.\d+$' -and $localVer -match '^\d+\.\d+\.\d+$') {
+    if ([version]$newVer -lt [version]$localVer) {
+        Say ''
+        Say "refusing downgrade: package $newVer is older than local $localVer." 'Red'
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        Read-Host 'Press Enter to close'
+        exit 1
+    }
 }
 
 # ── merge via updater.py ───────────────────────────────────

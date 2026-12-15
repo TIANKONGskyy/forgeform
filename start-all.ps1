@@ -216,6 +216,14 @@ if (Test-Port 7860) {
     else { Write-Host "  (4/4) App TIMEOUT, check $logDir\app-stderr.log" -ForegroundColor Red }
 }
 
+function Test-ForgeFormAgentIdentity {
+    try {
+        $identity = Invoke-RestMethod -Uri 'http://127.0.0.1:7862/__forgeform_id' -TimeoutSec 2 -MaximumRedirection 0 -ErrorAction Stop
+        if ($identity.kind -ne 'agent' -or $identity.root -ne $FF_ROOT) {return $false}
+        $health = Invoke-RestMethod -Uri 'http://127.0.0.1:7862/agent/health' -TimeoutSec 2 -MaximumRedirection 0 -ErrorAction Stop
+        return ($health.service -eq 'forgeform-agent' -and $health.auth_required -eq $true)
+    } catch {return $false}
+}
 if (-not (Test-Port 7862)) {
     Write-Host "  (5/5) Agent API 7862 starting..." -ForegroundColor Yellow
     Start-Process -FilePath $FF_APP_PY `
@@ -224,7 +232,19 @@ if (-not (Test-Port 7862)) {
         -RedirectStandardOutput (Join-Path $logDir 'agent-api-stdout.log') `
         -RedirectStandardError (Join-Path $logDir 'agent-api-stderr.log') `
         -WindowStyle Hidden | Out-Null
-} else { Write-Host "  (5/5) Agent API 7862 already running" -ForegroundColor Green }
+    for ($i = 0; $i -lt 12 -and !(Test-Port 7862); $i++) {Start-Sleep -Seconds 1}
+}
+if (Test-ForgeFormAgentIdentity) {
+    Write-Host "  (5/5) Agent API 7862 ready (token required)" -ForegroundColor Green
+} else {
+    $ownerId = Get-NetTCPConnection -LocalPort 7862 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -First 1
+    if ($ownerId) {
+        $owner = Get-Process -Id $ownerId -ErrorAction SilentlyContinue
+        Write-Warning "Agent API unavailable. Port 7862 belongs to $($owner.ProcessName) (PID $ownerId), not this installation's authenticated Agent API."
+    } else {
+        Write-Warning "Agent API startup failed. See logs/agent-api-stderr.log."
+    }
+}
 
 Write-Host "=== done ===" -ForegroundColor Cyan
 

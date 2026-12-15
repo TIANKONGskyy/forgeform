@@ -60,6 +60,53 @@ def _remove_bg(img: Image.Image) -> Image.Image:
         return img.convert("RGBA")
 
 
+def _recover_bright_subject(source: Image.Image, cutout: Image.Image) -> tuple[Image.Image, bool]:
+    """Repair a weak segmentation of a light object on a near-white studio backdrop.
+
+    Only use an independently connected color silhouette that agrees with
+    the confident mask in both directions. Never infer content from an
+    uploaded alpha channel or fill arbitrary holes in a model.
+    """
+    if source.size != cutout.size or min(source.size) < 80:
+        return cutout, False
+    rgb = np.asarray(source.convert("RGB"))
+    k = max(1, min(source.size) // 32)
+    edge = np.concatenate([band.reshape(-1, 3) for band in
+                           (rgb[:k], rgb[-k:], rgb[:, :k], rgb[:, -k:])])
+    bg = np.median(edge, axis=0).astype(np.int16)
+    if bg.min() < 245 or np.percentile(np.abs(edge - bg), 98) > 4:
+        return cutout, False
+
+    alpha = np.asarray(cutout.getchannel("A"))
+    confident = alpha >= 180
+    if confident.sum() < alpha.size * 0.02:
+        return cutout, False
+    from scipy import ndimage as ndi
+    diff = np.max(np.abs(rgb.astype(np.int16) - bg), axis=2)
+    labels, count = ndi.label(diff > 8)
+    if not count:
+        return cutout, False
+    main = labels == (np.argmax(np.bincount(labels.ravel())[1:]) + 1)
+    if (main[confident].mean() < 0.9 or (alpha[main] > 5).mean() < 0.92
+            or np.median(diff[main]) > 80):
+        return cutout, False
+
+    # Ignore boundary antialiasing and tiny shadows. Recovery needs a
+    # substantial, bright, under-segmented region inside the subject.
+    interior = ndi.binary_erosion(main, iterations=max(2, k // 5))
+    weak = interior & (alpha < 128) & (alpha > 5) & (diff < 100)
+    if weak.sum() < main.sum() * 0.015:
+        return cutout, False
+    # Tiny fully transparent breaks can remain inside an otherwise
+    # continuous stalk. Accept those only with stronger color evidence.
+    restore = main & ((alpha > 5) | (diff > 16)) & (diff < 100)
+    matte = Image.fromarray(restore.astype(np.uint8) * 255).filter(ImageFilter.GaussianBlur(0.8))
+    # rembg may return pre-multiplied RGB, which would leave a black band
+    # if only the opacity was restored.
+    repaired = Image.composite(source.convert("RGBA"), cutout, matte)
+    return repaired, True
+
+
 def _tight_crop(img: Image.Image, pad_ratio: float = 0.12) -> Image.Image:
     """按 alpha 通道紧裁，留出足够上下文（4%→12%，避免手柄/薄边贴边）。"""
     alpha = np.array(img.split()[-1])
@@ -127,57 +174,103 @@ def _enhance_detail(img: Image.Image, clip_limit: float = 2.2,
     return result
 
 
-def _fade_mirror(img: Image.Image, min_ncc: float = 0.85) -> tuple[Image.Image, dict | None]:
-    """把"地面镜面倒影"软擦掉（2026-12-09）。
+def _reflection_axis(img: Image.Image, min_ncc: float = 0.85) -> tuple[int, float] | None:
+    """Look for a mirrored silhouette below a real contact line.
 
-    为什么需要：出图侧即使写了 white background，SD 仍常画一块反光地面；
-    2mini 会把倒影当成实体。实测潜艇那张：镜像轴 y=259／NCC 0.918，
-    重建出来机身下面多一个和机身一样长的大圆盘，trim/pose 都判不出来
-    （圆盘三角形只占 1.1%，低于"底部尖峰"阈值）。
-
-    做法：在 alpha 里找一条水平对称轴（下半段 ≈ 上半段的镜像），
-    沿轴做**渐隐**（不是硬裁 —— 硬裁会留一条直边，模型会把直边重建成方形底板）。
+    A similar rate of change in two short width profiles is not enough:
+    stems and legs often taper in both directions. Compare the whole visible
+    reflection in image coordinates, and require independent evidence of a
+    separation, a contact point or a change in opacity/brightness.
     """
-    if img.mode != "RGBA":
-        return img, None
-    alpha = np.asarray(img.getchannel("A"), dtype=np.uint8)
-    ys, xs = np.where(alpha > 16)
-    if len(ys) < 200:
-        return img, None
-    top, bot = int(ys.min()), int(ys.max())
-    h = bot - top + 1
-    if h < 80 or h > alpha.shape[0] * 0.98:
-        return img, None
-    gray = np.asarray(img.convert("L"), dtype=np.float32) / 255.0
-    mask = alpha > 128
-    # 主判据：**轮廓宽度**的上下对称（倒影的剪影几乎是主体的镜像）。
-    # 实测潜艇那张：宽度 NCC 0.987 命中的正是水线；亮度 NCC 只有 0.53
-    # （倒影被压暗了），所以亮度不能当主判据。
+    original_height = img.height
+    if max(img.size) > 640:
+        img = img.copy()
+        img.thumbnail((640, 640), Image.Resampling.BILINEAR)
+    rgba = np.asarray(img.convert("RGBA"))
+    alpha = rgba[:, :, 3]
+    if alpha.min() < 250:
+        mask = alpha > 32
+    else:
+        # QC may run before background removal. Only infer a mask when the
+        # border is uniform, never from two matching bands of empty background.
+        rgb = rgba[:, :, :3].astype(np.int16)
+        edge = np.concatenate((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
+        bg = np.median(edge, axis=0)
+        if np.percentile(np.abs(edge - bg), 90) > 16:
+            return None
+        mask = np.max(np.abs(rgb - bg), axis=2) > 22
+
     width = mask.sum(axis=1).astype(np.float32)
-    best, best_y = 0.0, None
-    for y in range(top + int(h * 0.35), top + int(h * 0.90)):
-        k = min(y - top, bot - y, int(h * 0.25))
-        if k < 15:
+    rows = np.flatnonzero(width > max(1, width.max() * 0.015))
+    if not len(rows) or width.sum() < 200:
+        return None
+    top, end = int(rows[0]), int(rows[-1]) + 1
+    height = end - top
+    if height < 80 or height > img.height * 0.98:
+        return None
+    best = None
+    best_score = 0.0
+    # A floor reflection cannot be taller than the object it mirrors.
+    # Tolerate a couple of antialiased rows and a partial reflection.
+    start = max(top + height // 2 - 2, int(img.height * 0.43))
+    for y in range(start, end - max(14, int(height * 0.18))):
+        k = min(y - top, end - y)
+        p, q = width[y-k:y][::-1], width[y:y+k]
+        if min(p.sum(), q.sum()) < 100:
             continue
-        p = width[y - k:y][::-1]
-        q = width[y:y + k]
-        p = p - p.mean(); q = q - q.mean()
-        denom = (np.linalg.norm(p) * np.linalg.norm(q)) or 1e-6
-        ncc = float(p @ q) / denom
-        if ncc > best:
-            best, best_y = ncc, y
-    if best_y is None or best < min_ncc:
-        return img, {"ncc": round(best, 3), "axis": None}
-    band = max(6, int(h * 0.08))
-    ramp = np.ones(alpha.shape[0], dtype=np.float32)
-    ramp[best_y:] = 0.0
-    y0 = max(0, best_y - band)
-    ramp[y0:best_y] = np.linspace(1.0, 0.0, best_y - y0, endpoint=False, dtype=np.float32)
-    new_alpha = (alpha.astype(np.float32) * ramp[:, None]).astype(np.uint8)
+        # Width at the seam must not be the broadest part of a rounded
+        # object. A real change in opacity/brightness can also mark a plane.
+        near = min(p[0], q[0])
+        gap = max(p[0], q[0]) <= 1
+        neck = max(p[0], q[0]) < 0.82 * min(p.max(), q.max())
+        overlap = mask[y-1] & mask[y]
+        seam = False
+        if near >= 5 and overlap.sum() >= near * 0.7:
+            delta = np.abs(rgba[y-1, overlap].astype(np.int16) - rgba[y, overlap])
+            seam = np.median(delta.max(axis=1)) >= 24
+        if not (gap or neck or seam):
+            continue
+        a, b = p - p.mean(), q - q.mean()
+        denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+        if denom <= 1e-6:
+            continue
+        ncc = float(a @ b) / denom
+        if ncc < min_ncc:
+            continue
+        # Unlike NCC, pixel overlap distinguishes a cap from a thin stalk
+        # and rejects similarly shaped parts at different x positions.
+        shared = np.count_nonzero(mask[y-k:y][::-1] & mask[y:y+k])
+        iou = shared / float(p.sum() + q.sum() - shared)
+        if iou < 0.78:
+            continue
+        # With no color/alpha break, only accept nearly identical outlines
+        # that contract into a distinct point of contact on both sides.
+        if not (gap or seam) and (iou < 0.96 or ncc < 0.97 or
+                                 near > 0.76 * min(p.max(), q.max())):
+            continue
+        score = iou * ncc
+        if score > best_score:
+            best_score = score
+            best = (round(y * original_height / img.height), round(min(1.0, ncc), 3))
+    return best
+
+
+def _fade_mirror(img: Image.Image, min_ncc: float = 0.85) -> tuple[Image.Image, dict | None]:
+    """Fade only the reflected side. Never erase pixels above the contact line."""
+    if img.mode != "RGBA" or img.getchannel("A").getextrema()[0] >= 250:
+        return img, None
+    match = _reflection_axis(img, min_ncc)
+    if match is None:
+        return img, None
+    axis, ncc = match
+    alpha = np.asarray(img.getchannel("A"), dtype=np.float32)
+    band = max(2, min(5, img.height // 70))
+    ramp = np.clip(1 - (np.arange(len(alpha)) - axis + 1) / band, 0, 1)
+    faded = (alpha * ramp[:, None]).astype(np.uint8)
     out = img.copy()
-    out.putalpha(Image.fromarray(new_alpha))
-    return out, {"ncc": round(best, 3), "axis": int(best_y),
-                 "removed_rows": int((ramp < 0.5).sum())}
+    out.putalpha(Image.fromarray(faded))
+    removed = np.count_nonzero(np.any((alpha > 16) & (faded <= 16), axis=1))
+    return out, {"ncc": ncc, "axis": axis, "removed_rows": int(removed)}
 
 
 def prepare(img_path: str, out_path: str | None = None, size: int = 1024,
@@ -200,8 +293,10 @@ def prepare(img_path: str, out_path: str | None = None, size: int = 1024,
     if do_remove_bg and img.getextrema()[-1][0] >= 250:
         got = _remove_bg(img)
         if np.array(got.split()[-1]).min() < 250:
-            img = got
+            img, recovered = _recover_bright_subject(img, got)
             steps.append("去背景")
+            if recovered:
+                steps.append("恢复白底浅色主体的低透明度区域")
         else:
             steps.append("去背景（无变化）")
 

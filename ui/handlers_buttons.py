@@ -156,7 +156,15 @@ def on_btn_export_stl(state: dict, D):
     # outputs=[state] + ui_outputs）。on_submit 那种 ("", state, …) 的形状在这里会把 "" 写进 state。
     reply = (result.get("reply") or "").strip() or f"STL 已导出（{T.human(el)}）"
     # 文件卡片不用在这里单独返回：state["stl_path"] 已写好，D._update_ui 会按它显示卡片
-    yield (prj, *D._update_ui_with_note(prj, reply, ring=ring_html("stl", el, done=True)))
+    if not result.get("reply") and not result.get("stl_path"):
+        reply = "STL 导出未返回文件，请检查模型后重试。"
+    if not prj.get("path"):
+        yield (prj, *D._update_ui_with_note(prj, reply, ring=ring_html("stl", el, done=True)))
+        return
+    if not prj.get("conversation") or prj["conversation"][-1].get("ai_reply") != reply:
+        D.conv._append_conversation(prj, "assistant", "", reply)
+        if prj.get("path"):
+            pm.save_project(prj)
     yield (prj, *D._update_ui(prj, ring=ring_html("stl", el, done=True)))
 
 def on_btn_edit(state: dict, D):

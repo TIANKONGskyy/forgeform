@@ -1,60 +1,123 @@
 # -*- coding: utf-8 -*-
-"""原生作品库：直接读本机 projects/ 生成卡片（2026-12-06）。
-
-不依赖站点：铸想自己就能列出做过的作品、看缩略图、下载 GLB/STL。
-"""
+"""原生作品库：projects/ + outputs/agent 的全部产物卡片。"""
 from __future__ import annotations
 
 import html
+import json
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 PROJECTS = ROOT / "projects"
+AGENT_OUT = ROOT / "outputs" / "agent"
 
 
 def _thumb(p: Path) -> str:
     for name in ("preview.png", "selected.jpg", "selected.png"):
         f = p / name
         if f.is_file():
-            return f"/file={f.as_posix()}"
+            return f"/gradio_api/file={quote(f.as_posix(), safe='/:')}"
     cand = sorted((p / "candidates").glob("*")) if (p / "candidates").is_dir() else []
-    return f"/file={cand[0].as_posix()}" if cand else ""
+    return (f"/gradio_api/file={quote(cand[0].as_posix(), safe='/:')}"
+            if cand and cand[0].is_file() else "")
 
 
 def _size(f: Path) -> str:
     try:
-        return f"{f.stat().st_size / 1048576:.1f} MB"
+        n = f.stat().st_size
+        if n < 1024:
+            return f"{n} B"
+        return f"{n / 1024:.1f} KB" if n < 1048576 else f"{n / 1048576:.1f} MB"
     except OSError:
         return ""
 
 
-def gallery_html(limit: int = 12) -> str:
-    if not PROJECTS.is_dir():
-        return "<div class='ff-gallery'><div class='ff-g-empty'>还没有作品，先做一件吧</div></div>"
+def _url(f: Path) -> str:
+    return "/gradio_api/file=" + quote(f.as_posix(), safe="/:")
+
+
+def _project_cards(limit: int = 12) -> list[str]:
     rows = []
-    for p in sorted((x for x in PROJECTS.iterdir() if x.is_dir()), key=lambda x: x.stat().st_mtime, reverse=True)[:limit]:
+    if not PROJECTS.is_dir():
+        return rows
+    for p in sorted((x for x in PROJECTS.iterdir() if x.is_dir()),
+                    key=lambda x: x.stat().st_mtime, reverse=True):
+        if len(rows) >= limit:
+            break
         meta = p / "meta.json"
         title = p.name
         try:
-            import json
             data = json.loads(meta.read_text(encoding="utf-8"))
             title = (data.get("user_prompt") or data.get("base_prompt") or title)[:28]
         except (OSError, ValueError):
             pass
         thumb = _thumb(p)
-        img = f"<img src='{thumb}' loading='lazy' alt=''>" if thumb else "<div class='ff-g-noimg'>无预览</div>"
-        glb = p / "model.glb"
-        stl = p / "model.stl"
-        links = []
-        if glb.is_file():
-            links.append(f"<a href='/file={glb.as_posix()}' download>GLB {_size(glb)}</a>")
-        if stl.is_file():
-            links.append(f"<a href='/file={stl.as_posix()}' download>STL {_size(stl)}</a>")
+        has_model = (p / "model.glb").is_file() or (p / "model.stl").is_file()
+        if not thumb and not has_model:
+            continue
+        img = (f"<img src='{thumb}' loading='lazy' alt=''>" if thumb
+               else "<div class='ff-g-noimg'>无预览</div>")
+        links = [f"<a href='{thumb}' download>下载图片</a>"] if thumb else []
+        for label, name in (("GLB", "model.glb"), ("STL", "model.stl")):
+            f = p / name
+            if f.is_file():
+                links.append(f"<a href='{_url(f)}' download>{label} {_size(f)}</a>")
         rows.append(
             "<div class='ff-g-card'>" + img +
             f"<div class='ff-g-title'>{html.escape(str(title))}</div>"
-            f"<div class='ff-g-meta'>{p.name}</div>"
+            f"<div class='ff-g-meta'>{html.escape(p.name)}</div>"
             f"<div class='ff-g-links'>{' · '.join(links) or '<span>仅预览</span>'}</div></div>"
         )
-    return ("<div class='ff-gallery'><div class='ff-g-head'>作品库"
-            f"<span>本机 {len(rows)} 件</span></div><div class='ff-g-grid'>" + "".join(rows) + "</div></div>")
+    return rows
+
+
+def _agent_cards(limit: int = 18) -> list[str]:
+    rows = []
+    if not AGENT_OUT.is_dir():
+        return rows
+    dirs = sorted((x for x in AGENT_OUT.iterdir() if x.is_dir()),
+                  key=lambda x: x.stat().st_mtime, reverse=True)
+    for p in dirs:
+        # 一个目录可能同时有 pptx/docx/xlsx/website
+        for f in sorted(p.iterdir()):
+            if not f.is_file():
+                continue
+            low = f.name.lower()
+            kind, label = "", ""
+            if low.endswith(".pptx"):
+                kind, label = "pptx", "PPT"
+            elif low.endswith(".docx"):
+                kind, label = "docx", "Word"
+            elif low.endswith(".xlsx"):
+                kind, label = "xlsx", "Excel"
+            elif low == "index.html":
+                kind, label = "website", "网站"
+            if not kind:
+                continue
+            title = p.name
+            # 取目录名的前段（时间戳前的标题）
+            if "-" in title and title.rsplit("-", 1)[-1].isdigit():
+                title = title.rsplit("-", 1)[0]
+            link = _url(f) if kind == "website" else _url(f)
+            target = " target='_blank' rel='noopener'" if kind == "website" else " download"
+            icon = {"pptx": "PPT", "docx": "W", "xlsx": "X", "website": "WEB"}[kind]
+            rows.append(
+                f"<div class='ff-g-card ff-g-{kind}'>"
+                f"<div class='ff-g-type'>{icon}</div>"
+                f"<div class='ff-g-title'>{html.escape(title[:28])}</div>"
+                f"<div class='ff-g-meta'>{label} · {_size(f)}</div>"
+                f"<div class='ff-g-links'><a href='{link}'{target}>打开</a></div></div>"
+            )
+            if len(rows) >= limit:
+                return rows
+    return rows
+
+
+def gallery_html(limit: int = 12) -> str:
+    rows = _project_cards(limit) + _agent_cards(18)
+    if not rows:
+        return ("<div class='ff-gallery'><div class='ff-g-empty'>"
+                "还没有产物，先做一件吧</div></div>")
+    return ("<div class='ff-gallery'><div class='ff-g-head'>所有产物"
+            f"<span>图片 / 3D / PPT / 文档 / 表格 / 网站</span></div>"
+            "<div class='ff-g-grid'>" + "".join(rows) + "</div></div>")

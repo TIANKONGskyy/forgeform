@@ -3,7 +3,7 @@
   if (window.__ffAgentHooked) return;
   window.__ffAgentHooked = true;
   const allowed = ['chatbox','chat_input','send_btn','history_dd','new_project_top',
-    'btn_gen','btn_model','btn_stl','btn_edit','btn_refine','btn_new',
+    'btn_gen','btn_work','btn_image_only','btn_model','btn_stl','btn_edit','btn_refine','btn_new',
     'quality_radio','img_model_dd','model_3d_dd','glb_viewer','stl_file',
     'asset_drawer','asset_gallery','asset_pick','setup_hint','hw_panel'];
   const allowSet = new Set(allowed);
@@ -159,23 +159,4 @@
   consumeEvents();
   setTimeout(reportSnapshot, 1000);
   setInterval(reportSnapshot, 3000);
-  // window/session reporting (M8)
-  let lastWin = "";
-  async function reportWindow() {
-    try {
-      const sig = JSON.stringify([innerWidth, innerHeight, !!document.fullscreenElement, document.hidden]);
-      if (sig === lastWin) return;
-      lastWin = sig;
-      await fetch("/agent/window", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ width: innerWidth, height: innerHeight,
-                               fullscreen: !!document.fullscreenElement, minimized: document.hidden }),
-      });
-    } catch (e) {}
-  }
-  setTimeout(() => { reportWindow(); setInterval(reportWindow, 1000); }, 1500);
-  if (typeof document.addEventListener === "function") {
-    document.addEventListener("fullscreenchange", reportWindow);
-    document.addEventListener("visibilitychange", reportWindow);
-  }
 })();

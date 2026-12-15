@@ -891,6 +891,11 @@ class ConversationManager:
                 else:
                     reply_parts.append(f"生成失败：{r.get('error')}")
 
+            elif name.startswith("forgeform_") or name == "read_outputs":
+                from . import forgeform_ops as _ff
+                r = _ff.dispatch("forgeform_outputs" if name == "read_outputs" else name, a or {}, st)
+                reply_parts.append(r.get("summary") or ("完成" if r.get("ok") else str(r.get("error") or "失败")))
+
             elif name == "new_conversation":
                 st = self.new_project()
                 self.current_project = st

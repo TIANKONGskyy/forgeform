@@ -70,7 +70,7 @@ class Region:
 
 REGIONS: dict[str, Region] = {r.id: r for r in (
     Region("chat", "创作对话", elem_ids=("chatbox", "chat_input", "send_btn")),
-    Region("actions", "动作区", elem_ids=("btn_gen", "btn_model", "btn_stl", "btn_edit",
+    Region("actions", "动作区", elem_ids=("btn_gen", "btn_work", "btn_image_only", "btn_model", "btn_stl", "btn_edit",
                                           "btn_refine", "btn_new")),
     Region("settings", "画质与模型",
                            elem_ids=("quality_radio", "img_model_dd", "model_3d_dd"), default_open=True),

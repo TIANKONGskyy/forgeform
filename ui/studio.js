@@ -5,8 +5,69 @@ if (desktopMode) document.body.classList.add('desktop-mode');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('toast').hidden=true,6500)}
 async function api(path,data){const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:data===undefined?undefined:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j}
+// Session-only activity. Never store payloads, model paths, or API responses.
+const activity=[];
+const pendingActions=new Set();
+let settingsEdited=false, catalogLoaded=false, catalogLoading=false, saving=false;
+let lastJobState='';
+let quickPending=false;
+function renderActivity(){
+  const filter=$('ops-filter').value.trim().toLowerCase();
+  const rows=activity.filter(row=>row.text.toLowerCase().includes(filter));
+  $('ops-items').innerHTML=rows.map(row=>'<div class="op-entry"><time>'+esc(row.time)+'</time><span>'+esc(row.text)+'</span></div>').join('') ||
+    '<div class="empty">'+(filter?'没有匹配的记录':'当前窗口还没有任务记录')+'</div>';
+}
+function recordActivity(text){
+  activity.unshift({text,time:new Date().toLocaleTimeString('zh-CN',{hour12:false})});
+  activity.length=Math.min(activity.length,80);
+  if(!$('ops').hidden)renderActivity();
+}
+function observeJob(j){
+  const key=[j.kind,j.label,j.status].join('|');
+  if(key===lastJobState)return;
+  lastJobState=key;
+  if(j.status==='idle')return;
+  const labels={queued:'等待中',running:'进行中',pausing:'正在暂停',paused:'已暂停',done:'已完成',failed:'未完成',cancelling:'正在取消',cancelled:'已取消'};
+  recordActivity((j.label||j.kind||'本机任务')+' · '+(labels[j.status]||j.status));
+}
+$('ops-filter').addEventListener('input',renderActivity);
+$('ops-refresh').onclick=async e=>{
+  const btn=e.currentTarget;
+  btn.disabled=true;
+  try{await poll(); renderActivity(); if(!window.connectionError)toast('进度已刷新');}
+  finally{btn.disabled=false;}
+};
+function filterCatalog(){
+  const filter=$('model-filter').value.trim().toLowerCase();
+  const cards=[...$('catalog').querySelectorAll('.catalog-item')];
+  let count=0;
+  for(const card of cards){
+    card.hidden=!card.textContent.toLowerCase().includes(filter);
+    if(!card.hidden)count++;
+  }
+  $('model-count').textContent=filter?'匹配 '+count+' / '+cards.length+' 个模型':'共 '+cards.length+' 个模型';
+}
+$('model-filter').addEventListener('input',filterCatalog);
+function locationChanged(){
+  return !!scanData && $('model-root').value.trim()!==(scanData.model_root||'').trim();
+}
+function syncControls(){
+  const pathChanged=locationChanged();
+  $('root-hint').textContent=pathChanged?'保存位置已更改，请重新检测后再安装。':'';
+  $('install').disabled=jobBusy||!selected||pathChanged||pendingActions.has('install');
+  $('save-config').disabled=jobBusy||saving||!catalogLoaded;
+  $('qs-go').disabled=jobBusy||quickPending||!window.__qs;
+  for(const name of ['scan','runtime','launch','cancel','pause','resume']){
+    if(pendingActions.has(name))$(name).disabled=true;
+  }
+}
+$('model-root').addEventListener('input',syncControls);
+$('settings').addEventListener('input',()=>{
+  settingsEdited=true;
+  $('save-result').textContent='尚未保存';
+});
 function page(id){
-  const labels={overview:'工作台',setup:'安装与环境',models:'模型与配置',version:'版本与更新',create:'创作空间',assets:'作品库'};
+  const labels={overview:'工作台',setup:'安装与环境',models:'模型与配置',version:'版本与更新',create:'创作空间',assets:'作品库',ops:'操作记录'};
   if(!Object.prototype.hasOwnProperty.call(labels,id)) return;
   document.querySelectorAll('.page').forEach(e=>e.hidden=e.id!==id);
   document.querySelectorAll('.rail button[data-page]').forEach(e=>{
@@ -16,12 +77,20 @@ function page(id){
     else e.removeAttribute('aria-current');
   });
   $('breadcrumb').textContent=labels[id];
-  if(id==='models'){catalog();refreshDelModel();if(typeof refreshKeys==='function')refreshKeys();}
+  if(id==='ops')renderActivity();
+  if(id==='models'){if(!settingsEdited&&!catalogLoading)catalog();refreshDelModel();if(typeof refreshKeys==='function')refreshKeys();}
   if(id==='overview'){hwStart();}else{hwStop();}
   if(id==='assets'){syncAssetsFrame();}
   if(id==='create'){autoEnterCreate();}
+  window.scrollTo(0,0);
 }
-document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>page(b.dataset.page)));
+document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',event=>{
+  event.preventDefault();
+  const id=b.dataset.page;
+  window.__ffAutoWorkspace=true;
+  if(location.hash!=='#'+id)history.pushState({},'', '#'+id);
+  page(id);
+}));
 // 深链接挪到文件末尾再执行。
 // ★ 2026-11-16 事故：这段原来放在这里（第 8 行），而 `page()` 会调 hwStop()，
 //   `HW` 是后面才 `const` 声明的 —— 带 #create / #setup 打开时直接抛
@@ -45,33 +114,69 @@ if(localStorage.getItem('forgeform-theme')==='light')document.body.classList.add
 //   · 立刻把按钮置灰 + 顶栏写"正在…" + toast 一句，让点击必有回显
 //   · 出错时把错误同时写进顶栏和 toast（不再只有一个转瞬即逝的提示）
 const ACTION_LABEL={scan:'检测环境',runtime:'安装基础环境',install:'安装所选方案',
-  launch:'打开创作空间',cancel:'取消任务',keys:'密钥操作',calibrate:'校准本机耗时',
+  launch:'打开创作空间',cancel:'取消任务',pause:'暂停下载',resume:'继续安装',keys:'密钥操作',calibrate:'校准本机耗时',
   location:'安装位置',firstrun:'一键开始',cloud:'云端配置',update:'更新铸想'};
 async function action(name,data={},btn=null){
+  if(pendingActions.has(name))return;
+  pendingActions.add(name);
   const label=ACTION_LABEL[name]||name;
   const old=btn?btn.textContent:'';
-  if(btn){btn.disabled=true;btn.textContent='处理中…'}
-  toast('已提交：'+label);
+  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent=label+'中…'}
+  toast('正在提交 · '+label);
   try{$('top-status').textContent=label+'中…'}catch(e){}
   try{
-    if(name!=='cancel'&&name!=='pause')lastAction={name,data};
     const r=await api(name,data);
+    if(!['cancel','pause'].includes(name))lastAction={name,data};
+    recordActivity(label+' · 已提交');
     await poll();
-    toast(label+'：已提交成功');
+    toast(label+' · 已提交');
     return r;
   }catch(e){
     const msg=label+'失败：'+(e&&e.message||e);
+    recordActivity(label+' · 提交失败');
+    if(name==='launch')launchPending=false;
     toast(msg);
     try{$('top-status').textContent='操作失败'}catch(_){}
     throw e;
   }finally{
-    if(btn){btn.disabled=jobBusy && ['scan','runtime','launch','install'].includes(btn.id);btn.textContent=old||'确定'}
+    pendingActions.delete(name);
+    if(btn){
+      btn.removeAttribute('aria-busy');
+      btn.disabled=jobBusy && ['scan','runtime','launch','install','version-update'].includes(btn.id);
+      btn.textContent=old||'确定';
+    }
+    syncControls();
   }
 }
-$('scan').onclick=(ev)=>action('scan',{model_root:$('model-root').value},ev.currentTarget);$('runtime').onclick=(ev)=>action('runtime',{},ev.currentTarget);$('install').onclick=(ev)=>{if(selected)action('install',{key:selected,llm:$('install-llm').value},ev.currentTarget)};$('cancel').onclick=()=>action('cancel');$('pause').onclick=()=>action('pause');$('resume').onclick=()=>action('resume');$('launch').onclick=(ev)=>{launchPending=true;action('launch',{},ev.currentTarget)};
-function renderScan(s){if(!s||s.scanned_at===lastScan)return;lastScan=s.scanned_at;scanData=s;selected=s.default;$('install-llm').innerHTML='<option value="">按方案自动选择 / 复用已有服务</option>'+(s.llm_choices||[]).map(c=>`<option value="${esc(c.model)}" ${c.fits?'':'disabled'}>${esc(c.label)} · ${c.size_gb} GB${c.fits?'':' · 资源不足'}</option>`).join('');$('model-root').value=s.model_root;const h=s.hardware;$('hardware').innerHTML=[['显卡',h.gpu_name||'未检测到 NVIDIA',`${h.vram_gb} GB 显存 · 空闲 ${h.vram_free_gb} GB`],['系统内存',`${h.ram_gb} GB`,h.ram_available_gb==null?'加载峰值需额外余量':`当前可用 ${h.ram_available_gb} GB`],['可用磁盘',`${h.disk_free_gb} GB`,'按模型保存位置检测'],['CUDA',h.cuda_driver_max?'驱动支持 '+h.cuda_driver_max:'未检测到',h.cuda_toolkit?'工具包 '+h.cuda_toolkit:'未检测到本地工具包'],['已有环境',s.frameworks.filter(f=>f.alive).length+' 个','只读探测，不预热模型']].map(([a,b,c])=>`<article><small>${esc(a)}</small><strong>${esc(b)}</strong><p>${esc(c)}</p></article>`).join('');$('frameworks').innerHTML=s.frameworks.map(f=>`<span class="${f.alive?'found':''}" title="${esc(f.detail||f.note)}">${f.alive?'●':'○'} ${esc(f.label)}${f.alive&&f.model_count&& !f.key.startsWith('comfyui')?' · '+f.model_count+' 个模型':''}</span>`).join('')+(s.frameworks||[]).filter(f=>f.key==='diffusers'&&f.note).map(f=>`<p class="framework-warning">${esc(f.note)}</p>`).join('');const checks=$('configured-checks');if(checks)checks.remove();const report=document.createElement('div');report.id='configured-checks';report.innerHTML=(s.configured||[]).map(c=>`<p class="muted">${esc(c.stage)} · ${esc(c.model)} · ${esc(c.detail)}</p>`).join('');$('frameworks').after(report);$('scan-time').textContent=s.cached?'已复用上次检测，资源已刷新':'刚刚检测';$('plans').innerHTML=s.profiles.map(p=>`<button class="plan ${p.key===selected?'selected':''}" data-plan="${esc(p.key)}" ${!p.fits?'disabled':''}><span class="tag">${p.key===s.default?'推荐方案':p.fits?'可选方案':'当前不适合'}</span><h3>${esc(p.name)}</h3><p>${esc(p.desc)}</p><div class="size">${p.download_gb} <small>GB 下载</small></div><p>${esc(p.reason)}</p>${(p.quant_hints||[]).map(h=>`<div class="hint">${esc(h.model)} · ${esc(h.quant)}${h.offload?' / 内存卸载':''}<br>预计显存 ${h.vram_need_gb} GB · 内存 ${h.ram_need_gb} GB${h.fits?'':' · 资源需复核'}</div>`).join('')}</button>`).join('')||'<div class="empty">没有找到可用方案。可在模型与配置中接入已有服务。</div>';$('plans').querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>{selected=b.dataset.plan;$('plans').querySelectorAll('.plan').forEach(p=>p.classList.toggle('selected',p===b));$('install').disabled=jobBusy;installationEstimate()});$('install').disabled=jobBusy||!selected;installationEstimate();}
-async function catalog(){try{const s=await api('catalog');models=s.models;for(const [id,kind] of [['image','image'],['mesh','3d']]){const e=$(id);const current=s.config.stages[kind]?.default_model||'';const options=models.filter(p=>p.kind===kind);e.innerHTML='<option value="">保持当前模型</option>'+options.map(p=>`<option value="${esc(p.id)}" ${p.unavailable_reason?'disabled':''}>${esc(p.label)}${p.unavailable_reason?' · 暂不可用':''}${p.installed?' · 本地已有':''}</option>`).join('');if(options.some(p=>p.id===current))e.value=current;e.onchange=()=>{$(id+'_path').value=options.find(p=>p.id===e.value)?.path||''};e.onchange();}$('mode').value=s.config.backend.mode||'auto';$('mode').dispatchEvent(new Event('change',{bubbles:true}));$('catalog').innerHTML=models.map(p=>`<div class="catalog-item"><b>${esc(p.label)}</b><p class="${p.installed?'installed':''}">${p.unavailable_reason?esc(p.unavailable_reason):p.installed?'本地已有':'待安装'} · ${esc(p.kind)}</p><p>${esc(p.path||p.repo)}</p></div>`).join('')}catch(e){toast(e.message)}}
-$('settings').onsubmit=async e=>{e.preventDefault();try{const r=await api('config',{mode:$('mode').value,quant:$('quant').value,image:$('image').value,'3d':$('mesh').value,image_path:$('image_path').value,'3d_path':$('mesh_path').value,llm:$('llm').value,endpoint:$('endpoint').value});$('save-result').textContent=r.message;toast('配置已保存')}catch(e){$('save-result').textContent=e.message;toast(e.message)}};
+for(const name of ['scan','runtime','install','cancel','pause','resume','launch']){
+  $(name).onclick=ev=>{
+    if(name==='install'&&(!selected||locationChanged()))return;
+    if(name==='launch')launchPending=true;
+    const data=name==='scan'?{model_root:$('model-root').value.trim()}:
+      name==='install'?{key:selected,llm:$('install-llm').value}:{};
+    action(name,data,ev.currentTarget).catch(()=>{ /* action displays the error */ });
+  };
+}
+function renderScan(s){if(!s||s.scanned_at===lastScan)return;lastScan=s.scanned_at;scanData=s;selected=s.profiles.some(p=>p.key===s.default&&p.fits)?s.default:'';$('install-llm').innerHTML='<option value="">按方案自动选择 / 复用已有服务</option>'+(s.llm_choices||[]).map(c=>`<option value="${esc(c.model)}" ${c.fits?'':'disabled'}>${esc(c.label)} · ${c.size_gb} GB${c.fits?'':' · 资源不足'}</option>`).join('');$('model-root').value=s.model_root;const h=s.hardware;$('hardware').innerHTML=[['显卡',h.gpu_name||'未检测到 NVIDIA',`${h.vram_gb} GB 显存 · 空闲 ${h.vram_free_gb} GB`],['系统内存',`${h.ram_gb} GB`,h.ram_available_gb==null?'加载峰值需额外余量':`当前可用 ${h.ram_available_gb} GB`],['可用磁盘',`${h.disk_free_gb} GB`,'按模型保存位置检测'],['CUDA',h.cuda_driver_max?'驱动支持 '+h.cuda_driver_max:'未检测到',h.cuda_toolkit?'工具包 '+h.cuda_toolkit:'未检测到本地工具包'],['已有环境',s.frameworks.filter(f=>f.alive).length+' 个','只读探测，不预热模型']].map(([a,b,c])=>`<article><small>${esc(a)}</small><strong>${esc(b)}</strong><p>${esc(c)}</p></article>`).join('');$('frameworks').innerHTML=s.frameworks.map(f=>`<span class="${f.alive?'found':''}" title="${esc(f.detail||f.note)}">${f.alive?'●':'○'} ${esc(f.label)}${f.alive&&f.model_count&& !f.key.startsWith('comfyui')?' · '+f.model_count+' 个模型':''}</span>`).join('')+(s.frameworks||[]).filter(f=>f.key==='diffusers'&&f.note).map(f=>`<p class="framework-warning">${esc(f.note)}</p>`).join('');const checks=$('configured-checks');if(checks)checks.remove();const report=document.createElement('div');report.id='configured-checks';report.innerHTML=(s.configured||[]).map(c=>`<p class="muted">${esc(c.stage)} · ${esc(c.model)} · ${esc(c.detail)}</p>`).join('');$('frameworks').after(report);$('scan-time').textContent=s.cached?'已复用上次检测，资源已刷新':'刚刚检测';$('plans').innerHTML=s.profiles.map(p=>`<button class="plan ${p.key===selected?'selected':''}" aria-pressed="${p.key===selected}" data-plan="${esc(p.key)}" ${!p.fits?'disabled':''}><span class="tag">${p.key===s.default?'推荐方案':p.fits?'可选方案':'当前不适合'}</span><h3>${esc(p.name)}</h3><p>${esc(p.desc)}</p><div class="size">${p.download_gb} <small>GB 下载</small></div><p>${esc(p.reason)}</p>${(p.quant_hints||[]).map(h=>`<div class="hint">${esc(h.model)} · ${esc(h.quant)}${h.offload?' / 内存卸载':''}<br>预计显存 ${h.vram_need_gb} GB · 内存 ${h.ram_need_gb} GB${h.fits?'':' · 资源需复核'}</div>`).join('')}</button>`).join('')||'<div class="empty">没有找到可用方案。可在模型与配置中接入已有服务。</div>';$('plans').querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>{selected=b.dataset.plan;$('plans').querySelectorAll('.plan').forEach(p=>{p.classList.toggle('selected',p===b);p.setAttribute('aria-pressed',String(p===b))});syncControls();installationEstimate()});$('install').disabled=jobBusy||!selected;installationEstimate();}
+async function catalog(){
+  catalogLoading=true;
+  catalogLoaded=false;
+  syncControls();
+  try{const s=await api('catalog');models=s.models;if(!settingsEdited) { for(const [id,kind] of [['image','image'],['mesh','3d']]){const e=$(id);const current=s.config.stages[kind]?.default_model||'';const options=models.filter(p=>p.kind===kind);e.innerHTML='<option value="">保持当前模型</option>'+options.map(p=>`<option value="${esc(p.id)}" ${p.unavailable_reason?'disabled':''}>${esc(p.label)}${p.unavailable_reason?' · 暂不可用':''}${p.installed?' · 本地已有':''}</option>`).join('');if(options.some(p=>p.id===current))e.value=current;e.onchange=()=>{$(id+'_path').value=options.find(p=>p.id===e.value)?.path||''};e.onchange();}$('mode').value=s.config.backend.mode||'auto';$('mode').dispatchEvent(new Event('change',{bubbles:true}));} $('catalog').innerHTML=models.map(p=>`<div class="catalog-item"><b>${esc(p.label)}</b><p class="${p.installed?'installed':''}">${p.unavailable_reason?esc(p.unavailable_reason):p.installed?'本地已有':'待安装'} · ${esc(p.kind)}</p><p>${esc(p.path||p.repo)}</p></div>`).join('');filterCatalog();catalogLoaded=true;
+  }catch(e){toast(e.message)}
+  finally{catalogLoading=false;syncControls()}
+}
+$('settings').onsubmit=async e=>{e.preventDefault();
+  if(saving||jobBusy||!catalogLoaded)return;
+  saving=true;syncControls();
+  $('save-config').textContent='保存中…';
+  $('save-result').textContent='';
+  settingsEdited=false;
+  try{const r=await api('config',{mode:$('mode').value,quant:$('quant').value,image:$('image').value,'3d':$('mesh').value,image_path:$('image_path').value,'3d_path':$('mesh_path').value,llm:$('llm').value,endpoint:$('endpoint').value});$('save-result').textContent=settingsEdited?'仍有改动尚未保存':r.message;
+    recordActivity('模型配置 · 已保存');toast('配置已保存')
+  }catch(e){settingsEdited=true;$('save-result').textContent=e.message;toast(e.message)}
+  finally{saving=false;$('save-config').textContent='保存配置';syncControls()}
+};
 // A live process is not yet a listening Gradio service. Probe its real
 // config before assigning iframe.src; browsers fire iframe load even for an
 // error page, so an early assignment otherwise leaves a permanently blank tab.
@@ -191,7 +296,7 @@ function renderDownload(j){
   }else parallel.replaceChildren();
 }
 async function poll(){try{const s=await api('status'),j=s.job;window.connectionError=false;
-  jobBusy=jobIsBusy(j.status);
+  jobBusy=jobIsBusy(j.status);observeJob(j);
   const showJob=$('show-job'); if(showJob) showJob.hidden=j.status==='idle';
   try{if(launchPending&&!s.ready){const el=document.querySelector('#create-empty p');if(el)el.textContent='创作空间正在启动（约 10-20 秒，首次加载更久）…'}}catch(_){}
   await syncWorkspace(s);
@@ -201,7 +306,7 @@ async function poll(){try{const s=await api('status'),j=s.job;window.connectionE
       }
       renderScan(s.snapshot);$('top-status').textContent=jobBusy?(j.status==='cancelling'?'正在取消，等待任务退出':j.label):s.runtime_ready?'环境已安装':'待准备环境';$('job').hidden=j.status==='idle'&&!s.install_session;$('pause').hidden=j.status!=='running'||j.kind!=='install';$('resume').hidden=jobBusy||!s.install_session;if(j.status==='idle'&&s.install_session){j.label='上次安装中断，可继续安装';}$('job-title').textContent=j.label;$('job-kind').textContent=({running:'正在进行',cancelling:'正在取消，等待任务退出',pausing:'正在暂停，等待任务退出',paused:'已暂停',done:'完成',failed:'未完成 · 可重试',cancelled:'已取消'})[j.status]||'';$('logs').textContent=j.logs.join('\n');$('cancel').hidden=!jobBusy;$('cancel').disabled=j.status!=='running';$('cancel').textContent=j.status==='cancelling'?'正在取消…':'取消任务';if(j.total){$('progress').max=j.total;$('progress').value=j.step;$('job-step').textContent=`已完成 ${j.step} / ${j.total} 个步骤`}else{$('progress').removeAttribute('value');$('job-step').textContent=jobBusy?'正在处理，详细记录会持续更新。':''}
 // 下载中的文件级进度：只显示"第几步"时，30 GB 的模型看着像卡死
-if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;if(lastAction?.name==='update'&&j.status==='done'){versionAvailable=false;versionRestartPending=true;$('update-badge').hidden=true;$('version-update').disabled=true;$('version-message').textContent='更新完成，请关闭并重新打开铸想。';}renderInstallTasks(j);renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
+if($('version-update')) $('version-update').disabled=jobBusy||!versionAvailable;if(lastAction?.name==='update'&&j.status==='done'){versionAvailable=false;versionRestartPending=true;$('update-badge').hidden=true;$('version-update').disabled=true;$('version-message').textContent='更新完成，请关闭并重新打开铸想。';}renderInstallTasks(j);renderDownload(j);for(const id of ['scan','runtime','launch','qs-go']){const button=$(id);if(button)button.disabled=jobBusy;}$('install').disabled=jobBusy||!selected;if(j.status==='failed'||j.status==='cancelled'){launchPending=false;if(lastAction&&!$('retry')){const b=document.createElement('button');b.id='retry';b.textContent='重试此任务';b.onclick=()=>{if(lastAction)action(lastAction.name,lastAction.data)};$('job').append(b)}}else $('retry')?.remove();syncControls()}catch(e){$('top-status').textContent='连接中断';if(!window.connectionError){toast('本地服务连接中断，请重新打开启动程序');window.connectionError=true}}}
 
 // 2026-12-07: one-click uninstall (ForgeForm + its venv/models + the Ollama/ComfyUI
 // pieces it installed). Confirmation is required because it deletes data.
@@ -302,7 +407,7 @@ $('purge-all')?.addEventListener('click', async () => {
 
 function installationEstimate(){
   const plan=scanData?.profiles.find(p=>p.key===selected);
-  const choice=scanData?.llm_choices.find(c=>c.model===$('install-llm').value);
+  const choice=scanData?.llm_choices?.find(c=>c.model===$('install-llm').value);
   if(!plan){$('install-estimate').textContent='';return}
   let size=plan.download_gb;
   if(choice){
@@ -444,6 +549,7 @@ setInterval(()=>checkVersion(false),6*60*60*1000);
 window.addEventListener('online',()=>checkVersion(false));
 $('version-update')?.addEventListener('click',async()=>{
   if(!versionAvailable||jobBusy)return;
+  if(!confirm('现在更新铸想？请先保存作品并关闭创作空间。更新完成后需要重新启动。'))return;
   $('version-message').textContent='正在更新，请查看下方任务记录。';
   try{await action('update',{},$('version-update'));}catch(e){$('version-message').textContent='更新失败：'+e.message;}
 });
@@ -505,6 +611,8 @@ async function refreshKeys(){
 }
 
 $('key-issue')?.addEventListener('click', async ()=>{
+  if(!$('key-ttl').reportValidity())return;
+  $('key-issue').disabled=true;
   const label = ($('key-label')?.value || '').trim() || 'default';
   const ttl = parseInt($('key-ttl')?.value || '90', 10);
   $('key-msg').textContent = '正在生成…';
@@ -515,6 +623,7 @@ $('key-issue')?.addEventListener('click', async ()=>{
     $('key-label').value = '';
     refreshKeys();
   }catch(e){ $('key-msg').textContent = '生成失败：'+(e.message||e); }
+  finally{$('key-issue').disabled=false;}
 });
 
 $('key-list')?.addEventListener('click', async (ev)=>{
@@ -561,12 +670,15 @@ async function refreshQuick(){
       sub.textContent = '没有完整的出图和建模方案，一键开始将只打开界面；可在「安装与环境」中配置模型。';
     }
     window.__qs = s;
+    const go=$('qs-go');
+    if(go)syncControls(); if(go)go.textContent=fastest?(fastest.gb>0?'下载并开始':'开始创作'):'打开界面';
   }catch(e){ sub.textContent = '检查失败：' + (e.message||e); }
 }
 
 $('qs-go')?.addEventListener('click', async ()=>{
   const btn = $('qs-go'), msg = $('qs-msg');
-  btn.disabled = true;
+  if(quickPending)return;
+  quickPending=true;btn.disabled=true;
   msg.textContent = '正在配置…';
   try{
     const r = await api('firstrun', {mode:'auto', launch:true});
@@ -574,7 +686,7 @@ $('qs-go')?.addEventListener('click', async ()=>{
     if(r.download_started){
       // 下载已经开起来了 —— 就地显示进度，别让用户再去别的页面点一次
       msg.textContent = `${r.name}：开始下载约 ${r.gb} GB，界面现在就能用`;
-      pollQuickDownload();
+      quickPending=false;jobBusy=true;pollQuickDownload();
       return;
     }
     msg.textContent = r.need_download
@@ -583,9 +695,10 @@ $('qs-go')?.addEventListener('click', async ()=>{
     if(!r.need_download){
       setTimeout(()=>{ location.hash='#create'; location.reload(); }, 900);
     }else{
-      btn.disabled = false;
+      quickPending=false;btn.disabled=false;
     }
   }catch(e){
+    quickPending=false;
     msg.textContent = '失败：' + (e.message||e);
     btn.disabled = false;
   }
@@ -685,7 +798,9 @@ ping(); setInterval(ping, 5000);
 (function(){
   try{
     const h=(location.hash||'').replace('#','');
-    page(['overview','setup','models','create'].includes(h) ? h : 'overview');
+    if(h)window.__ffAutoWorkspace=true;
+    page(['overview','setup','models','create','assets','ops','version'].includes(h) ? h : 'overview');
+    window.addEventListener('popstate',()=>page(location.hash.slice(1)||'overview'));
   }catch(e){ console.warn('deep-link skipped', e); }
 })();
 
@@ -716,7 +831,16 @@ ping(); setInterval(ping, 5000);
       panel.append(title,dismiss,list);overlay.append(panel);document.body.append(overlay);overlay.onclick=e=>{if(e.target===overlay)close()};trigger.setAttribute('aria-expanded','true');openMenu={panel:overlay,trigger};(list.querySelector('[aria-selected="true"]:not(:disabled)')||list.querySelector('button:not(:disabled)')||dismiss).focus();
     });
   }
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&openMenu){const t=openMenu.trigger;close();t.focus()}});
+  document.addEventListener('keydown',e=>{if(!openMenu)return;
+    if(e.key==='Escape'){const t=openMenu.trigger;close();t.focus();return}
+    if(!['Tab','ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+    const buttons=[...openMenu.panel.querySelectorAll(e.key==='Tab'?'button:not(:disabled)':'.ff-fan-option:not(:disabled)')];
+    if(!buttons.length)return;
+    e.preventDefault();
+    const i=buttons.indexOf(document.activeElement), n=buttons.length;
+    const next=e.key==='Home'?0:e.key==='End'?n-1:(i+(e.key==='ArrowUp'||e.shiftKey?-1:1)+n)%n;
+    buttons[next].focus();
+  });
   function scan(){document.querySelectorAll('select').forEach(enhance)}
   scan();new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
 })();
@@ -732,12 +856,12 @@ ping(); setInterval(ping, 5000);
   window.__ffAutoLaunched = true;
   let tried = false;
   async function autoLaunch() {
-    if (tried) return;
+    if (tried || (typeof launchPending!=='undefined'&&launchPending)) return;
     try {
       const r = await fetch('/api/status', {cache: 'no-store'});
       if (!r.ok) throw Error('状态读取失败');
       const s = await r.json();
-      if (s.ready) { tried = true; return; }
+      if (s.ready || (typeof launchPending!=='undefined'&&launchPending)) { tried = true; return; }
       if (jobIsBusy(s.job?.status)) { setTimeout(autoLaunch, 10000); return; }
       if (!s.runtime_ready) return;
       tried = true;
