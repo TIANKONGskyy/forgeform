@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import pytest
 from backend.dimension_model import parse, build
-from backend.backends.direct import _compact_image_settings
+from backend.backends.direct import _compact_image_settings, _experimental_weights_ready
 from backend.plugins.spec import resolve
 
 
@@ -28,6 +28,14 @@ def test_invalid(body):
     with pytest.raises(ValueError):
         parse('尺寸建模 '+body)
     assert parse('我想要'+body) is None
+
+
+def test_dimension_flexible_punctuation():
+    assert parse('尺寸建模：球体，直径 40 mm。')==('球体',(40.0,),0)
+    assert parse('尺寸建模 收纳盒，100×70×35mm，壁厚2mm')==('收纳盒',(100.0,70.0,35.0),2.0)
+    assert parse('精确建模：圆柱，40×60mm')==('圆柱',(40.0,60.0),0)
+    with pytest.raises(ValueError, match='附加结构'):
+        parse('尺寸建模 收纳盒 100×70×35mm 壁厚2mm 带盖子')
 
 
 def test_agent_round_trip(tmp_path,monkeypatch):
@@ -87,3 +95,25 @@ def test_offline_brand_assets():
     head=brand_head()
     assert 'ff-stack' in head and 'prefers-reduced-motion' in head and 'ffFeedback' in head
     assert 'https://' not in head
+
+
+def test_experimental_presets_need_local_weights(monkeypatch):
+    assert _experimental_weights_ready('sd15', 'some/repo') is True
+    monkeypatch.setattr('huggingface_hub.snapshot_download',
+                        lambda *a, **k: (_ for _ in ()).throw(OSError('not cached')))
+    assert _experimental_weights_ready('tiny_sd', 'segmind/tiny-sd') is False
+    assert _experimental_weights_ready('sd_turbo', 'stabilityai/sd-turbo') is False
+
+
+def test_launch_waits_for_another_studio_instead_of_spawning_twice(tmp_path, monkeypatch):
+    from backend import studio as sm
+    st=sm.Studio(tmp_path)
+    st.attached_workspace=True
+    ready=iter([False,False,True])
+    monkeypatch.setattr(st,'workspace_ready',lambda: next(ready))
+    monkeypatch.setattr(st,'_launch_now',lambda: (_ for _ in ()).throw(AssertionError('must not spawn')))
+    monkeypatch.setattr(sm,'_installation_lock',
+                        lambda root: (_ for _ in ()).throw(RuntimeError('另一窗口正在安装或修改配置，请等待完成后重试')))
+    monkeypatch.setattr(sm.time,'sleep',lambda _s: None)
+    monkeypatch.setattr(st,'log',lambda _s: None)
+    assert st.launch() is None

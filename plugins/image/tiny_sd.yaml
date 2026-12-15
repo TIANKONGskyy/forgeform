@@ -1,6 +1,6 @@
 id: tiny_sd
 kind: image
-label: Segmind Tiny-SD · 轻量参考图（实验）
+label: Segmind Tiny-SD · 轻量参考图（实验，需先下载权重）
 pipeline: StableDiffusionPipeline
 repo: segmind/tiny-sd
 vram_hint: 4

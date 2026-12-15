@@ -7,10 +7,13 @@ import unicodedata
 _NUMBER = r'[0-9]{1,4}(?:\.[0-9]{1,3})?'
 _UNIT = r'(?:mm|毫米|cm|厘米)'
 _COMMAND = re.compile(
-    rf'(?:尺寸建模|精确建模)[:：]?(收纳盒|长方体|圆柱体|圆柱|圆筒|球体|圆锥)'
-    rf'(?:直径)?({_NUMBER})(?:[x×*]({_NUMBER}))?(?:[x×*]({_NUMBER}))?({_UNIT})'
-    rf'(?:[,，]?壁厚({_NUMBER})({_UNIT}))?[。！!]?', re.I)
-HELP = '请写明尺寸和单位，例如「尺寸建模 收纳盒 100×70×35mm 壁厚 2mm」「尺寸建模 圆柱 40×60mm」或「尺寸建模 球体 直径40mm」。圆柱、圆筒和圆锥按直径 × 高度输入。'
+    rf'(?:尺寸建模|精确建模)[:：,，]?(?:请|帮我)?(?:做|生成|建|创建)?(?:一个|个)?'
+    rf'(收纳盒|长方体|圆柱体|圆柱|圆筒|球体|圆锥)[:：,，]?(?:直径)?'
+    rf'({_NUMBER})(?:[x×*]({_NUMBER}))?(?:[x×*]({_NUMBER}))?({_UNIT})'
+    rf'(?:[,，;；]?壁厚({_NUMBER})({_UNIT}))?(.*)', re.I)
+HELP = ('请写明尺寸和单位，例如「尺寸建模 收纳盒 100×70×35mm 壁厚 2mm」'
+        '「尺寸建模：球体，直径 40mm」「尺寸建模 圆柱 40×60mm」。'
+        '圆柱、圆筒和圆锥按直径 × 高度输入；目前不支持带盖等附加结构。')
 
 
 def parse(text):
@@ -20,7 +23,10 @@ def parse(text):
     match = _COMMAND.fullmatch(raw)
     if not match:
         raise ValueError(HELP)
-    name, a, b, c, unit, wall, wu = match.groups()
+    name, a, b, c, unit, wall, wu, tail = match.groups()
+    tail = (tail or '').strip('。！!，,；; ')
+    if tail:
+        raise ValueError('目前只支持基础形体与尺寸/壁厚；不支持附加结构：' + tail[:30])
     def mm(value, u):
         return round(float(value)*(10 if u.lower() in ('cm','厘米') else 1), 4)
     dims = tuple(mm(x,unit) for x in (a,b,c) if x)

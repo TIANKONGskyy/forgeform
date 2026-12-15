@@ -1,6 +1,6 @@
 id: sd_turbo
 kind: image
-label: SD-Turbo · 单步草图（实验）
+label: SD-Turbo · 单步草图（实验，需先下载权重）
 pipeline: StableDiffusionPipeline
 repo: stabilityai/sd-turbo
 vram_hint: 6

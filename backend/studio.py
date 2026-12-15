@@ -1568,7 +1568,20 @@ class Studio:
         with self._launch_lock:
             if self.workspace_ready():
                 return
-            self._launch_now()
+            try:
+                with _installation_lock(self.root):
+                    if self.workspace_ready():
+                        return
+                    self._launch_now()
+            except RuntimeError as exc:
+                # Another Studio/installer process owns the install lock.
+                # Wait for its workspace identity instead of spawning a twin.
+                if '另一窗口' in str(exc):
+                    for _ in range(30):
+                        if self.workspace_ready():
+                            return
+                        time.sleep(.5)
+                raise
 
     def _launch_now(self):
         if not (self.root / '.venv' / '.deps-ok').exists():

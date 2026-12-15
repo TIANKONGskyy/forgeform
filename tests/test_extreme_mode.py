@@ -244,6 +244,15 @@ def test_tray_opt_in_only(fixture,monkeypatch,confirmed):
     xm._close.assert_not_called()
 
 
+def test_visible_tray_window_has_no_direct_quit_option(fixture):
+    mode, win, data=fixture
+    win.clear()
+    win[(322, 18.1, 'QQ.exe')]=dict(name='QQ.exe',rss=200,windows={502},kind='window')
+    plan=mode.preview()
+    assert plan['apps'][0]['kind']=='window'
+    assert plan['apps'][0]['can_quit_tray'] is False
+
+
 def test_no_tray_exit_for_visible_reopened_or_unlisted():
     old={'windows':{1}}
     assert not xm._quit_tray((7,8,'QQ.exe'),old,{'kind':'window','windows':{1}})

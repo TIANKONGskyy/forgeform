@@ -356,7 +356,7 @@ class ExtremeMode:
                     'effects': [_EFFECTS[c] for c in effects],
                     'apps': sorted([{'id': k, 'name': info['name'], 'rss': info['rss'],
                                      'kind': info.get('kind', 'window'),
-                                     'can_quit_tray': Path(info['name']).stem.lower() in _TRAY,
+                                     'can_quit_tray': info.get('kind') == 'tray' and Path(info['name']).stem.lower() in _TRAY,
                                      'count': len(info['windows'])} for k, (_, info) in choices.items()],
                                    key=lambda x: -x['rss'])}
 

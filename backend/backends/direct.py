@@ -85,6 +85,21 @@ def _compact_image_settings(key, params, opts):
     return steps, width, height, opts.get("guidance")
 
 
+def _experimental_weights_ready(key, ref) -> bool:
+    """Experimental presets must not trigger a surprise multi-GB HF download."""
+    if key not in ("sd_turbo", "tiny_sd"):
+        return True
+    local = Path(str(ref)).expanduser()
+    if local.exists():
+        return True
+    try:
+        from huggingface_hub import snapshot_download
+        snapshot_download(repo_id=str(ref), local_files_only=True)
+        return True
+    except Exception:
+        return False
+
+
 def _fit_sd15_prompt(prompt: str, tokenizer) -> str:
     """Keep subject and requested white backdrop inside CLIP's actual token window."""
     import re
@@ -695,6 +710,10 @@ class DirectBackend:
         if not ref:
             raise RuntimeError(
                 f"模型 {key} 没给 path/repo：config.models.image.{key}.path 或插件的 repo 至少要有一个")
+        if not _experimental_weights_ready(key, ref):
+            raise RuntimeError(
+                f"实验预设 {key} 未预装权重。请先下载 {ref} 到本机 HuggingFace 缓存，"
+                "或改用 SD 1.5；铸想不会在生成时静默拉取大模型。")
 
         steps, w, h, guidance = _compact_image_settings(key, params, opts)
         prompt = params.get("prompt") or ""

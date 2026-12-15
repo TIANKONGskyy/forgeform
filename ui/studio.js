@@ -8,7 +8,9 @@ async function api(path,data){
  const automatic=['status','hardware','ping'].includes(path);
  const done=automatic?null:window.ffFeedback?.request(path==='extreme/preview'?'正在检查可释放的资源…':undefined);
  const controller=new AbortController();
- const timeout=setTimeout(()=>controller.abort(),data===undefined?30000:120000);
+ // UAC dialogs can stay open longer than an ordinary request.
+ const slow=data!==undefined&&['extreme/apply','extreme/restore'].includes(path);
+ const timeout=setTimeout(()=>controller.abort(),data===undefined?30000:slow?300000:120000);
  try{
   const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',cache:'no-store',signal:controller.signal,headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:data===undefined?undefined:JSON.stringify(data)});
   let j;
@@ -500,9 +502,9 @@ function localAdvice(vram,ram,free,gpu){
  const mid=enough && vram>=7.5;
  const brain=ram<8?'内置尺寸指令':full&&vram>=15?'Qwen3.5 9B':mid&&ram>=20?'Qwen3.5 4B':ram>=15?'Qwen3.5 2B':'Qwen3.5 0.8B';
  const tier=full?'本地全流程':enough?'分阶段运行':'轻量创作';
- const image=full?'SD 1.5 / SD-Turbo':enough?'SD 1.5 · 512 px':cuda&&vram>=3.5&&ram>=12?'Tiny-SD · 实验':'CPU 几何预览';
+ const image=full?'SD 1.5 / SD-Turbo（实验·需权重）':enough?'SD 1.5 · 512 px':cuda&&vram>=3.5&&ram>=12?'Tiny-SD · 实验（需权重）':'CPU 几何预览';
  const mesh=enough?'Hunyuan3D 2mini':'CPU 尺寸建模';
- let tip=full?'先生成一张参考图，确认轮廓后再建模。低步数草图可试用 SD-Turbo。':enough?'6 GB 显存或 16 GB 内存属于实验配置。建议每次一张，生图后释放缓存再建模。':'优先用尺寸建模。复杂造型建议导入参考图，在显存更充足的设备完成。';
+ let tip=full?'先生成一张参考图，确认轮廓后再建模。低步数草图可先下载权重后试用 SD-Turbo。':enough?'6 GB 显存或 16 GB 内存属于实验配置。建议每次一张，生图后释放缓存再建模。':'优先用尺寸建模。复杂造型建议导入参考图，在显存更充足的设备完成。';
  if(enough&&free!=null&&free<4)tip='当前可用显存不足 4 GB。先释放空闲模型缓存，或使用尺寸建模。';
  return {brain,tier,image,mesh,tip};
 }
@@ -972,7 +974,7 @@ document.addEventListener('visibilitychange',()=>{
    (s.effects.length?'<label><input id="xm-effects" type="checkbox" checked>暂时关闭 Windows 界面动画</label><p>'+s.effects.map(esc).join('、')+'</p>':'')+
    (s.background.length?'<label><input id="xm-bg" type="checkbox" checked>回收后台驻留内存，不退出程序</label><p>'+s.background.map(esc).join('、')+'</p>':'')+
    '<label><input id="xm-cache" type="checkbox" checked>释放空闲建模缓存，下一次生成可能较慢</label>'+
-   '<p>保留铸想、系统与安全服务、终端、远程连接和模型进程。'+(s.desktop?'':'网页版保留浏览器，桌面版可关闭浏览器。')+'暂停硬件轮询并释放隐藏的作品库预览。退出模式或重启后恢复临时设置。应用可随时手动重开。</p>';
+   '<p>保留铸想、系统与安全服务、终端、远程连接和模型进程。'+(s.desktop?'':'网页版保留浏览器，桌面版可关闭浏览器。')+'暂停硬件轮询并释放隐藏的作品库预览。回收后台驻留内存可能让开始菜单、搜索或输入法短暂卡顿，稍后会自动恢复。退出模式或重启后恢复临时设置，应用可随时手动重开。</p>';
   const boxes=[...body.querySelectorAll('[data-app]')];
   const update=()=>{
    const count=boxes.filter(b=>b.checked).length;
