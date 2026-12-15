@@ -24,6 +24,7 @@ matplotlib>=3.8
 
 # ── 3D / 网格 ─────────────────────────────────────────────
 trimesh>=4.5
+pygltflib>=1.16
 manifold3d>=3.0
 shapely>=2.0
 mapbox-earcut>=1.0
@@ -44,4 +45,3 @@ websocket-client>=1.7
 python-pptx>=1.0
 python-docx>=1.1
 XlsxWriter>=3.2
-

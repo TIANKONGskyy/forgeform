@@ -2,6 +2,13 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.11.2 — CI 测试依赖补全
+
+- `requirements.txt` 增加 `pygltflib`（`tests/test_skeleton_skin.py` 与骨骼工具需要），
+  修复 Windows CI 收集阶段 `ModuleNotFoundError: pygltflib`。
+- `release.yml` 不再在发布后回写 `VERSION`：tag 已包含正确版本，避免每次发布都产生
+  一个换行差异提交并与本地分叉。
+
 ## v5.11.1 — 依赖清单编码修复
 
 - `requirements.txt` 原有一段 GBK 注释混在 UTF-8 文件中；Windows CI 的 pip 默认按 cp1252

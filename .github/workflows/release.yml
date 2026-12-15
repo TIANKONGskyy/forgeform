@@ -137,6 +137,8 @@ jobs:
             - 磁盘 ≥ 30 GB
 
       - name: Commit VERSION back
+        # Tag 已包含 VERSION；echo 会改变换行导致每次发布都多一个 commit 并与本地分叉
+        if: ${{ false }}
         # 只回写版本号；失败不阻断发布
         continue-on-error: true
         run: |
