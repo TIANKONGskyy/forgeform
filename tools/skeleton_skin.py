@@ -102,7 +102,7 @@ def build(mesh_path, out_path, template="auto", max_faces=120000,
         if target:
             bv.target = target
         idx = len(accessors)
-        acc = Accessor(bufferView=idx, componentType=comp, count=int(len(arr)),
+        acc = Accessor(bufferView=len(bufferViews), componentType=comp, count=int(len(arr)),
                        type=typ, normalized=normalized)
         if minmax:
             acc.min = [float(x) for x in np.min(arr, axis=0)]
@@ -119,6 +119,18 @@ def build(mesh_path, out_path, template="auto", max_faces=120000,
     a_w = add(w4, 5126, "VEC4", 34962)
 
     attrs = Attributes(POSITION=a_pos, NORMAL=a_nrm, JOINTS_0=a_j, WEIGHTS_0=a_w)
+    texture_data = None
+    if not image_path and isinstance(mesh.visual, trimesh.visual.TextureVisuals):
+        material = mesh.visual.material
+        image = getattr(material, 'image', None)
+        if image is None:
+            image = getattr(material, 'baseColorTexture', None)
+        if image is not None and mesh.visual.uv is not None:
+            import io
+            image_bytes = io.BytesIO()
+            image.save(image_bytes, format='PNG')
+            texture_data = image_bytes.getvalue()
+            attrs.TEXCOORD_0 = add(np.asarray(mesh.visual.uv, dtype=np.float32),5126,'VEC2',34962)
     if image_path:
         cols = _project_colors(mesh, image_path)
         rgba = np.concatenate([cols, np.full((len(cols), 1), 255, np.uint8)], axis=1)
@@ -151,21 +163,32 @@ def build(mesh_path, out_path, template="auto", max_faces=120000,
                    pbrMetallicRoughness=PbrMetallicRoughness(
                        baseColorFactor=[0.8, 0.8, 0.8, 1.0],
                        metallicFactor=0.0, roughnessFactor=0.7))
+    images, textures = [], []
+    if texture_data:
+        from pygltflib import Image, Texture, TextureInfo
+        while len(blob) % 4:
+            blob.append(0)
+        view = len(bufferViews)
+        bufferViews.append(BufferView(buffer=0, byteOffset=len(blob),byteLength=len(texture_data)))
+        blob.extend(texture_data)
+        images = [Image(bufferView=view,mimeType='image/png')]
+        textures = [Texture(source=0)]
+        mat.pbrMetallicRoughness.baseColorTexture = TextureInfo(index=0)
+        mat.pbrMetallicRoughness.baseColorFactor = [1,1,1,1]
     prim = Primitive(attributes=attrs, indices=a_idx, material=0)
     meshes = [Mesh(name="mesh", primitives=[prim])]
     gltf = GLTF2(
         scene=0,
         scenes=[Scene(nodes=[0, root_idx])],
-        nodes=nodes, meshes=meshes, skins=[skin], materials=[mat],
+        nodes=nodes, meshes=meshes, skins=[skin], materials=[mat],images=images,textures=textures,
         accessors=accessors, bufferViews=bufferViews,
         buffers=[Buffer(byteLength=len(blob))],
     )
-    gltf._glb_data = bytes(blob)
-
     if wave:
         hand = name_to_idx.get("hand.R") or name_to_idx.get("hand.L")
         if hand:
             a_t = add(np.asarray([0.0, 0.5, 1.0], np.float32), 5126, "SCALAR")
+            accessors[a_t].min, accessors[a_t].max = [0.0], [1.0]
             ang = np.deg2rad(25.0)
             q = [0.0, float(np.sin(ang / 2)), 0.0, float(np.cos(ang / 2))]
             a_q = add(np.asarray([[0, 0, 0, 1], q, [0, 0, 0, 1]], np.float32),
@@ -177,12 +200,14 @@ def build(mesh_path, out_path, template="auto", max_faces=120000,
                     sampler=0,
                     target=AnimationChannelTarget(node=hand, path="rotation"))])]
 
+    gltf.buffers[0].byteLength = len(blob)
+    gltf.set_binary_blob(bytes(blob))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     gltf.save_binary(str(out))
     return {"ok": True, "out": str(out), "template": kind, "faces": int(len(F)),
             "vertices": int(len(V)), "joints": J, "wave": bool(wave),
-            "textured": bool(image_path)}
+            "textured": bool(image_path or texture_data)}
 
 
 def main(argv=None) -> int:

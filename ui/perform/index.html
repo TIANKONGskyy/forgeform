@@ -1,0 +1,22 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; img-src 'self' blob: data:; connect-src 'self' blob: data:; media-src blob: 'self'; object-src 'none'">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./three.module.js"}}</script>
+<body><header><div><small>FORGEFORM　/　MOTION</small><h1>动作工坊</h1></div><span>本机处理 · 视频不上传</span></header>
+<main><section><div id="view"></div><div class="strip"><label><input type="checkbox" id="lines" checked> 骨骼线</label><button id="reset">视角复位</button><button id="demo">试动作</button></div><p role="status" id="status">正在加载本地渲染器…</p></section>
+<aside><h3>01　模型与贴图</h3>
+<label class="file">导入 GLB 模型<input type="file" id="model" accept=".glb"></label>
+<label class="file">环绕贴图 · PNG / JPG<input type="file" id="image" accept="image/jpeg,image/png"></label>
+<p>使用正面图。自动去白边，按模型轮廓延展侧面颜色。背面为估算效果，可用原材质恢复。</p><button id="restore">恢复原材质</button>
+<h3>02　骨骼绑定</h3><select id="up"><option value="y">Y 轴朝上 · 标准 GLB</option><option value="z">Z 轴朝上 · 打印模型</option></select>
+<select id="kind"><option value="human">人形 · 正面站姿</option><option value="pet">摆件 · 头部与躯干</option></select>
+<button id="bind">重新绑定骨架</button><p>导入时优先沿用原骨架。自动绑定按外形估算，重新绑定会替换当前预览的骨架。</p>
+<h3>03　动作追踪</h3>
+<video id="video" muted playsinline hidden></video><div id="signal">摄像头已关闭</div>
+<button id="track" class="primary">开启手势与面部追踪</button>
+<label class="file">从本地视频追踪<input type="file" id="movie" accept="video/mp4,video/webm"></label>
+<button id="zero" disabled>校准正脸</button><label>动作幅度 <input type="range" min="50" max="150" value="100" id="gain"></label>
+<p>转头、歪头、抬手或捏合。使用人形模板可驱动双臂，摆件用手势转动身体。</p>
+<button id="record">录制动作</button><button id="play" disabled>回放</button>
+<button class="primary" id="save">导出绑定 GLB</button><p>导出包含当前材质、蒙皮和最近录制的一段动作。只记录关节旋转，最长 60 秒。</p></aside></main>
+<script type="module" src="stage.js"></script></body></html>

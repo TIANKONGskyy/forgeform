@@ -2300,7 +2300,7 @@ def make_server(studio, port=7861):
         def send(self, data, status=200, mime='application/json'):
             body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
             self.send_response(status)
-            self.send_header('Content-Type', mime + '; charset=utf-8')
+            self.send_header('Content-Type', mime if mime in ('application/wasm','application/octet-stream') else mime + '; charset=utf-8')
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             # ★ 2026-11-17 身份头：这台机器上可能并存两份铸想（旧版 D:\AI-Workshop
@@ -2330,6 +2330,14 @@ def make_server(studio, port=7861):
             try:
                 self.path = self.path.split('?', 1)[0]   # 路由只认路径，query 单存
                 self._query = self.path.split('?', 1)[1] if '?' in self.path else ''
+                if self.path.startswith('/perform/'):
+                    root = (studio.root / 'ui' / 'perform').resolve()
+                    file = (root / self.path[len('/perform/'):]).resolve()
+                    types = {'.js':'application/javascript','.html':'text/html','.css':'text/css',
+                             '.task':'application/octet-stream','.wasm':'application/wasm'}
+                    if not file.is_relative_to(root) or not file.is_file() or file.suffix not in types:
+                        return self.send({'error':'资源不存在'},404)
+                    return self.send(file.read_bytes(), mime=types[file.suffix])
                 if self.path == '/api/ping':
                     # 免鉴权探活：前端据此区分"服务器没连上"和"点了没反应"
                     return self.send({'ok': True, 'app': 'forgeform-studio',
