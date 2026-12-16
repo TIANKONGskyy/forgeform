@@ -2,6 +2,19 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.15.0 — 移除独立 Agent Pro 模块
+
+- 独立 Agent Pro 客户端/安装包/下载入口整体移除：删除 `backend/agent_pro.py`、
+  `tools/agentpro_web_templates.py`、`docs/AGENTPRO-INTEGRATION.md`、`docs/AGENTPRO-WEB.md`；
+  UI 去掉「Pro 能力」「下载 Agent Pro」与本机安装检测；站点下架 `ZYKT-Agent-Pro-Setup-*.exe`、
+  `agent-pro-latest.json`，manifest 不再带 `agent_pro`。
+- 原先集成进铸想的 19 个本机能力保留，统一改称**本机增强**：工具 `local_status` 取代 `agentpro_status`，
+  能力卡片分组「本机增强」，按钮「本机能力 / 状态 / 体检 / 检查更新 / 验证」，终端开关 `local_shell`；
+  旧问法“Agent Pro 现在能做什么”仍落到 `local_status`。
+- 截图默认目录改 `outputs/local_tools/`；`web_fetch` UA 改 `ForgeForm-LocalTools/1.0`。
+- 新增 `docs/LOCAL-TOOLS.md`；`tests/test_agentpro_removed.py` 守卫独立模块/下载/品牌已移除；
+  `tests/test_local_tools.py` 覆盖 19 工具与路由。
+
 ## v5.14.1 — 实装启动与安装器编码修复
 
 - 实测把 5.14.0 安装进 `D:\ForgeForm` 后，直接 `python app.py`（GBK 控制台）在配置自愈打印

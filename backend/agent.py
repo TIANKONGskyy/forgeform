@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import describer
-from . import agentpro_tools
+from . import local_tools
 from .plan_schema import PLAN_SCHEMA
 
 ROOT = Path(__file__).parent.parent
@@ -141,9 +141,9 @@ TOOLS: dict[str, dict] = {
         "args": {},
     },
 }
-# Agent Pro native capabilities (PC/files/apps/screenshot/web/office-read/
+# Built-in local enhancements (PC/files/apps/screenshot/web/office-read/
 # memory/skills/opt-in shell) share the same whitelist and execution loop.
-TOOLS.update(agentpro_tools.TOOLS)
+TOOLS.update(local_tools.TOOLS)
 
 
 _RICH_ACTS = {"set_requirement", "set_param", "modify_image", "answer"}
@@ -400,8 +400,8 @@ def _build_compact_prompt(user_text: str, state: dict) -> str:
         "forgeform_status{} ｜ forgeform_outputs{limit} ｜ forgeform_doctor{} ｜ "
         "forgeform_update{action,confirm} ｜ forgeform_verify{fast} ｜ "
         "forgeform_config{action,key} ｜ forgeform_download{what}。"
-        " Agent Pro 本机能力（仅用户明确要操作本机/文件/网页/读文档/记忆/技能/终端时选）："
-        "agentpro_status{} ｜ pc_list{path} ｜ pc_read{path} ｜ pc_write{path,content,overwrite} ｜ "
+        " 本机增强能力（仅用户明确要操作本机/文件/网页/读文档/记忆/技能/终端时选）："
+        "local_status{} ｜ pc_list{path} ｜ pc_read{path} ｜ pc_write{path,content,overwrite} ｜ "
         "pc_patch{path,old,new} ｜ pc_mkdir{path} ｜ pc_apps{} ｜ pc_screenshot{path} ｜ "
         "run_shell{command,confirm} ｜ web_fetch{url} ｜ web_search{query} ｜ "
         "read_docx{path} ｜ read_pptx{path} ｜ read_xlsx{path} ｜ read_pdf{path} ｜ "
@@ -1204,7 +1204,7 @@ def _cold_start_timeout(timeout: int) -> int:
 
 def _artifact_intent(text: str) -> str:
     t = (text or "").lower()
-    # 读取/打开已有文档不是"生成文档"；交给 Agent Pro 读文档工具或 LLM。
+    # 读取/打开已有文档不是"生成文档"；交给本机增强读文档工具或 LLM。
     if re.match(r"^(?:请|帮我|麻烦)?\s*(?:读|读取|打开|查看|看下|总结|翻译)", t) and not re.search(
             r"做|生成|写|制作|创建", t):
         return ""
@@ -1292,8 +1292,8 @@ def _artifact_plan(name: str, text: str) -> dict:
             "actions": [{"name": name, "args": args}], "thinking": ""}
 
 
-def _agentpro_intent(text: str):
-    """Deterministic routing for explicit Agent Pro (PC/web/doc) requests.
+def _local_tools_intent(text: str):
+    """Deterministic routing for explicit local-enhancement (PC/web/doc) requests.
 
     2B often ignores extra tools; explicit verbs must still execute.
     """
@@ -1301,9 +1301,9 @@ def _agentpro_intent(text: str):
     low = t.lower()
     if not t:
         return None
-    if re.search(r"agent\s*pro|agentpro", low) and re.search(r"能力|能做什么|集成|工具|状态", low):
-        return {"understanding": ["Agent Pro 能力"], "reply": "查看已集成的 Agent Pro 原生能力。",
-                "actions": [{"name": "agentpro_status", "args": {}}]}
+    if re.search(r"本机增强|本机能力|本机工具|本地工具|本地能力|能操作本机|agent\s*pro|agentpro", low) and re.search(r"能力|能做什么|集成|工具|状态|看看", low):
+        return {"understanding": ["本机增强能力"], "reply": "查看内置本机增强能力。",
+                "actions": [{"name": "local_status", "args": {}}]}
     if re.search(r"技能列表|有哪些技能|看看技能|列出技能", low):
         return {"understanding": ["技能"], "reply": "列出可用技能。",
                 "actions": [{"name": "skill_list", "args": {}}]}
@@ -1395,7 +1395,7 @@ def plan(user_text: str, state: dict, timeout: int = 75) -> Optional[dict]:
     _ff = _forgeform_intent(user_text)
     if _ff:
         return _ff
-    _ap = _agentpro_intent(user_text)
+    _ap = _local_tools_intent(user_text)
     if _ap:
         return _ap
     _artifact = _artifact_intent(user_text)
@@ -1501,7 +1501,7 @@ def plan_stream(user_text: str, state: dict, timeout: int = 180):
     if _ff:
         yield {"plan": _ff}
         return
-    _ap = _agentpro_intent(user_text)
+    _ap = _local_tools_intent(user_text)
     if _ap:
         yield {"plan": _ap}
         return

@@ -833,15 +833,10 @@ def on_mode_change(mode: str, state: dict):
     return state, gr.update(visible=(mode == "Agent"))
 
 
-def on_agent_pro(command: str):
-    from backend import agent_pro
+def on_forgeform_tool(command: str):
     from backend import forgeform_ops
     handlers = {"status": forgeform_ops.status, "doctor": forgeform_ops.doctor,
                 "update": forgeform_ops.update, "verify": forgeform_ops.verify}
-    if command == "pro":
-        from backend import agentpro_tools
-        data = agentpro_tools.agentpro_status()
-        return data.get("summary", "")
     data = handlers[command]() if command in handlers else {"error":"操作不可用"}
     if data.get("summary"):
         return data["summary"]
@@ -849,20 +844,15 @@ def on_agent_pro(command: str):
     return f"```json\n{body[:6000]}\n```"
 
 
-def on_agent_pro_download():
-    from backend import agent_pro
-    st = agent_pro.installed()
-    if st.get("installed"):
-        return (f"本机已安装 Agent Pro {st.get('version') or ''}：`{st['path']}`\n\n"
-                f"如需重装/升级：[下载 2.0.9]({agent_pro.DOWNLOAD_URL})")
-    return (f"[**下载 ZYKT Agent Pro 2.0.9**]({agent_pro.DOWNLOAD_URL})\n\n"
-            "铸想已内置 Agent Pro 的 PC/文件/网页/文档阅读/记忆/技能能力；"
-            "独立安装版用于完整桌面控制与浏览器自动化，不包含 2.3.x 的铸想工具。")
+def on_local_tools_status():
+    from backend import local_tools
+    data = local_tools.local_status()
+    return data.get("summary", "")
 
 
-def on_agentpro_shell(enabled: bool):
-    from backend import agentpro_tools
-    r = agentpro_tools.set_shell_enabled(bool(enabled))
+def on_local_shell(enabled: bool):
+    from backend import local_tools
+    r = local_tools.set_shell_enabled(bool(enabled))
     if r.get("ok"):
         return ("已开启 Agent 终端能力（高风险）。Agent 执行命令仍需 confirm=true。" if enabled
                 else "已关闭 Agent 终端能力。")
@@ -1260,8 +1250,7 @@ def build():
         btn_image_only = C["btn_image_only"]
         gallery_panel = C["gallery_panel"]
         agent_mode_panel = C["agent_mode_panel"]
-        agent_pro_out = C["agent_pro_out"]
-        agent_pro_download = C["agent_pro_download"]
+        local_tools_out = C["local_tools_out"]
         btn_edit = C["btn_edit"]
         btn_new = C["btn_new"]
         btn_stl = C["btn_stl"]
@@ -1513,17 +1502,16 @@ def build():
         btn_refine.click(fn=on_btn_refine, inputs=[state], outputs=[state] + ui_outputs)
         # generator 事件：outputs 需含 state + 所有 UI
 
-        for _cmd, _btn in (("status", C["agent_pro_status"]),
-                           ("doctor", C["agent_pro_doctor"]),
-                           ("update", C["agent_pro_update"]),
-                           ("verify", C["agent_pro_verify"])):
-            _btn.click(fn=lambda c=_cmd: on_agent_pro(c), outputs=[agent_pro_out],
+        for _cmd, _btn in (("status", C["ff_status_btn"]),
+                           ("doctor", C["ff_doctor_btn"]),
+                           ("update", C["ff_update_btn"]),
+                           ("verify", C["ff_verify_btn"])):
+            _btn.click(fn=lambda c=_cmd: on_forgeform_tool(c), outputs=[local_tools_out],
                        concurrency_limit=1)
-        C["agentpro_status_btn"].click(fn=lambda: on_agent_pro("pro"),
-                                       outputs=[agent_pro_out], concurrency_limit=1)
-        C["agentpro_shell"].change(fn=on_agentpro_shell, inputs=[C["agentpro_shell"]],
-                                   outputs=[agent_pro_out])
-        agent_pro_download.click(fn=on_agent_pro_download, outputs=[agent_pro_out])
+        C["local_status_btn"].click(fn=on_local_tools_status,
+                                    outputs=[local_tools_out], concurrency_limit=1)
+        C["local_shell"].change(fn=on_local_shell, inputs=[C["local_shell"]],
+                                outputs=[local_tools_out])
 
         btn_gen.click(fn=on_generate_draft, inputs=[msg, state], outputs=[msg, state] + ui_outputs,
                        concurrency_id="ff_image_draft", concurrency_limit=1).then(

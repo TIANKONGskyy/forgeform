@@ -52,7 +52,7 @@
 
 ### 本地 / 云端边界
 
-- 本地：`provider=openai/ollama`，只用铸想内部工具（出图、建模、Office、网站），不接 Agent Pro 的 PC 控制。
+- 本地：`provider=openai/ollama`，只用铸想内置工具（出图、建模、Office、网站、本机增强），不依赖外部代理。
 - 云端：`provider=remote`，云端模型只负责**规划**；所有工具仍在本地执行，
   文件不出本机。密钥走 `.secrets`（DPAPI），不写 config。
 

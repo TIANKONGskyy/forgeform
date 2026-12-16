@@ -1,4 +1,4 @@
-"""Agent Pro capabilities integrated into ForgeForm's built-in Agent.
+"""Native local enhancements integrated into ForgeForm's built-in Agent.
 
 These are native, local tools: PC files, visible apps, screenshots, web,
 office/PDF reading, memory, skills and an explicitly opt-in shell.  They are
@@ -30,7 +30,7 @@ def _home() -> Path:
 
 
 # Read: user home and known project/model folders.  Write: only user folders
-# and ForgeForm's own output areas.  Narrower than Agent Pro's old D:\ allowlist.
+# and ForgeForm's own output areas.  Narrower than a generic D:\ allowlist.
 READ_ROOTS = [
     _home(), _home() / "Desktop", _home() / "Documents", _home() / "Downloads",
     ROOT, Path("D:/myagent"), Path("D:/ZYKT-studio"),
@@ -221,7 +221,7 @@ def pc_screenshot(path: str = "") -> dict:
     if path:
         p = _resolve(path, write=True)
     else:
-        p = _resolve(str(ROOT / "outputs" / "agentpro" / ("screenshot-" + time.strftime("%Y%m%d-%H%M%S") + ".png")), write=True)
+        p = _resolve(str(ROOT / "outputs" / "local_tools" / ("screenshot-" + time.strftime("%Y%m%d-%H%M%S") + ".png")), write=True)
     p.parent.mkdir(parents=True, exist_ok=True)
     img = ImageGrab.grab()
     img.save(p)
@@ -274,7 +274,7 @@ def _public_url(url: str) -> str:
 
 
 def _http_get(url: str, timeout: int = 12) -> tuple[str, str]:
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ForgeForm-AgentPro/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ForgeForm-LocalTools/1.0"})
     # The embedded Python in a venv does not always inherit the Windows cert
     # store; use certifi's bundle when available so HTTPS tools work out of box.
     context = None
@@ -475,27 +475,24 @@ def skill_read(name: str, max_chars: int = 12000) -> dict:
     raise ValueError("未找到技能：" + str(name))
 
 
-def agentpro_status() -> dict:
-    from . import agent_pro
-    st = agent_pro.installed()
+def local_status() -> dict:
     return _result(True,
-                   f"Agent Pro 本机：{'已安装 ' + str(st.get('version') or '') if st.get('installed') else '未安装'}；"
-                   f"原生能力 {len(TOOL_NAMES)} 个；终端 {'已开启' if shell_enabled() else '未开启'}",
-                   installed=st, tools=list(TOOL_NAMES), shell_enabled=shell_enabled())
+                   f"内置本机增强：{len(TOOL_NAMES)} 个能力；终端 {'已开启' if shell_enabled() else '未开启'}",
+                   tools=list(TOOL_NAMES), shell_enabled=shell_enabled())
 
 
 # ── Tool metadata / dispatch ──────────────────────────────────────────────
 
 
 TOOLS: dict[str, dict] = {
-    "agentpro_status": {"desc": "查看 Agent Pro 本机安装与已集成的原生能力（PC/文件/网页/文档/记忆/技能/终端）", "args": {}},
+    "local_status": {"desc": "查看内置本机增强能力（PC/文件/网页/文档/记忆/技能/终端）", "args": {}},
     "pc_list": {"desc": "列出白名单目录下的文件（桌面/文档/下载/铸想目录等）", "args": {"path": "str（可选）", "limit": "int（可选）"}},
     "pc_read": {"desc": "读取白名单内的文本文件（UTF-8/GBK）", "args": {"path": "str", "max_chars": "int（可选）"}},
     "pc_write": {"desc": "写入文本文件到白名单写目录（自动备份；覆盖需 overwrite=true）", "args": {"path": "str", "content": "str", "overwrite": "bool（可选）"}},
     "pc_patch": {"desc": "对白名单写目录里的文本文件做精确替换（自动备份）", "args": {"path": "str", "old": "str", "new": "str", "count": "int（可选）"}},
     "pc_mkdir": {"desc": "在白名单写目录创建文件夹", "args": {"path": "str"}},
     "pc_apps": {"desc": "查看当前运行的应用/进程名", "args": {"limit": "int（可选）"}},
-    "pc_screenshot": {"desc": "截取当前屏幕保存为 PNG（默认 outputs/agentpro）", "args": {"path": "str（可选）"}},
+    "pc_screenshot": {"desc": "截取当前屏幕保存为 PNG（默认 outputs/local_tools）", "args": {"path": "str（可选）"}},
     "run_shell": {"desc": "运行 PowerShell（需在设置里开启，并传 confirm=true；高风险）", "args": {"command": "str", "timeout": "int（可选）", "confirm": "bool"}},
     "web_fetch": {"desc": "抓取公开 http/https 网页并返回纯文本（禁止本机/内网地址）", "args": {"url": "str", "max_chars": "int（可选）"}},
     "web_search": {"desc": "搜索公开网页，返回标题和 URL", "args": {"query": "str", "limit": "int（可选）"}},
@@ -520,7 +517,7 @@ def dispatch(name: str, args: dict | None = None) -> dict:
     fn_name = _ALIASES.get(name, name)
     fn = globals().get(fn_name)
     if fn_name not in TOOL_NAMES and name not in _ALIASES:
-        return _result(False, f"未知 Agent Pro 工具：{name}")
+            return _result(False, f"未知本机工具：{name}")
     try:
         fn = globals()[fn_name]
         if fn_name in ("pc_list", "pc_read", "pc_write", "pc_patch", "pc_mkdir", "pc_apps",

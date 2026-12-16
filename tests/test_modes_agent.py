@@ -24,4 +24,8 @@ def test_four_modes_and_agent_panel_are_wired():
     assert "workspace_mode" not in layout
     assert "agent_mode_panel" in layout
     assert 'initial["mode"] = "Agent"' in app
-    assert "on_agent_pro" in app
+    assert "on_forgeform_tool" in app
+    assert "on_local_tools_status" in app
+    assert "下载 Agent Pro" not in layout
+    assert "Agent Pro" not in layout
+    assert "本机增强能力" in layout

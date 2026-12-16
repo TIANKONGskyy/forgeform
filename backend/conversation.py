@@ -11,7 +11,7 @@ from . import phase_machine as _phase
 from . import intent_classifier as ic
 from . import describer
 from . import agent
-from . import agentpro_tools as _ap
+from . import local_tools as _ap
 from .friendly_errors import friendly as _friendly
 
 

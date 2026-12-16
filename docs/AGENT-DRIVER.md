@@ -1,6 +1,6 @@
 # 铸想本地驱动 Agent（安装 / 修改 / 使用）
 
-> 2026-12-08。给本机 Agent（ZYKT Agent Pro、MCP 客户端、或人）一个稳定入口，
+> 2026-12-08。给本机 Agent（MCP 客户端、内置本机增强或人）一个稳定入口，
 > 驱动铸想完成 **安装 → 体检 → 使用 → 修改 → 验证 → 更新**。
 > 所有动作都是固定命令，不接受任意 shell。
 
@@ -48,7 +48,7 @@ cd D:\ForgeForm    # 换成你的仓库/安装目录
 .venv\Scripts\python.exe tools\forgeform_agent.py config set quality 标准
 ```
 
-## 三、Agent 侧工具（ZYKT Agent Pro）
+## 三、外部 Agent / MCP 侧工具
 
 | 工具 | 对应 |
 |---|---|
@@ -61,7 +61,7 @@ cd D:\ForgeForm    # 换成你的仓库/安装目录
 | `forgeform.launch` | 启动 |
 | `forgeform.config` | 读/改配置 |
 
-“修改代码”仍走 Agent Pro 的 `pc_patch` / `pc_write`（权限 execute），改完必须跑
+“修改代码”走内置本机增强的 `pc_patch` / `pc_write`，改完必须跑
 `forgeform.verify` 或 `forgeform.doctor` 验收。
 
 ## 四、实测（2026-12-08）

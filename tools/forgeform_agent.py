@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """铸想本地驱动 Agent 的命令层（2026-12-08）。
 
-Agent（本机或 ZYKT Agent Pro）通过同一个入口驱动铸想的**安装 / 修改 / 使用**：
+Agent（本机 / MCP 客户端 / 人）通过同一个入口驱动铸想的**安装 / 修改 / 使用**：
 
   doctor    环境体检（tools/doctor.py --json + capability_doctor）
   setup     一键装齐（默认只出计划；--confirm 才真装）

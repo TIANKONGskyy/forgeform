@@ -47,7 +47,7 @@ ACTION_NAMES: Final[tuple[str, ...]] = (
     "forgeform_verify",
     "forgeform_config",
     "forgeform_download",
-    "agentpro_status",
+    "local_status",
     "pc_list",
     "pc_read",
     "pc_write",
