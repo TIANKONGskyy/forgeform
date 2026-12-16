@@ -2,6 +2,15 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.14.1 — 实装启动与安装器编码修复
+
+- 实测把 5.14.0 安装进 `D:\ForgeForm` 后，直接 `python app.py`（GBK 控制台）在配置自愈打印
+  `🔧` 时抛 `UnicodeEncodeError` 退出。`app.py` 启动时把 stdout/stderr 设为 `errors="replace"`；
+  `boot/ff_boot.py` 同样处理，GBK 下安装/覆盖不再因 `✓`/emoji 崩溃。
+- 实装验证：`D:\ForgeForm` 由 5.9.4 覆盖安装到 5.14.1（保留 config/models/projects/outputs），
+  7860/7861/7862 改用安装目录启动；补装 `openpyxl`/`pypdf` 到其 `.venv`；动作工坊 `/perform/` 与
+  `#perform` 实测通过；`/__forgeform_id` root=`D:\ForgeForm`、version=`5.14.1`。
+
 ## v5.14.0 — 动作工坊 + 环绕贴图与蒙皮修复
 
 - Studio 新增「动作工坊」：本地 Three.js + MediaPipe（模型/ WASM 全部随包离线），支持导入 GLB、

@@ -34,6 +34,13 @@ import time
 import zipfile
 from pathlib import Path
 
+# GBK consoles cannot encode check marks/emoji; degrade to '?' instead of crashing.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 UA = {"User-Agent": "ForgeForm-Boot/1.0"}
 # 2026-12-07 实测：国内代理全不通，直连且 codeload 是唯一可用通道
 MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"]

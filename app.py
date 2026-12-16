@@ -8,6 +8,13 @@ from pathlib import Path
 import threading
 import atexit
 
+# Direct `python app.py` in a GBK console must not die on an emoji log line.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 import gradio as gr
 
 sys.path.insert(0, str(Path(__file__).parent))
