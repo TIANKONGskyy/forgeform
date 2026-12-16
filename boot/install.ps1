@@ -24,9 +24,7 @@ function Trace($msg) {
 }
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Home2 = Join-Path $env:LOCALAPPDATA 'ForgeForm'
-$Runtime = Join-Path $Home2 'runtime'
-$PkgDir = Join-Path $Home2 'pkg'
+. (Join-Path $Root 'install_paths.ps1')
 $Banner = @'
 
   ============================================
@@ -127,40 +125,42 @@ function Invoke-Boot([string[]]$bootArgs) {
 }
 
 # ---------------------------------------------------------------- 0. 安装位置
-# 默认顺序：D 盘（或其它非 C 盘，≥30 GB） -> 其它非 C 盘（≥10 GB） -> C 盘用户目录
-function Get-DefaultDest {
-    $candidates = @()
-    try {
-        $candidates = Get-PSDrive -PSProvider FileSystem -ErrorAction Stop |
-            Where-Object { $_.Free -and $_.Root -match '^[A-Za-z]:\\$' -and $_.Name -ne 'C' }
-    } catch { $candidates = @() }
-    $best = $candidates | Where-Object { $_.Free -ge 30GB } |
-        Sort-Object { $_.Free } -Descending | Select-Object -First 1
-    if (-not $best) {
-        $best = $candidates | Where-Object { $_.Free -ge 10GB } |
-            Sort-Object { $_.Free } -Descending | Select-Object -First 1
-    }
-    if ($best) { return (Join-Path $best.Root 'ForgeForm') }
-    return (Join-Path $env:USERPROFILE 'ForgeForm')
-}
+# 默认顺序见 install_paths.ps1：D 盘（≥30 GB）-> 其它非 C 盘（≥30 GB）-> 非 C 盘（≥10 GB）-> C 盘用户目录。
+# 选择桌面时统一落到 桌面\ForgeForm；选择盘根时落到 <盘>:\ForgeForm，不散落。
 
 if (-not $Dest) { $Dest = Get-DefaultDest }
+$DefaultDest = $Dest
 
 # Interactive installs choose a destination; scripted callers retain -Dest.
 if (-not $PSBoundParameters.ContainsKey('Dest') -and [Environment]::UserInteractive) {
     Add-Type -AssemblyName System.Windows.Forms
     $picker = New-Object System.Windows.Forms.FolderBrowserDialog
-    Say "  默认安装位置：$Dest（优先 D 盘，其次其它非 C 盘）" 'DarkGray'
-    $picker.Description = '选择铸想的安装文件夹（默认已选 D 盘 / 非 C 盘，可直接确定）'
+    # FolderBrowserDialog ignores a non-existent SelectedPath and can silently
+    # fall back to Desktop -> files scattered on the desktop. Start from an
+    # existing parent instead; Resolve-InstallDest adds the ForgeForm folder.
+    $pickerStart = if (Test-Path -LiteralPath $DefaultDest) { $DefaultDest } else { Split-Path -Parent $DefaultDest }
+    if (-not (Test-Path -LiteralPath $pickerStart)) { $pickerStart = [System.IO.Path]::GetPathRoot($DefaultDest) }
+    Say "  默认安装位置：$DefaultDest（非 C 盘优先；只有 C 盘可用时才装 C 盘）" 'DarkGray'
+    $picker.Description = '选择安装文件夹：默认非 C 盘；选“桌面”会自动放进 桌面\ForgeForm 一个文件夹'
     $picker.ShowNewFolderButton = $true
-    $picker.SelectedPath = $Dest
+    $picker.SelectedPath = $pickerStart
     if ($picker.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK -or -not $picker.SelectedPath) {
         Say '已取消安装。' 'Yellow'
         exit 0
     }
     $Dest = $picker.SelectedPath
 }
-$Dest = [System.IO.Path]::GetFullPath($Dest)
+$PickedDest = [System.IO.Path]::GetFullPath($Dest)
+$Dest = Resolve-InstallDest $PickedDest
+if ($Dest -ne $PickedDest) {
+    Say "  已整理到单一安装文件夹：$Dest（不会把程序文件夹散落在桌面/盘根）" 'DarkGray'
+}
+# Portable Python and installer cache follow the install root (one folder,
+# non-C when possible; no %LOCALAPPDATA%\ForgeForm side folder on C).
+$Home2 = Join-Path $Dest '.installer'
+$Runtime = Join-Path $Home2 'runtime'
+$PkgDir = Join-Path $Home2 'pkg'
+New-Item -ItemType Directory -Force -Path $Home2 | Out-Null
 
 # ---------------------------------------------------------------- 1. 环境
 Say $Banner 'Cyan'
@@ -320,7 +320,7 @@ try {
 Say ''
 Say '  安装完成！' 'Green'
 Say "  目录：$Dest"
-Say '  启动：双击桌面「ZYKT铸想」图标（或目录里的 启动.bat）'
+Say '  启动：双击桌面「铸想 ForgeForm」图标（或目录里的 启动.bat）'
 Say ''
 Say '  下一步（可选）：装出图/建模权重' 'White'
 Say "  cd `"$Dest`""

@@ -2,6 +2,22 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.15.1 — 一键安装默认非 C 盘；桌面只建一个 ForgeForm 文件夹
+
+- 安装路径规则集中到 `boot/install_paths.ps1`，`ff_boot.py` 同步实现：
+  D 盘（≥30GB）→ 其它非 C 盘（≥30GB）→ 非 C 盘（≥10GB）→ **只有 C 盘有空间才** `C:\Users\<用户>\ForgeForm`；
+  CD-ROM/网络盘不参与。
+- 选桌面 → `桌面\ForgeForm`（程序/模型/作品全部在一个文件夹里，不再把 backend/models/outputs/projects 等散落桌面）；
+  选盘根 → `<盘>:\ForgeForm`；选用户目录 → `<用户目录>\ForgeForm`；其它子目录保持用户选择。
+- 修复文件夹选择器：默认目标不存在时不再悄悄回落到桌面；改为从已存在的父目录（如 `D:\`）打开，
+  选父目录/盘根后自动归一到 `D:\ForgeForm`；选择器提示默认位置与桌面规则。
+- 便携 Python 与安装缓存从 `%LOCALAPPDATA%\ForgeForm` 移到安装根目录 `.installer/`，
+  装在非 C 盘或桌面时不再额外占用 C 盘/散落第二处。
+- 安装完成提示修正为「铸想 ForgeForm」；`boot/README.txt`、站点 `/foundry`、`docs/INSTALL-PATHS.md` 同步说明。
+- `forgeform-setup.bat` 载荷新增 `install_paths.ps1`；`forgeform-boot.zip`/`forgeform-setup.zip` 同步重建。
+- 新增 `tests/test_installer_paths.py`（默认盘优先级、仅 C 回退、桌面/盘根/用户目录归一化、
+  ff_boot 桌面安装只生成一个 `ForgeForm` 文件夹、setup 载荷含路径规则）。
+
 ## v5.15.0 — 移除独立 Agent Pro 模块
 
 - 独立 Agent Pro 客户端/安装包/下载入口整体移除：删除 `backend/agent_pro.py`、

@@ -431,8 +431,105 @@ def _flatten(root: Path, dest: Path) -> Path:
         return root
 
 
+def _same_path(a, b) -> bool:
+    try:
+        return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
+    except Exception:
+        return False
+
+
+def _desktop_dir() -> Path:
+    """Best-effort real Desktop (handles common OneDrive redirection)."""
+    cands = []
+    for env in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        base = os.environ.get(env)
+        if base:
+            cands.append(Path(base) / "Desktop")
+    cands.append(Path.home() / "Desktop")
+    for p in cands:
+        try:
+            if p.is_dir():
+                return p
+        except Exception:
+            pass
+    return cands[-1]
+
+
+def normalize_dest(dest, desktop=None, home=None) -> Path:
+    """Never install into a drive root or the Desktop root.
+
+    Desktop -> Desktop/ForgeForm (one folder, no scattered app dirs);
+    D:\\ -> D:\\ForgeForm; <user profile> -> <profile>/ForgeForm.
+    """
+    p = Path(dest).expanduser()
+    if not p.is_absolute():
+        p = Path.cwd() / p
+    p = Path(os.path.abspath(str(p)))
+    if p.parent == p:  # drive root / filesystem root
+        return p / "ForgeForm"
+    desktop = _desktop_dir() if desktop is None else Path(desktop)
+    home = Path.home() if home is None else Path(home)
+    if desktop and _same_path(p, desktop):
+        return p / "ForgeForm"
+    if home and _same_path(p, home):
+        return p / "ForgeForm"
+    return p
+
+
+def _local_drives() -> list[tuple[str, float]]:
+    """[(letter, free_gb)] for local fixed/removable drives; excludes CD/network."""
+    if os.name != "nt":
+        return []
+    out = []
+    import string
+    for letter in string.ascii_uppercase:
+        root = f"{letter}:\\"
+        try:
+            if not os.path.exists(root):
+                continue
+            kind = 0
+            try:
+                import ctypes
+                kind = int(ctypes.windll.kernel32.GetDriveTypeW(root))
+            except Exception:
+                kind = 3
+            if kind not in (2, 3):  # removable / fixed
+                continue
+            out.append((letter, round(shutil.disk_usage(root).free / (1024 ** 3), 1)))
+        except Exception:
+            pass
+    return out
+
+
+def choose_default_dest(drives=None, home=None) -> Path:
+    """Non-C first; C only when no non-C drive has usable space."""
+    items = list(_local_drives() if drives is None else drives)
+    home = Path.home() if home is None else Path(home)
+    norm = []
+    for d in items:
+        if isinstance(d, dict):
+            name, free = str(d.get("name") or d.get("Name") or "").rstrip(":\\").upper(), float(d.get("free") or d.get("Free") or 0)
+        else:
+            name, free = str(d[0]).rstrip(":\\").upper(), float(d[1])
+        norm.append((name, free))
+    # 1) D: with >=30 GB is the preferred default.
+    for name, free in norm:
+        if name == "D" and free >= 30:
+            return Path("D:/ForgeForm")
+    # 2) any non-C with >=30 GB, largest free.
+    nonc = [(n, f) for n, f in norm if n != "C"]
+    best = max((x for x in nonc if x[1] >= 30), key=lambda x: x[1], default=None)
+    if not best:
+        # 3) non-C with >=10 GB is still better than filling C.
+        best = max((x for x in nonc if x[1] >= 10), key=lambda x: x[1], default=None)
+    if best:
+        return Path(f"{best[0]}:/ForgeForm")
+    # 4) only C has usable space.
+    return home / "ForgeForm"
+
+
 def install(tag: str, dest: Path, local: str = "") -> int:
-    dest = Path(dest)
+    dest = normalize_dest(Path(dest)) if dest else choose_default_dest()
     dest.mkdir(parents=True, exist_ok=True)
     if not tag:
         tag = resolve_tag()
@@ -467,7 +564,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("action", choices=["plan", "install", "tag"])
     ap.add_argument("--tag", default="")
-    ap.add_argument("--dest", default=r"D:\\ForgeForm")
+    ap.add_argument("--dest", default="", help="安装目录；留空自动选非 C 盘（桌面会自动归到 桌面/ForgeForm）")
     ap.add_argument("--local", default="")
     ns = ap.parse_args()
 
@@ -477,7 +574,7 @@ def main() -> int:
     if ns.action == "tag":
         print(resolve_tag())
         return 0
-    return install(ns.tag, Path(ns.dest), ns.local)
+    return install(ns.tag, Path(ns.dest) if ns.dest else None, ns.local)
 
 
 if __name__ == "__main__":

@@ -106,7 +106,7 @@ exit /b 1
 
 def build_payload(boot_dir: Path) -> bytes:
     """把 boot/ 下需要的文件打成一个 zip（内存里）。"""
-    keep = ["install.ps1", "ff_boot.py", "README.txt", "铸想安装.bat"]
+    keep = ["install.ps1", "install_paths.ps1", "ff_boot.py", "README.txt", "铸想安装.bat"]
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name in keep:
