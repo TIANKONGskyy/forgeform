@@ -409,7 +409,7 @@ def _build_compact_prompt(user_text: str, state: dict) -> str:
         "read_docx{path} ｜ read_pptx{path} ｜ read_xlsx{path} ｜ read_pdf{path} ｜ "
         "memory_add{key,value} ｜ memory_search{query} ｜ skill_list{} ｜ skill_read{name}。"
         " 视频转 3D 高斯（用户明确要给本机视频转高斯或看高斯结果时选）："
-        "gaussian_rebuild{path,duration,quality} ｜ gaussian_list{limit}。"
+        "gaussian_rebuild{path,duration,quality,mode} ｜ gaussian_list{limit}。"
         "办公产物不要抢走 3D 零件需求；用户明确说文档/网站/表格才用 make_*；"
         "铸想运维只在明确问本机状态/产物/更新/体检/校验/配置/下载安装器时用。"
         '列出最近作品或生成文件用 forgeform_outputs，例如最近三件产物对应 {"name":"forgeform_outputs","args":{"limit":3}}。'
@@ -1308,13 +1308,17 @@ def _gaussian_intent(text: str):
         path = m.group(1).strip()
     if path:
         quality = "pro" if re.search(r"超清|最高|pro", low) else ("fine" if re.search(r"精细|高清|fine", low) else "fast")
+        mode = "scene" if re.search(r"场景|房间|室内|房间|空间|room|scene|环境", low) else "object"
         dm = re.search(r"(?:时长|片段|截取|取)?\s*(\d+(?:\.\d+)?)\s*秒", t)
-        duration = min(12.0, max(1.0, float(dm.group(1)) if dm else 6.0))
+        default = 20.0 if mode == "scene" else 6.0
+        duration = float(dm.group(1)) if dm else default
+        duration = min(60.0, max(8.0, duration)) if mode == "scene" else min(12.0, max(1.0, duration))
         sm = re.search(r"(?:从|起点|开始)\s*(\d+(?:\.\d+)?)\s*秒", t)
         start = max(0.0, min(86400.0, float(sm.group(1)) if sm else 0.0))
-        return {"understanding": ["视频转 3D 高斯"], "reply": "开始在本机重建 3D 高斯。",
+        return {"understanding": ["场景转 3D 高斯" if mode=="scene" else "视频转 3D 高斯"],
+                "reply": "开始在本机重建场景 3D 高斯（COLMAP + 多帧，较慢）。" if mode=="scene" else "开始在本机重建 3D 高斯。",
                 "actions": [{"name": "gaussian_rebuild",
-                             "args": {"path": path, "start": start, "duration": duration, "quality": quality}}]}
+                             "args": {"path": path, "start": start, "duration": duration, "quality": quality, "mode": mode}}]}
     if re.search(r"列表|历史|记录|作品|有哪些|结果|看看|最近", low):
         return {"understanding": ["3D 高斯结果"], "reply": "查看本机 3D 高斯结果。",
                 "actions": [{"name": "gaussian_list", "args": {}}]}

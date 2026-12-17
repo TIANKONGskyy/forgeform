@@ -2,6 +2,20 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.18.0 — 场景级 3D 高斯：COLMAP 多帧 + 场景模式；Remy/开源方案调研
+
+- **场景模式**：高斯页新增「物体 / 场景」；场景支持 8–60 秒视频、40/60/80 帧，COLMAP 4.2.1 CPU
+  做多帧 SfM 位姿/稀疏点，ForgeForm 训练器做 12 锚点多视角深度 + 两阶段优化；首次自动下载 COLMAP
+  （约 106MB，缓存 `runtime/engines/colmap`；可用 `FF_COLMAP` 指定）。
+- 实测（桌面/花/背景房间，竖屏 4K）：fast 12s/40 帧 → 153,628 高斯 / 21.34 dB / 3.2min（UI，全程）；
+  fine 24s/60 帧 → 386,144 高斯 / 25.0MB PLY / 21.37 dB，COLMAP 7.6min + 训练 44s。
+- **调研**：Remy（KIRI）为闭源手机 App（AREngine 逐帧位姿/轨迹球引导/端侧稠密点云预览/云 3DGS）；
+  开源 OOOSplat/Brush 依赖 Vulkan，本机 V100 是 TCC 无法训练；纯 PyTorch 3DGS 场景太慢；
+  gsplat/官方 3DGS 需 Windows CUDA 自编。完整对比见 `docs/SCENE-3DGS-RESEARCH.md`。
+- **Agent/作品库**：`gaussian_rebuild` 增加 `mode=scene`；说“把 … 转成场景 3D 高斯”走场景路由；
+  作品库/列表区分「场景 3D 高斯」；单文件上限 64→160MB。
+- 测试：新增 `test_gs_scene.py`（COLMAP 解析/场景校验/接线）；更新 Agent/UI 测试；全量见实装记录。
+
 ## v5.17.0 — 铸想能力 × 3D 高斯：模型→高斯、Agent 工具、作品库/深链
 
 - **模型 → 高斯**：高斯页新增「从铸想模型生成」；选 GLB 后由本机 Three.js 渲染约 120° 环绕 WebM，

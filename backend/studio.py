@@ -2445,7 +2445,8 @@ def make_server(studio, port=7861):
                         return self.send(gaussian.start(self.rfile, size,
                             float(self.headers.get('X-Clip-Start', 0)),
                             float(self.headers.get('X-Clip-Duration', 6)),
-                            self.headers.get('X-Quality', 'fast')))
+                            self.headers.get('X-Quality', 'fast'),
+                            self.headers.get('X-Mode', 'object')))
                     except ValueError as exc:
                         return self.send({'error': str(exc)},400)
                 if not 0 <= size <= 16384: raise ValueError('请求过大')

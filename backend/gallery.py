@@ -138,11 +138,12 @@ def _gaussian_cards(limit: int = 6) -> list[str]:
             f = p / name
             if f.is_file():
                 links.append(f"<a href='{_url(f)}' download>{label} {_size(f)}</a>")
-        meta = (f"{int(r.get('points') or 0):,} 高斯 · 留出 PSNR {r.get('psnr')} dB · "
+        scene = r.get("mode") == "scene"
+        meta = (f"{'场景 · ' if scene else ''}{int(r.get('points') or 0):,} 高斯 · 留出 PSNR {r.get('psnr')} dB · "
                 f"{qmap.get(r.get('quality') or 'fast', r.get('quality') or 'fast')} · {r.get('frames')} 机位")
         rows.append(
             "<div class='ff-g-card ff-g-gaussian'>" + img +
-            "<div class='ff-g-title'>视频转 3D 高斯</div>"
+            f"<div class='ff-g-title'>{'场景 3D 高斯' if scene else '视频转 3D 高斯'}</div>"
             f"<div class='ff-g-meta'>{meta}</div>"
             f"<div class='ff-g-links'>{' · '.join(links)}</div></div>"
         )

@@ -278,19 +278,28 @@ def write_cloud(folder, xyz, log_scale, opacity, color):
     packed.tofile(folder/"scene.splat")
 
 
-def train(folder, frames, quality, pose_images=None):
+def train(folder, frames, quality, pose_images=None, precomputed=None, scene=False):
     import torch
     torch.set_num_threads(min(6,torch.get_num_threads()))
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    high = quality in ("fine","pro")
+    high = quality in ("fine","pro") or scene
     if device=="cpu" and high:
         raise ValueError("精细和超清档需要可用的 CUDA 显卡，请改用快速档")
-    width,steps = {"pro":(1024,1650),"fine":(768,950),"fast":(320,240)}[quality]
+    if scene:
+        width,steps = {"pro":(1024,1650),"fine":(768,950),"fast":(512,500)}[quality]
+    else:
+        width,steps = {"pro":(1024,1650),"fine":(768,950),"fast":(320,240)}[quality]
     if device=="cpu":
         width,steps = 160,90
     width = min(width,max(frames.shape[1:3]))
-    total = len(frames)
-    K,P,frames,X,uv,ref,error = poses(frames, pose_images=pose_images)
+    if precomputed is not None:
+        # Scene mode: COLMAP poses/points + aligned COLMAP frames.
+        K,P,frames,X,uv,ref,error = precomputed
+        total = len(P)
+        progress(18, f"COLMAP 已定位 {len(P)} 个机位 · {len(X)} 个三维点 · {device.upper()}")
+    else:
+        total = len(frames)
+        K,P,frames,X,uv,ref,error = poses(frames, pose_images=pose_images)
     progress(18, f"定位 {len(P)}/{total} 帧 · {len(X)} 个特征点 · {device.upper()}")
     hold = [i for i in range(2,len(P)-1,6) if i!=ref]
     other = [i for i in range(len(P)) if i not in hold]
@@ -304,7 +313,7 @@ def train(folder, frames, quality, pose_images=None):
     else:
         rgb,fx,xyz0,col = seed_points(frames,K,P,X,uv,ref,width)
     _,h,w,_ = rgb.shape
-    if len(col)*(4 if high else 1)>900000:
+    if len(col)*(4 if high else 1)>(1_200_000 if scene else 900_000):
         raise ValueError("场景过大，请缩短片段或选择较低画质")
     def tensor(x):
         return torch.as_tensor(x,dtype=torch.float32,device=device)
@@ -314,7 +323,7 @@ def train(folder, frames, quality, pose_images=None):
     warmup = 0
     if high:
         # Optimize a low-frequency representation across complete camera views.
-        warmup = 480 if quality=="pro" else 340
+        warmup = (480 if quality=="pro" else 340) if not scene else {"pro":480,"fine":340,"fast":240}[quality]
         low = tensor(coarse)
         base = [tensor(v).requires_grad_() for v in
                 (xyz0,np.log(2.55*xyz0[:,2]/fx),np.full(len(col),1.7),col)]
@@ -425,7 +434,7 @@ def train(folder, frames, quality, pose_images=None):
     if high:
         progress(98,"检查左右 40° 视角的未覆盖区域")
         gaps = {str(angle): measure_gaps(angle) for angle in (-40,40)}
-    report = dict(gaps_percent=gaps,reference_image=True,frames=len(P),sampled=total,landmarks=len(X),width=w,height=h,focal=fx,device=device,
+    report = dict(gaps_percent=gaps,reference_image=True,mode="scene" if scene else "object",frames=len(P),sampled=total,landmarks=len(X),width=w,height=h,focal=fx,device=device,
                   points=len(xyz),steps=steps+warmup,warmup=warmup,holdout=hold,psnr_before=before,psnr=after,quality=quality,
                   anisotropic=high,median_error=round(error,3),reference=ref,cameras=P.tolist())
 

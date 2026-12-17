@@ -35,6 +35,7 @@
 | 精修 | 粗网格 + 参考图 → 更细网格（可选档） | Direct3D-V3 |
 | 导出 | GLB → STL：小壳过滤、减面、补洞、水密、毫米、居中贴地 | trimesh / pymeshlab / pymeshfix |
 | 打印 | 局域网发现拓竹打印机并直发 | bambu-cli（可选） |
+| 3D 高斯 | 本机视频/GLB → 3D 高斯；物体（1–12s）与场景（8–60s，COLMAP 多帧） | COLMAP + PyTorch，本机 WebGL 预览 |
 | 管理 | 对话组、项目归档、模型库、显存/温度监控 | 内置 |
 
 逆向入口：上传视频抽帧建模、上传 GLB 直接转 STL。

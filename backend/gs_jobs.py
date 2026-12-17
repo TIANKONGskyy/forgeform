@@ -36,15 +36,20 @@ class GaussianJobs:
             raise ValueError("无效的文件请求")
         path = self.out/key/name
         if (path.resolve()!=self.out.resolve()/key/name or not path.is_file()
-                or not (path.parent/"report.json").is_file() or path.stat().st_size>64*1024**2):
+                or not (path.parent/"report.json").is_file() or path.stat().st_size>160*1024**2):
             raise ValueError("文件不存在或还未生成")
         return path.read_bytes()
 
-    def start(self, stream, count, start, duration, quality):
+    def start(self, stream, count, start, duration, quality, mode="object"):
+        mode = str(mode or "object").strip().lower()
         if not (0<count<=2*1024**3):
             raise ValueError("请使用不超过 2 GB 的视频")
-        if not (0<=start<=86400 and 1<=duration<=12 and quality in ("fast","fine","pro")):
+        if mode not in ("object","scene"):
+            raise ValueError("重建模式只能是 object / scene")
+        if not (0<=start<=86400 and 1<=duration<=12 and quality in ("fast","fine","pro")) and mode=="object":
             raise ValueError("片段长度需在 1 到 12 秒之间")
+        if mode=="scene" and not (0<=start<=86400 and 8<=duration<=60 and quality in ("fast","fine","pro")):
+            raise ValueError("场景模式需要 8 到 60 秒的视频片段")
         with self.lock:
             if self.job["state"] in ("running","uploading","cancelling"):
                 raise ValueError("本机已有重建任务")
@@ -54,7 +59,7 @@ class GaussianJobs:
             key = time.strftime("%Y%m%d%H%M%S-")+secrets.token_hex(5)
             folder = self.out/key
             folder.mkdir()
-            job = self.job = dict(id=key,state="uploading",progress=0,message="正在读入视频")
+            job = self.job = dict(id=key,state="uploading",progress=0,message="正在读入视频",mode=mode)
         source = folder/"input.video"
         try:
             with source.open("xb") as f:
@@ -93,7 +98,8 @@ class GaussianJobs:
         success = False
         try:
             exe = self.root/".venv"/"Scripts"/"python.exe"
-            cmd = [str(exe) if exe.exists() else sys.executable, "-u", "-m", "backend.gs_reconstruct",
+            module = "backend.gs_scene" if job.get("mode")=="scene" else "backend.gs_reconstruct"
+            cmd = [str(exe) if exe.exists() else sys.executable, "-u", "-m", module,
                    str(source.resolve()), str(start), str(duration), quality]
             with (source.parent/"worker.log").open("w",encoding="utf-8") as log:
                 with self.lock:

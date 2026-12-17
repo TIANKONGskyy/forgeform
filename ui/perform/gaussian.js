@@ -36,15 +36,31 @@ function exitCompare(){
 }
 function lock(on){
   busy=on;
-  for(const id of ['start','duration','quality','file','mark'])$(id).disabled=on;
+  for(const id of ['start','duration','quality','file','mark','mode'])$(id).disabled=on;
   $('mark').disabled=on||!movie.duration;
   $('build').disabled=on||!file.files.length;
   $('build').textContent=on?'正在重建…':'开始重建';
-  $('model-file').disabled=on;
-  $('model-build').disabled=on||!modelFile;
+  const scene=$('mode').value==='scene';
+  $('model-file').disabled=on||scene;
+  $('model-build').disabled=on||scene||!modelFile;
   $('model-build').textContent=on?'处理中…':'渲染环绕视频并重建';
   $('progress').hidden=$('cancel').hidden=!on;
 }
+function applyMode(){
+  const scene=$('mode').value==='scene';
+  $('duration').max=scene?'60':'12';
+  $('duration').min=scene?'8':'1';
+  const qlabels=scene?{fast:'快速 · 40 帧 / 长边 512',fine:'精细 · 60 帧 / 长边 768',pro:'超清 · 80 帧 / 长边 1024'}
+    :{fast:'快速 · GPU 320 / CPU 160',fine:'精细 · 长边 768',pro:'超清 · 长边 1024'};
+  for(const [v,t] of Object.entries(qlabels)){const o=document.querySelector('#quality option[value="'+v+'"]');if(o)o.textContent=t}
+  if(scene&&Number($('duration').value)<8)$('duration').value=20;
+  if(!scene&&Number($('duration').value)>12)$('duration').value=6;
+  $('model-file').disabled=busy||scene;
+  $('model-build').disabled=busy||scene||!modelFile;
+  if(!busy)$('model-name').textContent=scene?'场景模式使用真实视频（8–60 秒）；模型环绕视频只用于物体模式。':'用本机 Three.js 把铸想导出的 GLB 摆件渲染成约 120° 环绕视频，再交给高斯重建；适合已有模型的快速高斯化。';
+  if(!busy)$('metrics').textContent=scene?'场景模式：COLMAP CPU 定位 + 多帧高斯；8–60 秒、镜头缓慢移动；首次约需下载 106MB COLMAP。':'建议选取 4–8 秒，镜头缓慢横移或环绕静止物体，避免变焦和切镜。';
+}
+$('mode').onchange=applyMode;
 function failure(e){status(e.message||String(e))}
 async function load(id){
   if(!id)return;
@@ -66,7 +82,7 @@ async function load(id){
     $('coverage').textContent=gaps?.['-40']!=null?
       '原始场景未覆盖比例　−40° '+gaps['-40']+'%　+40° '+gaps['40']+'% · 补缝只影响预览':'';
     $('exports').hidden=false;
-    $('metrics').textContent=meta.width+' × '+meta.height+' · '+meta.points.toLocaleString()+' 个高斯 · '+meta.frames+' 个机位 · '+meta.device.toUpperCase()+' · 留出视角 '+meta.psnr+' dB';
+    $('metrics').textContent=(meta.mode==='scene'?'场景 · ':'物体 · ')+meta.width+' × '+meta.height+' · '+meta.points.toLocaleString()+' 个高斯 · '+meta.frames+' 个机位 · '+meta.device.toUpperCase()+' · 留出视角 '+meta.psnr+' dB';
     try{
       show('cloud');
       viewer??=splatViewer($('cloud'),$('seek'),$('reset'));
@@ -124,7 +140,7 @@ $('start').onchange=()=>{if(movie.duration)movie.currentTime=+$('start').value};
 $('model-file').onchange=()=>{
   modelFile=$('model-file').files[0]||null;
   $('model-name').textContent=modelFile?modelFile.name+' · '+(modelFile.size/1048576).toFixed(1)+' MB':'用本机 Three.js 把铸想导出的 GLB 摆件渲染成约 120° 环绕视频，再交给高斯重建；适合已有模型的快速高斯化。';
-  $('model-build').disabled=busy||!modelFile;
+  $('model-build').disabled=busy||$('mode').value==='scene'||!modelFile;
 };
 async function renderOrbit(file){
   if(file.size>64*1048576)throw Error('模型超过 64 MB，请先用铸想导出较小的 GLB');
@@ -184,12 +200,15 @@ $('build').onclick=async()=>{
   const f=file.files[0];
   if(!f||busy)return;
   if(f.size>2147483648||!f.size)return status('请选择 2 GB 以内的有效视频');
+  const scene=$('mode').value==='scene';
+  if(scene&&(Number($('duration').value)<8||Number($('duration').value)>60))return status('场景模式时长需在 8–60 秒');
+  if(!scene&&(Number($('duration').value)<1||Number($('duration').value)>12))return status('物体模式时长需在 1–12 秒');
   for(const id of ['start','duration'])if(!$(id).value||!$(id).reportValidity())return;
   movie.pause();lock(true);active='';$('progress').value=0;
   $('cancel').disabled=true;status('正在读入本机视频…');
   try{
     const job=await (await request('start',f,{'X-Clip-Start':$('start').value,
-      'X-Clip-Duration':$('duration').value,'X-Quality':$('quality').value})).json();
+      'X-Clip-Duration':$('duration').value,'X-Quality':$('quality').value,'X-Mode':$('mode').value})).json();
     active=job.id;await poll();
   }catch(e){failure(e);lock(false)}
   finally{$('cancel').disabled=false}
@@ -226,4 +245,5 @@ for(const button of document.querySelectorAll('[data-export]')){
   };
 }
 new IntersectionObserver(([e])=>{if(!e.isIntersecting)movie.pause()}).observe(movie);
+applyMode();
 poll(true);

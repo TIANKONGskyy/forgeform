@@ -1,12 +1,32 @@
-# 视频转 3D 高斯（Gaussian Splatting）
+# 视频转 3D 高斯（Gaussian Splatting）：物体 / 场景
 
 v5.16.0 起，Studio 左侧「视频转 3D 高斯」= `/perform/gaussian.html` + `backend/gs_*.py`。
 本地视频 → 相机位姿 → 多视角深度 → 可微高斯优化 → 交互式 WebGL 预览 / PLY / SPLAT 导出。
-全程本机，无网络上传；不依赖旧 `D:\gaussian-splatting`（COLMAP + CUDA rasterizer）或 Docker。
+全程本机，无网络上传；不依赖旧 `D:\gaussian-splatting`（CUDA rasterizer）或 Docker。
 
-> 说明：本机 V100 上无现成可用的 3DGS CUDA 扩展/Docker GPU，因此这里实现的是**短基线多视角高斯溅射重建**：
-> 用 OpenCV 估计位姿与多视角深度，再在 PyTorch 里可微渲染训练各向异性高斯。它不是完整 360° 3DGS 采集，
-> 未拍到的背面/大角度外沿仍会缺失；优点是无需 COLMAP、装好即用、CPU 也能跑快速档。
+> 说明：本机 V100（TCC）没有可用的 3DGS CUDA 扩展/Docker GPU，因此训练器是自研 PyTorch 可微高斯渲染：
+> **物体模式**用 OpenCV 短基线位姿 + 多视角深度（快，1–12 秒）；**场景模式（v5.18.0）**用 COLMAP CPU
+> 做多帧 SfM 位姿/稀疏点 + 多视角深度，适合 8–60 秒、较大空间的镜头。两者都不是 Remy 商业级云 3DGS，
+> 未拍到的背面/大角度外沿会缺失，动态主体会重影。
+
+## 场景模式（v5.18.0）
+
+- 入口：高斯页「重建模式」选「场景（多帧 + COLMAP · 慢）」，选 8–60 秒视频，设置起点/时长/质量。
+- 流程：ffmpeg 抽 40/60/80 帧（fast/fine/pro）→ COLMAP 4.2.1 **CPU** 特征/序列匹配/增量 SfM →
+  读取相机位姿 + 稀疏点 → 归一化（参考相机深度≈1）→ ForgeForm 多视角深度 12 锚点 + 两阶段训练 →
+  PLY/SPLAT/预览/参考图；`report.json` 记录 `mode=scene` 与 `scene` 元数据。
+- 实测（本机 V100，`VID_20260803_223735.mp4` 桌面/花/背景房间，竖屏 4K）：
+  - 场景 fast：12s/40 帧；COLMAP 40/40 注册、13,613 点、0.71px，约 2.6 min；训练约 20s；
+    **148,964 高斯 / 留出 PSNR 20.15 dB**；12s 弧段短，±40° 未覆盖 60%/77%；
+  - 场景 fine：24s/60 帧；COLMAP 60/60 注册、14,032 点、0.72px，约 7.6 min；训练 44.1s；
+    **386,144 高斯 / 25.0MB PLY / 留出 PSNR 21.37 dB**；±40° 未覆盖 2.51%/2.93%。
+- 首次场景任务会自动下载 COLMAP runtime（约 106MB，缓存 `runtime/engines/colmap`），也可 `FF_COLMAP`
+  指向已有 `colmap.exe`；之后离线可用。
+- 为什么不用 Brush/OOOSplat：本机 V100 是 TCC，Vulkan 初始化失败，Brush 回退 CPU 后 shader 缺 subgroup，
+  无法训练；纯 PyTorch 的 3D-Gaussian-Splatting-Reconstruction 30 帧/120 epoch 超过 10 分钟，场景太慢。
+  完整对比与 Remy（KIRI）调研见 [SCENE-3DGS-RESEARCH.md](SCENE-3DGS-RESEARCH.md)。
+- 边界：COLMAP 位姿/尺度非米制；需要连续慢速、有重叠的镜头；纯色/反光/运动模糊/人物走动会失败或重影；
+  场景 fast/fine/pro 约 4/9/15 分钟，慢是预期，不是卡死；更高质量/速度下一步可把训练器换 gsplat 或支持 Vulkan 的 GPU。
 
 ## 与铸想能力结合（v5.17.0）
 
@@ -29,12 +49,13 @@ v5.16.0 起，Studio 左侧「视频转 3D 高斯」= `/perform/gaussian.html` +
 
 1. 左侧选择「视频转 3D 高斯」。
    - 已有 GLB：直接在「01 从铸想模型生成」选模型 → 渲染环绕视频并重建。
-2. 选本机视频（MP4/MOV/WebM/M4V，≤2 GB，长边 ≤4K），设置起点（秒）和时长（1–12 秒）。
-   - 建议 4–8 秒，镜头缓慢横移或环绕**静止**主体；固定机位、纯转动、切镜、主体自己运动容易失败或有重影。
+2. 选本机视频（MP4/MOV/WebM/M4V，≤2 GB，长边 ≤4K），设置起点（秒）和时长。
+   - 物体模式 1–12 秒（建议 4–8 秒，镜头缓慢横移或环绕**静止**主体）；场景模式 8–60 秒（建议 15–30 秒，
+     镜头缓慢平移/环视、保持重叠，拍两圈补死角）。固定机位、纯转动、切镜、主体自己运动容易失败或有重影。
 3. 选质量档：
-   - 快速：GPU 长边 320 / 240 步；CPU 160 / 90 步；
-   - 精细：长边 768，CUDA，两阶段（几何 340 步 + 细分 950 步）；
-   - 超清：长边 1024，CUDA，几何 480 步 + 细分 1650 步。
+   - 物体快速：GPU 长边 320 / 240 步；CPU 160 / 90 步；
+   - 物体精细/超清：长边 768/1024，CUDA，两阶段（340+950 / 480+1650 步）；
+   - 场景快速/精细/超清：40/60/80 帧；训练长边 512/768/1024，240+500 / 340+950 / 480+1650 步。
 4. 开始重建；可取消；任务/历史在右侧；结果保留最近 24 项（`outputs/gaussian/<时间戳-哈希>/`）。
 5. 预览：拖动旋转、滚轮缩放、滑动机位；「预览补缝」用较宽低透明度高斯填补细缝（**只影响预览**，
    不改导出数据）；「完整场景 / 原画幅」切换构图；「原图对照」显示未参与渲染的参考机位原始帧，
@@ -46,6 +67,8 @@ v5.16.0 起，Studio 左侧「视频转 3D 高斯」= `/perform/gaussian.html` +
 | 阶段 | 实现 | 文件 |
 |---|---|---|
 | 抽帧/校验 | 本地容器头校验；1–12s；最多 29 帧；长边 ≤4K；有效帧 ≥10 | `gs_reconstruct.extract` |
+| 场景抽帧 | ffmpeg 按 40/60/80 帧均匀抽取（处理手机旋转）；OpenCV 兜底 | `gs_scene.extract_frames` |
+| 场景位姿 | COLMAP 4.2.1 CPU：SIFT → 序列匹配（overlap 12）→ 增量 SfM → TXT；60 帧约 7.6min | `gs_scene.run_colmap` / `parse_model` |
 | 位姿 | Good Features + LK 光流；本质矩阵/PnP；剔除纯旋转/平面平移；鲁棒多射线重三角化 + PnP 精化 | `gs_reconstruct.poses`、`gs_depth.refine` |
 | 多视角深度 | 邻近平移相机 plane-sweep + 稀疏地标深度先验；12 个锚点视角（ref、首尾、9 个均匀内点）遮挡补点 | `gs_depth.multi_seed`、`depth_map` |
 | 高斯初始化 | 每个锚点独立深度；父高斯 2×2 细分（约 20–30 万）；各向异性 3D 协方差；尺度/不透明度/颜色可训练 | `gs_reconstruct.train` |
@@ -96,11 +119,13 @@ v5.16.0 起，Studio 左侧「视频转 3D 高斯」= `/perform/gaussian.html` +
 
 ## 已知限制
 
-- 不是完整 COLMAP/3DGS：无 360° 全表面、无 COLMAP 稠密重建、无 CUDA 3DGS rasterizer、无球谐（仅 DC 颜色）。
-- 依赖短基线视差：固定机位、纯旋转、切镜、剧烈变焦、动态主体会降低质量；未拍到区域无法恢复。
+- 不是 Remy/官方 3DGS 商业级：物体模式无 COLMAP；场景模式用 COLMAP 稀疏 SfM 但无稠密 MVS；训练器是自研
+  PyTorch rasterizer（无 CUDA 扩展、无球谐，仅 DC 颜色），不是 gsplat/官方 gaussian-splatting；无 360° 全表面保证。
+- 物体模式依赖短基线视差；场景模式依赖连续慢速重叠镜头。固定机位、纯旋转、切镜、剧烈变焦、动态主体都会降低质量；
+  未拍到区域无法恢复。场景模式非米制尺度（由 COLMAP 归一化）。
 - 输出场景为近似高斯（各向异性对角协方差），PLY 为标准 3DGS 属性布局，但仅供本机/兼容查看器使用；
   不等同于官方 3DGS 训练结果。
-- 文件导出单文件上限 64MB（当前 900k 高斯上限内）；超清档结果更大但仍在限内。
+- 文件导出单文件上限 160MB（物体 900k / 场景 1.2M 高斯上限内）。
 - 预览补缝只影响 WebGL 预览；导出数据不带补缝层。
 - 本机没有实体环绕采集设备/转台；测试素材为手持实拍。
 
@@ -109,7 +134,9 @@ v5.16.0 起，Studio 左侧「视频转 3D 高斯」= `/perform/gaussian.html` +
 | 文件 | 作用 |
 |---|---|
 | `backend/gs_reconstruct.py` | 抽帧、位姿、训练、评估、导出 |
+| `backend/gs_scene.py` | 场景模式：ffmpeg 抽帧、COLMAP CPU SfM、模型解析/归一化、调用训练器 |
 | `backend/gs_depth.py` | 多视角深度、锚点补点、位姿精化 |
+| `docs/SCENE-3DGS-RESEARCH.md` | Remy 与 OOOSplat/Brush/纯 PyTorch/gsplat 调研与选型 |
 | `backend/gs_jobs.py` | 单任务队列、上传、取消、历史、产物读取 |
 | `backend/studio.py` | `/api/gaussian/*` 路由与 token |
 | `ui/perform/gaussian.html` / `gaussian.js` | 页面、对照、导出 |
@@ -119,3 +146,4 @@ v5.16.0 起，Studio 左侧「视频转 3D 高斯」= `/perform/gaussian.html` +
 | `backend/gs_tools.py` | Agent/对话：gaussian_rebuild / gaussian_list |
 | `tests/test_gs_agent.py` | 工具注册、确定性路由、列表/开始校验 |
 | `tests/test_gaussian_gallery.py` | 作品库高斯卡片/深链 |
+| `tests/test_gs_scene.py` | COLMAP 解析/场景校验/模式接线 |

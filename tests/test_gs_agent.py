@@ -25,6 +25,10 @@ def test_deterministic_routing():
     assert a["args"]["quality"] == "fine" and a["args"]["duration"] == 4
     p = agent.plan("看看最近的高斯作品", {})
     assert p["actions"][0]["name"] == "gaussian_list"
+    p = agent.plan(r"把 D:\videos\room.mp4 转成场景 3D 高斯，精细档", {})
+    a = p["actions"][0]
+    assert a["name"] == "gaussian_rebuild" and a["args"]["mode"] == "scene"
+    assert a["args"]["duration"] == 20 and a["args"]["quality"] == "fine"
     # Existing local-enhancement routing must stay intact.
     assert agent.plan("本机增强现在能做什么", {})["actions"][0]["name"] == "local_status"
     # A bare mention lists results instead of guessing a video.
@@ -49,16 +53,17 @@ def test_gaussian_rebuild_validates_and_starts(tmp_path, monkeypatch):
     calls = {}
 
     class FakeJobs:
-        def start(self, stream, count, start, duration, quality):
-            calls.update(count=count, start=start, duration=duration, quality=quality)
+        def start(self, stream, count, start, duration, quality, mode="object"):
+            calls.update(count=count, start=start, duration=duration, quality=quality, mode=mode)
             return {"id": "20261217120000-abcdef1234", "state": "running"}
 
     monkeypatch.setattr(gs_tools, "_jobs", lambda: FakeJobs())
     r = gs_tools.gaussian_rebuild(str(clip), 1, 4, "fast")
     assert r["ok"] and "abcdef1234" in r["summary"]
-    assert calls == {"count": clip.stat().st_size, "start": 1.0, "duration": 4.0, "quality": "fast"}
+    assert calls == {"count": clip.stat().st_size, "start": 1.0, "duration": 4.0, "quality": "fast", "mode": "object"}
     assert not gs_tools.gaussian_rebuild(str(tmp_path / "missing.mp4"))["ok"]
     assert not gs_tools.gaussian_rebuild(str(clip), 0, 4, "ultra")["ok"]
     assert not gs_tools.gaussian_rebuild(str(clip), 0, 99, "fast")["ok"]
+    assert not gs_tools.gaussian_rebuild(str(clip), 0, 4, "fast", "scene")["ok"]
     outside = tmp_path.parent / "outside.mp4"
     assert not gs_tools.gaussian_rebuild(str(outside))["ok"]

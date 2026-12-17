@@ -26,15 +26,17 @@ p{line-height:1.65;margin:7px 0}progress{width:100%;height:7px;accent-color:var(
 <p id="coverage" hidden></p><p id="compare-note" hidden></p><p id="angle"></p><p id="metrics">建议选取 4–8 秒，镜头缓慢横移或环绕静止物体，避免变焦和切镜。</p>
 <p id="status" role="status">就绪</p><progress id="progress" max="100" value="0" hidden></progress>
 </section>
-<aside><h3>01　从铸想模型生成（可选）</h3>
+<aside><h3>01　从铸想模型生成（可选，仅物体模式）</h3>
 <label class="file">选择本机 GLB 模型<input type="file" id="model-file" accept=".glb"></label>
 <p id="model-name">用本机 Three.js 把铸想导出的 GLB 摆件渲染成约 120° 环绕视频，再交给高斯重建；适合已有模型的快速高斯化。</p>
 <button id="model-build" disabled>渲染环绕视频并重建</button>
 <h3>02　视频片段</h3>
+<label>重建模式<select id="mode" aria-label="重建模式"><option value="object">物体 / 摆件（短基线 · 快）</option><option value="scene">场景（多帧 + COLMAP · 慢）</option></select></label>
+<p id="mode-hint">场景模式请拍 8–60 秒、镜头缓慢移动并保持重叠；适合桌面/房间等较大空间，首次使用会下载本机 COLMAP（约 106MB）。</p>
 <label class="file">选择本机视频<input type="file" id="file" accept=".mp4,.mov,.webm,.m4v"></label>
 <p id="name">MP4、MOV、WebM · 最高 4K、2 GB</p>
 <div class="row"><label>起点 / 秒<input id="start" type="number" value="0" min="0" max="86400" step=".1"></label>
-<label>时长 / 秒<input id="duration" type="number" value="6" min="1" max="12" step=".1"></label></div>
+<label>时长 / 秒<input id="duration" type="number" value="6" min="1" max="60" step=".1"></label></div>
 <button id="mark" disabled>从当前画面开始</button>
 <h3>03　重建质量</h3>
 <select id="quality" aria-label="重建质量"><option value="fast">快速 · GPU 320 / CPU 160</option><option value="fine">精细 · 768 · CUDA</option><option value="pro">超清 · 1024 · CUDA</option></select>
