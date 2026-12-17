@@ -1,4 +1,4 @@
-铸想 ForgeForm 一键安装（Windows）
+﻿铸想 ForgeForm 一键安装（Windows）
 
 怎么用
   1. 解压本压缩包到任意目录

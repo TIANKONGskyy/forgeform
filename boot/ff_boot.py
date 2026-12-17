@@ -212,7 +212,7 @@ def resolve_tag(mirror: str | None = None) -> str:
 
 def _head(url: str) -> tuple[int, bool]:
     try:
-        r = _req(url, "HEAD", timeout=30)
+        r = _req(url, "HEAD", timeout=8)
         if r.status_code >= 400:
             return -1, False
         headers = {k.lower(): v for k, v in r.headers.items()}
@@ -334,10 +334,31 @@ def _install_fast(tag: str, dest: Path) -> Path | None:
     dest.mkdir(parents=True, exist_ok=True)
     name = f"forgeform-{tag}.zip"
     urls = mirror_urls(f"releases/download/{tag}/{name}")
+    meta = _manifest_asset(name)
+    # 快速路径：清单给了 bytes/sha，Gitee/站点资产与清单一致，直接下（不等慢镜像 HEAD）。
+    if meta and meta.get("bytes"):
+        direct = [u for u in urls if "gitee.com" in u] + [u for u in urls if u.startswith(SITE_DOWNLOADS)]
+        for url in direct:
+            out = dest / name
+            log(f"  源：{url.split('/')[2]} / {name}（{meta['bytes']/1024/1024:.1f} MB）")
+            try:
+                _download(url, out, int(meta["bytes"]), False, conns=1)
+                if _sha256(out) != meta.get("sha256", ""):
+                    raise RuntimeError("SHA256 不匹配")
+                if not _zip_ok(out):
+                    raise RuntimeError("zip 校验失败")
+                root = _extract(out, dest)
+                out.unlink(missing_ok=True)
+                return _flatten(root, dest)
+            except Exception as exc:
+                log(f"  失败（{type(exc).__name__}: {str(exc)[:60]}），换源")
+                try:
+                    out.unlink(missing_ok=True)
+                except Exception:
+                    pass
     cands = _head_many(urls)
     if not cands:
         return None
-    meta = _manifest_asset(name)
     # 清单 sha 匹配的源优先；GitHub 重建包大小不同，只在无匹配时作为校验 CRC 的兜底。
     expected = meta.get("sha256", "")
     preferred = [c for c in cands if not expected or c[1] == meta.get("bytes")]
