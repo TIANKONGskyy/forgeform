@@ -48,6 +48,19 @@ MIRRORS = {
     # 注意：不要加 modelscope.cn —— 它没有 HF 兼容的 /api/models，
     # 探测会拿到 HTML 当 JSON 解析失败，只会拖慢启动。
 }
+# ModelScope 国内源（2026-12-18 实测：4 连接 2.77MB/s；HF 直连 16 连接 3.22MB/s）。
+# 只对确认存在的仓库启用；文件清单仍走 HF API，下载 URL 用 ModelScope master。
+MS_REPOS = {
+    "black-forest-labs/FLUX.2-klein-base-4B": "black-forest-labs/FLUX.2-klein-base-4B",
+    "tencent/Hunyuan3D-2mini": "AI-ModelScope/Hunyuan3D-2mini",
+    "tencent/Hunyuan3D-2.1": "AI-ModelScope/Hunyuan3D-2.1",
+}
+
+
+def _source_url(base: str, repo: str, revision: str, path: str) -> str:
+    if base.startswith("ms:"):
+        return f"https://modelscope.cn/models/{base[3:]}/resolve/master/{path}"
+    return f"{base}/{repo}/resolve/{revision or 'main'}/{path}"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) forgeform-fetch/1.0"
 
 
@@ -148,7 +161,7 @@ def rank_file_sources(repo: str, revision: str, files: list[tuple[str, int]], ba
     size = 256 * 1024
 
     def probe(base):
-        url = f"{base}/{repo}/resolve/{revision}/{path}"
+        url = _source_url(base, repo, revision, path)
         req = urllib.request.Request(url, headers={'User-Agent': UA, 'Range': f'bytes=0-{size - 1}'})
         t0 = time.monotonic()
         try:
@@ -194,7 +207,9 @@ def _identity(url: str) -> tuple[int, str]:
     try:
         with _route_open(req, timeout=20) as response:
             length = int(response.headers.get("Content-Length") or 0)
-            etag = (response.headers.get("ETag") or "").strip()
+            # ModelScope CDN HEAD 常不给 ETag/Content-Length，但给 X-Linked-Etag；
+            # 用它绑定分片，长度由 HF 文件清单提供。否则会被当成“无 ETag”退化成单连接。
+            etag = (response.headers.get("ETag") or response.headers.get("X-Linked-Etag") or "").strip()
             # Weak validators cannot establish byte-for-byte identity.
             return length, "" if etag.startswith("W/") else etag
     except (OSError, ValueError):
@@ -393,13 +408,14 @@ def prioritize_partial_sources(bases, repo, revision, path, dest, size, threads)
         return bases
     scores = {}
     for base in bases:
-        url = f"{base}/{repo}/resolve/{revision or 'main'}/{path}"
+        url = _source_url(base, repo, revision or "main", path)
         try:
             remote_size, etag = _identity(url)
             actual_size = size or remote_size
             if not etag or not actual_size or (remote_size and remote_size != actual_size):
                 continue
-            identity = f"{url}\n{etag}\n{actual_size}\n{max(1, min(threads, 16))}"
+            per_threads = max(1, min(4 if base.startswith("ms:") else threads, 16))
+            identity = f"{url}\n{etag}\n{actual_size}\n{per_threads}"
             suffix = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:24]
             partial = partials.get(prefix + suffix)
             if partial:
@@ -580,9 +596,14 @@ def main() -> int:
     else:
         base = MIRRORS[args.mirror]
     bases = list(dict.fromkeys([base, *MIRRORS.values()])) if args.mirror == "auto" else [base]
+    ms_base = ("ms:" + MS_REPOS[args.repo]) if (args.mirror == "auto" and args.repo in MS_REPOS) else ""
+    if ms_base:
+        bases.append(ms_base)
+    # 列文件/取 revision 只走 HF 兼容源；ms: 仅用于下载（URL 用 master）。
+    list_bases = [candidate for candidate in bases if not candidate.startswith("ms:")]
     files = None
     revision = ""
-    for candidate in bases:
+    for candidate in list_bases:
         try:
             revision = resolve_revision(args.repo, candidate)
             files = list_files(args.repo, candidate, revision or "main")
@@ -661,10 +682,15 @@ def main() -> int:
         try:
             print(f"[{index}/{len(picked)}] {path}  ({size/1024**2:.1f} MB)", flush=True)
             candidates = prioritize_partial_sources(bases, args.repo, revision, path, dest / path, size, args.threads)
+            if args.mirror == "auto" and len(candidates) > 1:
+                # 大文件分散到不同主机（HF / ModelScope），避免单站被限速。
+                k = (index - 1) % len(candidates)
+                candidates = candidates[k:] + candidates[:k]
             for candidate in candidates:
-                url = f"{candidate}/{args.repo}/resolve/{revision or 'main'}/{path}"
+                url = _source_url(candidate, args.repo, revision or "main", path)
+                per_threads = min(args.threads, 4) if candidate.startswith("ms:") else args.threads
                 try:
-                    if download_file(url, dest / path, size, threads=args.threads):
+                    if download_file(url, dest / path, size, threads=per_threads):
                         success = True
                         break
                 except Exception as exc:

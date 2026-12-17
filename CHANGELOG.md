@@ -1,6 +1,17 @@
-﻿# Changelog
+# Changelog
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
+
+## v5.20.0 — 模型下载提速：ModelScope + HF 双主机分流、并发调优
+
+- **双主机分流**：`fetch_model` 新增 ModelScope 源（FLUX.2 Klein 4B 同仓库；Hunyuan3D-2mini/2.1 →
+  `AI-ModelScope/...`）；`fetch_bundle` 首个 MS 仓库用 auto（大文件交替走 HF / ModelScope，单文件 MS 4 线程 / HF 8 线程），
+  其余仓库走 `hf`；避免所有连接挤在同一主机（实测 MS 8+ 连接会卡）。
+- **实测**（本机，2026-12-18）：HF 直连 160MB 4 线程 2.16MB/s → 16 线程 3.22MB/s；ModelScope 4 线程 3.06MB/s；
+  HF+MS 并发 569MB 样本 3.54MB/s；模型清单 19GB 预计从 ~2–4h 降到 ~40–60min（未整包 19GB 实跑，按样本折算）。
+- **其他**：`hf-mirror` 现 308 跳 HF，自动回退已覆盖；`pydeps`（PyTorch 4GB）仍走官方 53MB/s 级源；
+  `xingshu` 1.27GB LLM 单连接 1.36MB/s 未改（仅 minimal/starter 用）；已装模型仍跳过不重下。
+- 测试：`test_fetch_sources.py`（MS 映射/URL/X-Linked-Etag）、`test_fetch_model_integrity.py`、`test_fetch_bundle.py` 全过。
 
 ## v5.19.1 — 一键下载直取 Gitee（实测 52.4s → 9.7s）
 

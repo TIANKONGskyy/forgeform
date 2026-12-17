@@ -1272,9 +1272,19 @@ class Studio:
 
     def _download_models(self, model_items):
         if model_items:
-            manifest = [{'repo': item.repo, 'dest': item.dest,
-                         'include': list(item.include), 'exclude': list(item.exclude)}
-                        for item in model_items]
+            # 2026-12-18：HF 直连与 ModelScope 是两个独立主机；把首个可用 MS 的仓库交给
+            # auto（内部按文件交替 HF/MS），其余仓库走 hf，避免所有连接挤在 ModelScope。
+            ms_capable = {"black-forest-labs/FLUX.2-klein-base-4B",
+                          "tencent/Hunyuan3D-2mini", "tencent/Hunyuan3D-2.1"}
+            ms_used = False
+            manifest = []
+            for item in model_items:
+                mirror = "hf"
+                if item.repo in ms_capable and not ms_used:
+                    mirror = "auto"
+                    ms_used = True
+                manifest.append({'repo': item.repo, 'dest': item.dest, 'mirror': mirror,
+                                 'include': list(item.include), 'exclude': list(item.exclude)})
             self.job.update(download_completed=0, download_total=0, download_active=[],
                             download_files=0, download_failed=0, download_preparing=len(manifest))
             self.log('与环境安装并行下载图片和建模模型。')
@@ -1286,11 +1296,13 @@ class Studio:
                                                  prefix='ff-download-', dir=temp_dir, delete=False) as output:
                     manifest_path = Path(output.name)
                     json.dump(manifest, output, ensure_ascii=False)
-                workers = min(4, len(manifest))
-                file_workers = 2 if workers > 2 else 3
+                # 2026-12-18：HF 直连 16 线程 3.2MB/s、ModelScope 4 线程 2.8MB/s；
+                # 每个仓库 2 个大文件交替走 HF/MS，两个仓库并发，凑满多主机带宽。
+                workers = min(2, len(manifest))
+                file_workers = 2
                 self.command([sys.executable, '-u', str(self.root / 'tools/fetch_bundle.py'),
                               '--manifest', str(manifest_path), '--workers', str(workers),
-                              '--file-workers', str(file_workers), '--threads', '4'])
+                              '--file-workers', str(file_workers), '--threads', '8'])
             finally:
                 if manifest_path is not None:
                     manifest_path.unlink(missing_ok=True)

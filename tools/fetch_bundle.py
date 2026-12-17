@@ -40,7 +40,7 @@ def run_bundle(items: list[dict], *, workers: int = 2, file_workers: int = 2,
                threads: int = 4, executable: str = sys.executable,
                script: Path = ROOT / 'tools' / 'fetch_model.py') -> int:
     validate_manifest(items)
-    if not 1 <= workers <= 4 or not 1 <= file_workers <= 4 or not 1 <= threads <= 4:
+    if not 1 <= workers <= 4 or not 1 <= file_workers <= 4 or not 1 <= threads <= 16:
         raise ValueError('并发参数必须在 1–4 之间')
     lock = threading.RLock()
     processes: set[subprocess.Popen] = set()
@@ -59,6 +59,8 @@ def run_bundle(items: list[dict], *, workers: int = 2, file_workers: int = 2,
         item = items[index]
         cmd = [executable, '-u', str(script), '--repo', item['repo'], '--dest', item['dest'],
                '--threads', str(threads), '--file-workers', str(file_workers)]
+        if item.get('mirror'):
+            cmd += ['--mirror', str(item['mirror'])]
         for key in ('include', 'exclude'):
             for pattern in item.get(key, []):
                 cmd += ['--' + key, pattern]
