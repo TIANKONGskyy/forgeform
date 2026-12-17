@@ -71,6 +71,8 @@ async function load(id){
     let reference=null;
     // Old results predate reference.jpg; skip the request instead of a 404.
     if(meta.reference_image)try{reference=await (await request(id+'/reference.jpg')).blob()}catch(e){}
+    const sceneResult=meta.mode==='scene';
+    if(sceneResult!==($('mode').value==='scene')){$('mode').value=sceneResult?'scene':'object';applyMode()}
     if(seq!==sequence)return;
     key=id;history.value=id;
     refIndex=meta.reference??0;
