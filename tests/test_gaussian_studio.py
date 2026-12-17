@@ -107,7 +107,7 @@ def test_model_to_gaussian_and_agent_entry_are_wired():
     assert "importmap" in html and "three.module.js" in html
     assert "renderOrbit" in js and "MediaRecorder" in js and "GLTFLoader" in js
     assert "wanted" in js and "location.search" in js
-    assert "sceneResult" in js and "applyMode" in js
+    assert "sceneResult" in js and "applyMode" in js and "qChanged" in js
     assert "gaussian.html" in studio and "split('?')" in studio
     assert "gaussian_rebuild" in gs and "gaussian_list" in gs
     # MediaRecorder WebM reports fps=1000; extract must fall back to whole-clip sampling.
