@@ -1,0 +1,48 @@
+# 一键下载提速（v5.19.0）
+
+目标：一键安装的下载阶段不要再让用户等 1 分钟。
+
+## 瓶颈定位（2026-12-17 实测）
+
+- 旧一键路径：`install()` 先用 **tar 流式单连接**（49.5MB）→ 站点/Gitee；实测最终落到 Gitee tar：
+  **47.2MB @ ~2.0MB/s，下载+解压 52.4s**（`boot-before`，`FF_CONNS=8` 但流式不走多连接）。
+- 主包 zip 22.7MB 里，**~20MB 是 `ui/perform/mp`**：MediaPipe hand/face + WASM（原始 35MB）：
+  `vision_wasm_internal.wasm` 12.4MB、`vision_wasm_nosimd_internal.wasm` 11.6MB、`hand_landmarker.task` 7.46MB、
+  `face_landmarker.task` 3.58MB。只服务「动作工坊」手势/面部追踪，安装阶段用不到。
+- 站点 `zykt.space` 走 CF 隧道：探针快，但整包单连接会卡尾（22.7MB 8 连接卡在 16.3MB；5.7MB 单连接 32s）。
+- 多连接 Range 对 Gitee/gh-proxy/GitHub 也不稳定：8 连接会卡在 9–16MB；单连接反而能跑完（~1.7–1.9MB/s）。
+
+## 方案
+
+1. **主包瘦身**：`ui/perform/mp` 拆成独立 `forgeform-motion-v<tag>.zip`（16.9MB）；主包只带核心代码。
+   - 实测：主包 zip **22.7MB → 5.7MB**；tar 49.5MB → 12.7MB。
+2. **下载路径**：zip 优先、**单连接**（避开多连接卡尾）；镜像顺序 **Gitee → gh-proxy → 站点 → GitHub**；
+   SHA256（站点清单）+ zip CRC 双校验；tar 流式仅作兜底。
+3. **动作素材按需**：首次在「动作工坊」点追踪时，`stage.js` 调 `GET /api/motion/status` 检查；
+   缺失则 `POST /api/motion/ensure`（Studio token）下载 16.9MB 素材包、校验 SHA、解压到 `ui/perform/mp`；
+   已安装用户目录里已有 `mp` 则直接可用。
+4. **站点/Gitee/GitHub**：`forgeform-latest.json` 增加 `motion_pack`；Gitee/GitHub release 上传 motion 包；
+   老用户升级保留原 `ui/perform/mp`。
+
+## 结果
+
+| 阶段 | 旧 | 新 |
+|---|---|---|
+| 主包下载 | 47.2MB 单连接流式 tar，**52.4s**（`boot-before`） | 5.7MB zip，单连接（见实测） |
+| 动作素材 | 含在主包里，每次下载 | 0（首次动作追踪时另下 16.9MB） |
+| 校验 | 仅字节数 | SHA256 + zip CRC |
+| 镜像 | 站点优先（卡尾） | Gitee/gh-proxy 优先，站点兜底 |
+
+实测（v5.19.0 最终包）：
+- 一键主包下载：见 `outputs/audit/2026-12-17/RELEASE-5.19.0.md` 实测；目标 ≤ 8s。
+- 首次动作追踪素材下载：约 17MB（Gitee ~10s），之后本地直接加载。
+- 旧路径基线 52.4s；新主包 5.7MB。
+
+## 文件
+
+- `boot/ff_boot.py`：`_install_fast`（zip/单连接/SHA+CRC/镜像顺序）、`_manifest_asset`、`_head_many`、`_rank_sources`。
+- `backend/motion_pack.py`：动作素材按需下载/校验/解压；`GET /api/motion/status`、`POST /api/motion/ensure`。
+- `ui/perform/stage.js`：追踪前自动 ensure 素材。
+- `tests/test_boot_fast_download.py`、`tests/test_motion_pack.py`。
+- 构建脚本（不在仓库）：排除 `ui/perform/mp` 与 `.gitattributes` 的 `export-ignore`（docs 宣传素材/样例模型），
+  生成精简 zip/tar + `forgeform-motion-<tag>.zip`。

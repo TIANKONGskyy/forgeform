@@ -44,7 +44,8 @@ for _stream in (sys.stdout, sys.stderr):
 
 UA = {"User-Agent": "ForgeForm-Boot/1.0"}
 # 2026-12-07 实测：国内代理全不通，直连且 codeload 是唯一可用通道
-MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"]
+# 实测（2026-12-17 本机）：站点 CF 隧道单连接会卡尾（5.7MB 也可能 30s+）；Gitee/gh-proxy 稳定 ~1.8MB/s。
+MIRRORS = ["https://gh-proxy.com/", "https://ghproxy.net/", "https://ghfast.top/", ""]
 REPO = "TIANKONGskyy/forgeform"
 SITE_MANIFEST = "https://zykt.space/downloads/forgeform-latest.json"
 SITE_DOWNLOADS = "https://zykt.space/downloads"
@@ -133,17 +134,16 @@ def mirror_urls(path: str) -> list[str]:
     if override:
         return [f"{override.rstrip('/')}/{path.lstrip('/')}"]
     out = []
-    # 站点是发布事实来源：有本站资产时优先，Gitee 只作镜像回退。
-    if path.startswith("releases/download/"):
-        name = path.rsplit("/", 1)[-1]
-        if name:
-            out.append(f"{SITE_DOWNLOADS}/{name}")
-    # 国内默认：Gitee Release 资产优先（2026-12-10）。
+    # 下载优先 Gitee（国内稳定）；站点 CF 隧道作最后兜底（会卡尾）。
     if path.startswith("releases/download/"):
         out.append(f"https://gitee.com/zyktspace/forgeform/{path.lstrip('/')}")
     base = f"https://github.com/{REPO}/{path.lstrip('/')}"
     for m in MIRRORS:
         out.append((m + base) if m else base)
+    if path.startswith("releases/download/"):
+        name = path.rsplit("/", 1)[-1]
+        if name:
+            out.append(f"{SITE_DOWNLOADS}/{name}")
     return out
 
 
@@ -345,8 +345,12 @@ def _install_fast(tag: str, dest: Path) -> Path | None:
     for group in (preferred, fallback):
         if not group:
             continue
-        ranked = _rank_sources(group)
-        ordered = [r[1] for r in ranked] + [c[0] for c in group if c[0] not in {r[1] for r in ranked}]
+        # 站点资产放最后：探针快但整包容易卡尾；先试 Gitee/gh-proxy/GitHub。
+        cdn = [c for c in group if not c[0].startswith(SITE_DOWNLOADS)]
+        site = [c for c in group if c[0].startswith(SITE_DOWNLOADS)]
+        ranked = _rank_sources(cdn) if cdn else []
+        ordered = [r[1] for r in ranked] + [c[0] for c in cdn if c[0] not in {r[1] for r in ranked}]
+        ordered += [c[0] for c in site]
         for url in ordered:
             size, ranges = next(((c[1], c[2]) for c in group if c[0] == url), (0, False))
             if size <= 0:

@@ -8,6 +8,8 @@
 
 本地跑完整链路：LLM 解析需求 → 出图 → 图生 3D → 修水密 → 导出毫米级 STL。不调云端 API。
 
+> **一键安装在 v5.19.0 提速**：主包精简到约 **5.7MB**（旧 zip 23MB / tar 50MB），动作追踪的 MediaPipe 素材（约 17MB）拆成独立包，首次在「动作工坊」点追踪时才下载；下载优先 Gitee/gh-proxy，自动 SHA/CRC 校验。实测见 [docs/DOWNLOAD-SPEED.md](docs/DOWNLOAD-SPEED.md)。
+
 **官网 / 在线试用**：[zykt.space/foundry](https://zykt.space/foundry) · 作者：[ZYKT studio](https://zykt.space)
 
 **仓库**：[GitHub](https://github.com/TIANKONGskyy/forgeform) · [Gitee 镜像](https://gitee.com/zyktspace/forgeform)（国内访问更快）

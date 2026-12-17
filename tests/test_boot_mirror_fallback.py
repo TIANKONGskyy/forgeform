@@ -20,7 +20,7 @@ def test_release_lookup_tries_mirrors_then_direct(monkeypatch):
     # 站点清单是发布事实来源；Gitee/GitHub 只做兜底。
     assert calls[0].startswith('https://zykt.space/')
     assert calls[1].startswith('https://gitee.com/')
-    assert any(c.startswith('https://api.github.com/') for c in calls)
+    assert any('api.github.com' in c for c in calls)
 
 
 def test_asset_download_tries_next_mirror_on_failure(tmp_path, monkeypatch):

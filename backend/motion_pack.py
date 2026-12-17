@@ -71,10 +71,10 @@ def ensure(root: Path, conns: int = 1) -> dict:
     gh = f"https://github.com/TIANKONGskyy/forgeform/releases/download/{tag}/{name}"
     gp = f"https://gh-proxy.com/{gh}"
     urls = [
-        entry.get("url") or f"https://zykt.space/downloads/{name}",
         f"https://gitee.com/zyktspace/forgeform/releases/download/{tag}/{name}",
         gp,
         gh,
+        entry.get("url") or f"https://zykt.space/downloads/{name}",
     ]
     if entry.get("gitee"):
         urls.insert(1, entry["gitee"])
