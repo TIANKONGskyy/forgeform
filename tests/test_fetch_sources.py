@@ -13,6 +13,14 @@ def test_modelscope_repo_mapping():
     assert hf == "https://huggingface.co/tencent/Hunyuan3D-2mini/resolve/abc123/x.bin"
 
 
+def test_gitee_third_mirror_mapping():
+    assert fetch_model.GITEE_REPOS["tencent/Hunyuan3D-2mini"] == "hf-models/Hunyuan3D-2mini"
+    # FLUX.2 的 Gitee 镜像实测过慢，不映射（避免自动分流误选）。
+    assert "black-forest-labs/FLUX.2-klein-base-4B" not in fetch_model.GITEE_REPOS
+    url = fetch_model._source_url("gt:hf-models/Hunyuan3D-2mini", "tencent/Hunyuan3D-2mini", "abc", "hunyuan3d-vae-v2-mini/model.fp16.safetensors")
+    assert url == "https://gitee.com/hf-models/Hunyuan3D-2mini/raw/main/hunyuan3d-vae-v2-mini/model.fp16.safetensors"
+
+
 def test_identity_uses_linked_etag(monkeypatch):
     class Resp:
         headers = {"X-Linked-Etag": "deadbeef", "Content-Length": "0"}

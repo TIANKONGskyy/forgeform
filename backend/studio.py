@@ -1272,17 +1272,13 @@ class Studio:
 
     def _download_models(self, model_items):
         if model_items:
-            # 2026-12-18：HF 直连与 ModelScope 是两个独立主机；把首个可用 MS 的仓库交给
-            # auto（内部按文件交替 HF/MS），其余仓库走 hf，避免所有连接挤在 ModelScope。
-            ms_capable = {"black-forest-labs/FLUX.2-klein-base-4B",
-                          "tencent/Hunyuan3D-2mini", "tencent/Hunyuan3D-2.1"}
-            ms_used = False
+            # 2026-12-18：三个独立主机——HF 直连、ModelScope、Gitee hf-models（Hunyuan）。
+            # 可用多源的仓库走 auto（内部按文件交替 HF / MS / Gitee），其余走 hf。
+            extra_capable = {"black-forest-labs/FLUX.2-klein-base-4B",
+                             "tencent/Hunyuan3D-2mini", "tencent/Hunyuan3D-2.1"}
             manifest = []
             for item in model_items:
-                mirror = "hf"
-                if item.repo in ms_capable and not ms_used:
-                    mirror = "auto"
-                    ms_used = True
+                mirror = "auto" if item.repo in extra_capable else "hf"
                 manifest.append({'repo': item.repo, 'dest': item.dest, 'mirror': mirror,
                                  'include': list(item.include), 'exclude': list(item.exclude)})
             self.job.update(download_completed=0, download_total=0, download_active=[],

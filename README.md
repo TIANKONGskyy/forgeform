@@ -1,4 +1,4 @@
-# 铸想 ForgeForm
+﻿# 铸想 ForgeForm
 
 输入一句话，得到可打印的 STL。
 
@@ -10,7 +10,7 @@
 
 > **一键安装在 v5.19.1 提速**：主包精简到约 **5.7MB**（旧 zip 23MB / tar 50MB），动作追踪的 MediaPipe 素材（约 17MB）拆成独立包，首次在「动作工坊」点追踪时才下载；下载优先 Gitee/gh-proxy，自动 SHA/CRC 校验。实测见 [docs/DOWNLOAD-SPEED.md](docs/DOWNLOAD-SPEED.md)。
 
-> **模型下载（v5.20.0）**：FLUX.2 Klein 与 Hunyuan3D 2mini 增加 ModelScope 源，与 HF 直连按文件交替分流；HF 并发 16 线程、ModelScope 4 线程；已装模型跳过。19GB 标准方案预计从 ~2–4h 降到 ~40–60min（样本实测 3.5–6MB/s，未整包跑完）。
+> **模型下载（v5.21.0）**：三主机分流——HF 直连、ModelScope、Gitee hf-models（Hunyuan 4.72MB/s）；FLUX 走 HF+MS、Hunyuan 走 Gitee；HF 16 线程、MS 4 线程；已装跳过。19GB 标准方案预计从 ~2–4h 降到 ~30–40min（样本实测 3–5MB/s，未整包跑完）。
 
 **官网 / 在线试用**：[zykt.space/foundry](https://zykt.space/foundry) · 作者：[ZYKT studio](https://zykt.space)
 

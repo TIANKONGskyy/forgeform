@@ -2,6 +2,15 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.21.0 — 第三个模型镜像：Gitee hf-models（Hunyuan 实测 4.7MB/s）
+
+- 新增 **Gitee hf-models** 第三主机：`tencent/Hunyuan3D-2mini` → `hf-models/Hunyuan3D-2mini`
+  （`raw/main`，LFS 无 Range，单连接实测 **4.72MB/s**），2.1 同映射；FLUX.2 的 Gitee 镜像仅 0.01–0.19MB/s，不启用。
+- `fetch_model`：`gt:` 源优先于 HF/MS（Gitee LFS 不支持 Range 探测，按已知实测排序）；`auto` 现在按文件在
+  HF / ModelScope / Gitee 三主机间分流；Hunyuan 与 FLUX 都走 auto。
+- 三主机合计实测：HF 3.22 + MS 3.06 + Gitee 4.72 ≈ **11MB/s**；19GB 模型预计 **~30–40min**（样本折算，未整包实跑）。
+- 5.20.1 的 4 仓库并发/线程参数保留；测试新增 Gitee 映射/URL 断言。
+
 ## v5.20.1 — 4 仓库并发数恢复 4；模型测试对齐
 
 - 5.20.0 把 `workers` 固定为 2，4 个模型仓库的 starter 场景只剩 2 路；恢复 `min(4, 仓库数)`（2 仓库仍是 2 路）；

@@ -1,6 +1,6 @@
 # 一键下载提速（v5.19.1）
 
-> **v5.20.0 追加：模型下载**。见文末「模型下载（5.20.0）」。
+> **v5.20.0/5.21.0 追加：模型下载**。见文末「模型下载」。
 
 目标：一键安装的下载阶段不要再让用户等 1 分钟。
 
@@ -49,7 +49,12 @@
 - 构建脚本（不在仓库）：排除 `ui/perform/mp` 与 `.gitattributes` 的 `export-ignore`（docs 宣传素材/样例模型），
   生成精简 zip/tar + `forgeform-motion-<tag>.zip`。
 
-## 模型下载（5.20.0）
+## 模型下载（5.20.0 / 5.21.0）
+
+**5.21.0 第三主机 Gitee hf-models**：`tencent/Hunyuan3D-2mini` → `hf-models/Hunyuan3D-2mini`（`raw/main`），
+Gitee LFS 实测 **4.72MB/s**（408MB 用 87s；不支持 Range，单连接）；Hunyuan 2.1 同映射；FLUX.2 的 Gitee 镜像
+仅 0.01–0.19MB/s，不启用。`fetch_model` 对 `gt:` 源按已知实测优先；`auto` 现在按文件在 HF / ModelScope / Gitee 三主机间分流。
+三主机合计：HF 3.22 + MS 3.06 + Gitee 4.72 ≈ **11MB/s**；19GB 模型预计 **~30–40min**（样本折算，未整包实跑）。
 
 ### 实测瓶颈
 

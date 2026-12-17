@@ -55,11 +55,19 @@ MS_REPOS = {
     "tencent/Hunyuan3D-2mini": "AI-ModelScope/Hunyuan3D-2mini",
     "tencent/Hunyuan3D-2.1": "AI-ModelScope/Hunyuan3D-2.1",
 }
+# Gitee hf-models 镜像作为第三主机：Hunyuan3D-2mini 实测 LFS ~5.3MB/s（无 Range，单连接）；
+# FLUX.2 的 Gitee 镜像实测仅 0.01–0.19MB/s，不启用。
+GITEE_REPOS = {
+    "tencent/Hunyuan3D-2mini": "hf-models/Hunyuan3D-2mini",
+    "tencent/Hunyuan3D-2.1": "hf-models/Hunyuan3D-2.1",
+}
 
 
 def _source_url(base: str, repo: str, revision: str, path: str) -> str:
     if base.startswith("ms:"):
         return f"https://modelscope.cn/models/{base[3:]}/resolve/master/{path}"
+    if base.startswith("gt:"):
+        return f"https://gitee.com/{base[3:]}/raw/main/{path}"
     return f"{base}/{repo}/resolve/{revision or 'main'}/{path}"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) forgeform-fetch/1.0"
 
@@ -180,6 +188,8 @@ def rank_file_sources(repo: str, revision: str, files: list[tuple[str, int]], ba
     with ThreadPoolExecutor(max_workers=min(4, len(bases))) as pool:
         rates = list(pool.map(probe, bases))
     ranked = sorted(range(len(bases)), key=lambda i: (rates[i] is None, -(rates[i] or 0), i))
+    # Gitee LFS 不支持 Range 探测（返回 200），但实测大文件 5MB/s；已知映射的 Gitee 源优先。
+    ranked = [i for i in ranked if bases[i].startswith("gt:")] + [i for i in ranked if not bases[i].startswith("gt:")]
     for i in ranked:
         if rates[i] is not None:
             print(f"  下载源 {bases[i]}：抽样 {rates[i] / 1024**2:.2f} MiB/s", flush=True)
@@ -414,7 +424,7 @@ def prioritize_partial_sources(bases, repo, revision, path, dest, size, threads)
             actual_size = size or remote_size
             if not etag or not actual_size or (remote_size and remote_size != actual_size):
                 continue
-            per_threads = max(1, min(4 if base.startswith("ms:") else threads, 16))
+            per_threads = max(1, min(4 if base.startswith(("ms:", "gt:")) else threads, 16))
             identity = f"{url}\n{etag}\n{actual_size}\n{per_threads}"
             suffix = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:24]
             partial = partials.get(prefix + suffix)
@@ -599,8 +609,11 @@ def main() -> int:
     ms_base = ("ms:" + MS_REPOS[args.repo]) if (args.mirror == "auto" and args.repo in MS_REPOS) else ""
     if ms_base:
         bases.append(ms_base)
-    # 列文件/取 revision 只走 HF 兼容源；ms: 仅用于下载（URL 用 master）。
-    list_bases = [candidate for candidate in bases if not candidate.startswith("ms:")]
+    gt_base = ("gt:" + GITEE_REPOS[args.repo]) if (args.mirror == "auto" and args.repo in GITEE_REPOS) else ""
+    if gt_base:
+        bases.append(gt_base)
+    # 列文件/取 revision 只走 HF 兼容源；ms:/gt: 仅用于下载（URL 用 master / raw main）。
+    list_bases = [candidate for candidate in bases if not candidate.startswith(("ms:", "gt:"))]
     files = None
     revision = ""
     for candidate in list_bases:
@@ -688,7 +701,7 @@ def main() -> int:
                 candidates = candidates[k:] + candidates[:k]
             for candidate in candidates:
                 url = _source_url(candidate, args.repo, revision or "main", path)
-                per_threads = min(args.threads, 4) if candidate.startswith("ms:") else args.threads
+                per_threads = min(args.threads, 4) if candidate.startswith(("ms:", "gt:")) else args.threads
                 try:
                     if download_file(url, dest / path, size, threads=per_threads):
                         success = True
