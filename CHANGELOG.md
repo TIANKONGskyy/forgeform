@@ -1,11 +1,11 @@
-# Changelog
+﻿# Changelog
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
-## v5.19.1 — 一键下载直取 Gitee（实测 52.4s → 8s）
+## v5.19.1 — 一键下载直取 Gitee（实测 52.4s → 9.7s）
 
 - `ff_boot._install_fast` 在站点清单给出 bytes/sha 时**跳过慢镜像 HEAD 探测**，直接下 Gitee 精简 zip（5.7MB），
-  SHA256+CRC 校验；失败再回退站点/gh-proxy/GitHub。本机实测一键包 **52.4s → 8s**（下载 6s + 解压 2s）。
+  SHA256+CRC 校验；失败再回退站点/gh-proxy/GitHub。本机实测一键包 **52.4s → 9.7s**（下载 7s + 解压 2s）。
 - 动作素材 16.9MB 仍按需：首次动作追踪时从 Gitee 拉取并解压到 `ui/perform/mp`（不占一键下载时间）。
 - 站点/Gitee/GitHub 同步 5.19.1；老用户升级保留已有动作素材。
 
