@@ -83,7 +83,7 @@ $('settings').addEventListener('input',()=>{
   $('save-result').textContent='尚未保存';
 });
 function page(id){
-  const labels={overview:'工作台',setup:'安装与环境',models:'模型与配置',version:'版本与更新',create:'创作空间',assets:'作品库',perform:'动作工坊',ops:'操作记录'};
+  const labels={overview:'工作台',setup:'安装与环境',models:'模型与配置',version:'版本与更新',create:'创作空间',assets:'作品库',perform:'动作工坊',gaussian:'视频转 3D 高斯',ops:'操作记录'};
   if(!Object.prototype.hasOwnProperty.call(labels,id)) return;
   document.querySelectorAll('.page').forEach(e=>e.hidden=e.id!==id);
   document.querySelectorAll('.rail button[data-page]').forEach(e=>{
@@ -93,6 +93,8 @@ function page(id){
     else e.removeAttribute('aria-current');
   });
   $('breadcrumb').textContent=labels[id];
+  const gs=$('gaussian-frame');
+  if(id==='gaussian'&&!gs.getAttribute('src'))gs.src='/perform/gaussian.html';
   const stage=$('perform-frame');
   if(id==='perform'&&!stage.getAttribute('src'))stage.src='/perform/index.html';
   if(id!=='perform'&&stage.getAttribute('src'))stage.contentWindow.postMessage('stop-stage',location.origin);
@@ -877,7 +879,7 @@ document.addEventListener('visibilitychange',()=>{
   try{
     const h=(location.hash||'').replace('#','');
     if(h)window.__ffAutoWorkspace=true;
-    page(['overview','setup','models','create','assets','perform','ops','version'].includes(h) ? h : 'overview');
+    page(['overview','setup','models','create','assets','perform','gaussian','ops','version'].includes(h) ? h : 'overview');
     window.addEventListener('popstate',()=>page(location.hash.slice(1)||'overview'));
   }catch(e){ console.warn('deep-link skipped', e); }
 })();
@@ -1072,6 +1074,11 @@ document.addEventListener('visibilitychange',()=>{
   window.__ffAutoLaunched = true;
   let tried = false;
   async function autoLaunch() {
+    // Isolated unit tests run this snippet without the page's $ helper.
+    if (typeof $ === 'function') {
+      const gaussian = $('gaussian');
+      if (gaussian && !gaussian.hidden) return;
+    }
     if (tried || (typeof launchPending!=='undefined'&&launchPending)) return;
     try {
       const r = await fetch('/api/status', {cache: 'no-store'});

@@ -2296,6 +2296,9 @@ class Studio:
 
 
 def make_server(studio, port=7861):
+    from backend.gs_jobs import GaussianJobs
+    gaussian = GaussianJobs(studio.root)
+
     class Handler(BaseHTTPRequestHandler):
         def send(self, data, status=200, mime='application/json'):
             body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
@@ -2330,6 +2333,19 @@ def make_server(studio, port=7861):
             try:
                 self.path = self.path.split('?', 1)[0]   # 路由只认路径，query 单存
                 self._query = self.path.split('?', 1)[1] if '?' in self.path else ''
+                if self.path.startswith('/api/gaussian/'):
+                    token = self.headers.get('X-Studio-Token', '')
+                    if not token.isascii() or not secrets.compare_digest(token, studio.token):
+                        return self.send({'error': '请刷新页面后重试'}, 403)
+                    if self.path == '/api/gaussian/status':
+                        return self.send(gaussian.history())
+                    parts = self.path.split('/')
+                    if len(parts)==5:
+                        try:
+                            return self.send(gaussian.artifact(parts[3], parts[4]), mime='application/octet-stream')
+                        except ValueError as exc:
+                            return self.send({'error': str(exc)}, 404)
+                    return self.send({'error': '无效请求'},404)
                 if self.path.startswith('/perform/'):
                     root = (studio.root / 'ui' / 'perform').resolve()
                     file = (root / self.path[len('/perform/'):]).resolve()
@@ -2422,8 +2438,20 @@ def make_server(studio, port=7861):
                 return self.send({'error': '请刷新页面后重试'}, 403)
             try:
                 size = int(self.headers.get('Content-Length', '0'))
-                if size > 16384: raise ValueError('请求过大')
+                if self.path == '/api/gaussian/start':
+                    self.close_connection = True
+                    self.connection.settimeout(60)
+                    try:
+                        return self.send(gaussian.start(self.rfile, size,
+                            float(self.headers.get('X-Clip-Start', 0)),
+                            float(self.headers.get('X-Clip-Duration', 6)),
+                            self.headers.get('X-Quality', 'fast')))
+                    except ValueError as exc:
+                        return self.send({'error': str(exc)},400)
+                if not 0 <= size <= 16384: raise ValueError('请求过大')
                 data = json.loads(self.rfile.read(size) or b'{}')
+                if self.path == '/api/gaussian/cancel':
+                    return self.send(gaussian.cancel(data.get('id')))
                 if self.path.startswith('/api/extreme/'):
                     if not isinstance(data, dict):
                         raise ValueError('请求无效')

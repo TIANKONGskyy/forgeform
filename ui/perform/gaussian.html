@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'">
+<link rel="stylesheet" href="style.css">
+<style>
+body{font-size:14px}main{grid-template-columns:minmax(0,1fr) 308px}
+#screen{height:clamp(260px,58vh,860px);display:grid;place-items:center;overflow:hidden;border-radius:13px;background:radial-gradient(ellipse at center,#233d4b,#0c151e);position:relative}
+#screen>*{grid-area:1/1}#screen canvas{touch-action:none;cursor:grab}
+#screen video,#screen canvas,#screen img{width:100%;height:100%;position:absolute;object-fit:contain;transform:none}
+#placeholder{text-align:center;line-height:2;color:#adbfce}
+#placeholder svg{display:block;width:78px;margin:0 auto 16px;color:#85ded0}
+.row{display:flex;gap:10px;align-items:center}.row>*{flex:1;min-width:0}
+input[type=number]{background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:8px;width:100%;padding:9px;margin:5px 0}
+p{line-height:1.65;margin:7px 0}progress{width:100%;height:7px;accent-color:var(--mint)}
+#seek{flex:1;min-width:64px}#name{overflow-wrap:anywhere}#metrics{font-variant-numeric:tabular-nums}
+#exports{margin-top:12px} [hidden]{display:none!important}select{text-align:left}label{font-size:13px}
+#reference{pointer-events:none}#compare-note{color:#fcd34d}
+</style>
+<body><header><div><small>FORGEFORM　/　3DGS</small><h1>视频转 3D 高斯</h1></div><span>本机重建 · 无需联网</span></header>
+<main><section>
+<div id="screen">
+<div id="placeholder"><svg viewBox="0 0 80 80" fill="none" stroke="currentColor"><circle cx="40" cy="40" r="7" fill="currentColor"/><ellipse cx="40" cy="40" rx="36" ry="14"/><ellipse cx="40" cy="40" rx="36" ry="14" transform="rotate(60 40 40)"/><ellipse cx="40" cy="40" rx="36" ry="14" transform="rotate(-60 40 40)"/></svg>用一段环绕视频重建空间<br>从右侧选择视频，或打开历史结果</div>
+<video id="movie" controls muted playsinline hidden></video><canvas id="cloud" hidden></canvas><img id="reference" hidden alt="参考机位原图"><img id="fallback" hidden alt="三个重建视角">
+</div>
+<div class="strip" id="orbit" hidden><span>机位</span><input type="range" id="seek" min="0" aria-label="机位"><label title="用较宽的高斯填补细缝，仅影响预览"><input type="checkbox" id="support" checked>预览补缝</label><button id="compare" hidden>原图对照</button><button id="framing">完整场景</button><button id="reset">视角复位</button></div>
+<p id="coverage" hidden></p><p id="compare-note" hidden></p><p id="angle"></p><p id="metrics">建议选取 4–8 秒，镜头缓慢横移或环绕静止物体，避免变焦和切镜。</p>
+<p id="status" role="status">就绪</p><progress id="progress" max="100" value="0" hidden></progress>
+</section>
+<aside><h3>01　视频片段</h3>
+<label class="file">选择本机视频<input type="file" id="file" accept=".mp4,.mov,.webm,.m4v"></label>
+<p id="name">MP4、MOV、WebM · 最高 4K、2 GB</p>
+<div class="row"><label>起点 / 秒<input id="start" type="number" value="0" min="0" max="86400" step=".1"></label>
+<label>时长 / 秒<input id="duration" type="number" value="6" min="1" max="12" step=".1"></label></div>
+<button id="mark" disabled>从当前画面开始</button>
+<h3>02　重建质量</h3>
+<select id="quality" aria-label="重建质量"><option value="fast">快速 · GPU 320 / CPU 160</option><option value="fine">精细 · 768 · CUDA</option><option value="pro">超清 · 1024 · CUDA</option></select>
+<p>数字为训练长边上限，受原片分辨率限制。精细与超清先优化几何，再细分训练。请从不同角度拍全主体，未拍到的区域仍可能缺失。</p>
+<button class="primary" id="build" disabled>开始重建</button><button id="cancel" hidden>取消任务</button>
+<h3>03　本机结果</h3><select id="history" aria-label="重建历史"><option value="">暂无重建记录</option></select>
+<div id="exports" hidden><div class="row"><button data-export="scene.ply">导出 PLY</button><button data-export="scene.splat">导出 SPLAT</button></div>
+<button data-export="reference.jpg">导出参考原图</button><button data-export="report.json">保存相机轨迹与指标</button></div>
+<p>结果保存在铸想目录 outputs/gaussian，保留最近 24 项入口。任务结束后清理视频临时副本。</p>
+</aside></main><script type="module" src="gaussian.js"></script></body></html>
