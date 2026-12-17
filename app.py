@@ -225,6 +225,13 @@ THEME_JS = r"""() => {
       }
       const button = drawer && drawer.querySelector('button');
       if (button) button.click();
+      // Gallery cards are built at app start; refresh them when Studio opens
+      // the assets view so newly finished Gaussians/office artifacts show up.
+      window.setTimeout(() => {
+        const refresh = [...document.querySelectorAll('button')].find(b =>
+          b.offsetParent !== null && b.textContent.trim() === '刷新');
+        if (refresh) refresh.click();
+      }, 1200);
     }, 800);
   }
   if (!window.__ffActionsBound) {

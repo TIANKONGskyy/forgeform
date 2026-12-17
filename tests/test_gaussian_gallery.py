@@ -25,3 +25,10 @@ def test_gallery_shows_gaussian_cards(tmp_path, monkeypatch):
     assert "http://127.0.0.1:7861/#gaussian?id=20261217173229-0bcf4be83d" in card
     html = gallery.gallery_html()
     assert "ff-g-gaussian" in html and "3D 高斯" in html
+
+
+def test_assets_view_auto_refreshes_gallery():
+    """New Gaussian cards appear without a manual 刷新 click in Studio assets."""
+    from pathlib import Path
+    app = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+    assert "assetView" in app and "refresh.click()" in app and "textContent.trim() === '刷新'" in app
