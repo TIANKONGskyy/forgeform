@@ -2333,6 +2333,9 @@ def make_server(studio, port=7861):
             try:
                 self.path = self.path.split('?', 1)[0]   # 路由只认路径，query 单存
                 self._query = self.path.split('?', 1)[1] if '?' in self.path else ''
+                if self.path == '/api/motion/status':
+                    from backend import motion_pack as _mp
+                    return self.send(_mp.status(studio.root))
                 if self.path.startswith('/api/gaussian/'):
                     token = self.headers.get('X-Studio-Token', '')
                     if not token.isascii() or not secrets.compare_digest(token, studio.token):
@@ -2438,6 +2441,14 @@ def make_server(studio, port=7861):
                 return self.send({'error': '请刷新页面后重试'}, 403)
             try:
                 size = int(self.headers.get('Content-Length', '0'))
+                if self.path == '/api/motion/ensure':
+                    from backend import motion_pack as _mp
+                    self.close_connection = True
+                    self.connection.settimeout(180)
+                    try:
+                        return self.send(_mp.ensure(studio.root))
+                    except ValueError as exc:
+                        return self.send({'error': str(exc)}, 400)
                 if self.path == '/api/gaussian/start':
                     self.close_connection = True
                     self.connection.settimeout(60)

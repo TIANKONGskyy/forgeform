@@ -223,7 +223,7 @@ Trace "tag query done"
 
 # ---------------------------------------------------------------- 4. 下载 + 解压
 Say ''
-Say '[4/5] 下载并安装（边下边解）' 'White'
+Say '[4/5] 下载并安装（精简主包 · 多源加速）' 'White'
 $bootArgs = @('install', '--tag', $tag, '--dest', $Dest)
 if ($LocalPkg) { $bootArgs += @('--local', $LocalPkg) }
 $code = Invoke-Boot $bootArgs

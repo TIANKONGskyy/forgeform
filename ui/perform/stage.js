@@ -136,6 +136,19 @@ async function beginTracking(file){
    stop();const reason={NotFoundError:'未发现摄像头，请连接设备或导入本地视频',NotAllowedError:'摄像头权限未开启，请检查系统和应用设置',NotReadableError:'摄像头可能正被占用，请关闭其他视频应用后重试'};
    note(reason[e.name]||'追踪失败 · '+e.message);
   }};
+ // 动作追踪素材约 20MB；一键包不再携带，首次使用时按需下载。
+ $('signal').textContent='检查动作追踪素材…';
+ try{
+  const st=await (await fetch('/api/motion/status',{cache:'no-store'})).json();
+  if(!st.present){
+   $('signal').textContent='首次使用：下载动作追踪素材（约 20MB）…';
+   const token=(window.parent&&window.parent.STUDIO_TOKEN)||'';
+   const r=await fetch('/api/motion/ensure',{method:'POST',headers:{'X-Studio-Token':token}});
+   const j=await r.json().catch(()=>({}));
+   if(!r.ok||!j.ok)throw new Error(j.error||'素材下载失败，请从铸想 Studio 打开动作工坊');
+  }
+ }catch(e){return fail(e)}
+ $('signal').textContent='正在加载本地模型…';
  let total=0,heads=0,hands=0,count=0,period=performance.now(),lastTime=-1;
  const seen={};
  function schedule(){

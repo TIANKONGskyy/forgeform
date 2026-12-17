@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import shutil
@@ -248,6 +249,132 @@ def _pick_asset(tag: str, dest_dir: Path, local: str = "") -> Path:
             except Exception as exc:
                 log(f"  下载失败（{type(exc).__name__}），切换下载源")
     raise SystemExit("所有镜像都拿不到主包（检查网络或换时间重试）")
+
+
+def _manifest_asset(name: str) -> dict:
+    """站点清单里的资产 bytes/sha256；拿不到就返回空（仍可用 zip CRC 校验）。"""
+    try:
+        r = _req(SITE_MANIFEST, timeout=8)
+        if r.status_code == 200:
+            a = ((r.json() or {}).get("assets") or {}).get(name) or {}
+            if a.get("bytes") and a.get("sha256"):
+                return {"bytes": int(a["bytes"]), "sha256": str(a["sha256"]).lower()}
+    except Exception:
+        pass
+    return {}
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _zip_ok(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as z:
+            if z.testzip() is not None:
+                return False
+            names = z.namelist()
+            return any(n.endswith("/VERSION") or n == "VERSION" for n in names)
+    except Exception:
+        return False
+
+
+def _head_many(urls: list[str]) -> list[tuple[str, int, bool]]:
+    if not urls:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(urls))) as pool:
+        res = list(pool.map(lambda u: (u,) + _head(u), urls))
+    return [(u, s, r) for u, s, r in res if s > 0]
+
+
+def _probe_speed(url: str, size: int, timeout: float = 6, sample: int = 262144) -> float:
+    """用 256KB Range 探测单连接速度；站点/代理卡住时快速放弃。"""
+    t = time.time()
+    try:
+        with _req(url, headers={"Range": f"bytes=0-{sample - 1}"}, stream=True, timeout=timeout) as r:
+            hdrs = {k.lower(): v for k, v in r.headers.items()}
+            if r.status_code != 206 or f"/{size}" not in hdrs.get("content-range", ""):
+                return 0.0
+            got = 0
+            for chunk in r.iter_content(65536):
+                got += len(chunk)
+                if got >= sample:
+                    break
+            dt = max(time.time() - t, 0.05)
+            return got / dt if got > 32768 else 0.0
+    except Exception:
+        return 0.0
+
+
+def _rank_sources(cands: list[tuple[str, int, bool]]) -> list[tuple[float, str, int, bool]]:
+    scored = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, max(1, len(cands)))) as pool:
+        fut = {pool.submit(_probe_speed, u, s): (u, s, r) for u, s, r in cands if r}
+        for f in concurrent.futures.as_completed(fut):
+            u, s, r = fut[f]
+            try:
+                sp = f.result()
+            except Exception:
+                sp = 0.0
+            if sp > 0:
+                scored.append((sp, u, s, r))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return scored
+
+
+def _install_fast(tag: str, dest: Path) -> Path | None:
+    """优先 zip（约 3MB 精简包）：探测最快源、单连接下载、SHA/CRC 校验、快速解压。
+
+    不再默认用 47MB tar 单连接边下边解；tar/流式退到 install() 的旧兜底。
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    name = f"forgeform-{tag}.zip"
+    urls = mirror_urls(f"releases/download/{tag}/{name}")
+    cands = _head_many(urls)
+    if not cands:
+        return None
+    meta = _manifest_asset(name)
+    # 清单 sha 匹配的源优先；GitHub 重建包大小不同，只在无匹配时作为校验 CRC 的兜底。
+    expected = meta.get("sha256", "")
+    preferred = [c for c in cands if not expected or c[1] == meta.get("bytes")]
+    fallback = [c for c in cands if c not in preferred]
+    for group in (preferred, fallback):
+        if not group:
+            continue
+        ranked = _rank_sources(group)
+        ordered = [r[1] for r in ranked] + [c[0] for c in group if c[0] not in {r[1] for r in ranked}]
+        for url in ordered:
+            size, ranges = next(((c[1], c[2]) for c in group if c[0] == url), (0, False))
+            if size <= 0:
+                continue
+            out = dest / name
+            log(f"  源：{url.split('/')[2]} / {name}（{size/1024/1024:.1f} MB）")
+            try:
+                if out.is_file() and _zip_ok(out):
+                    if not expected or _sha256(out) == expected:
+                        log("  已有完整压缩包，直接解压")
+                        root = _extract(out, dest)
+                        out.unlink(missing_ok=True)
+                        return _flatten(root, dest)
+                _download(url, out, size, ranges, conns=1)
+                if expected and _sha256(out) != expected:
+                    raise RuntimeError("SHA256 不匹配")
+                if not _zip_ok(out):
+                    raise RuntimeError("zip 校验失败")
+                root = _extract(out, dest)
+                out.unlink(missing_ok=True)
+                return _flatten(root, dest)
+            except Exception as exc:
+                log(f"  失败（{type(exc).__name__}: {str(exc)[:60]}），换源")
+                try:
+                    out.unlink(missing_ok=True)
+                except Exception:
+                    pass
+    return None
 
 
 def _download(url: str, dest: Path, size: int, ranges: bool, conns: int = 8) -> None:
@@ -537,7 +664,13 @@ def install(tag: str, dest: Path, local: str = "") -> int:
             raise SystemExit("解析不到最新版本（网络问题），请稍后重试")
     log(f"  目标版本：{tag}")
     if not local:
-        # tar 可以边下边解（用户要的就是这个）；失败再退回"下完再解"
+        # 新主路径：精简 zip（约 3MB）+ 最快源 + 单连接，避免 47MB tar 单连接卡慢。
+        fast = _install_fast(tag, dest)
+        if fast is not None:
+            log(f"  ✓ 已解压到：{fast}")
+            print("RESULT_ROOT=" + str(fast), flush=True)
+            return 0
+        # 旧兜底：tar 逐源流式（或下完再解）
         for url in mirror_urls(f"releases/download/{tag}/forgeform-{tag}.tar"):
             size, _ranges = _head(url)
             if size <= 0:

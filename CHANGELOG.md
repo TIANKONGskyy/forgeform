@@ -2,6 +2,16 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.19.0 — 一键下载提速：精简主包（~23MB→~3MB）+ 动作素材按需下载
+
+- **主包瘦身**：`ui/perform/mp`（MediaPipe hands/face + WASM，约 35MB 原始 / ~20MB 压缩）拆成独立
+  `forgeform-motion-<tag>.zip`；一键包只带核心，首次点「手势与面部追踪」时才按需下载（约 20MB，走最快源，SHA 校验）。
+- **下载路径**：不再默认单连接流式拉 47MB tar；改为 **zip 优先 + 探测最快源 + 单连接**（避免 8 连接被限速/卡尾），
+  SHA256/zip CRC 双校验；tar 流式仅作兜底。实测本机旧路径 **52.4s**（47.2MB / 2.0MB/s，Gitee tar 单连接）。
+- **新 API**：`GET /api/motion/status`；`POST /api/motion/ensure`（Studio token，下载并解压到 `ui/perform/mp`）；
+  动作工坊启动追踪前自动检查，缺失时显示“首次使用：下载动作追踪素材…”再加载模型。
+- **站内/安装**：`forgeform-latest.json` 增加 `motion_pack`；setup/boot 包、zip/tar 按精简版发布；Gitee/GitHub 同步。
+
 ## v5.18.3 — 深链结果同步质量档
 
 - 打开历史/深链结果时同步质量档（report.quality），避免“精细结果 + 下拉显示快速”的错位；场景模式质量文案同步。
