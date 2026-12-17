@@ -1298,7 +1298,7 @@ class Studio:
                     json.dump(manifest, output, ensure_ascii=False)
                 # 2026-12-18：HF 直连 16 线程 3.2MB/s、ModelScope 4 线程 2.8MB/s；
                 # 每个仓库 2 个大文件交替走 HF/MS，两个仓库并发，凑满多主机带宽。
-                workers = min(2, len(manifest))
+                workers = min(4, len(manifest))
                 file_workers = 2
                 self.command([sys.executable, '-u', str(self.root / 'tools/fetch_bundle.py'),
                               '--manifest', str(manifest_path), '--workers', str(workers),
