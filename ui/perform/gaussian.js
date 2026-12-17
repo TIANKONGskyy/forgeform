@@ -2,8 +2,9 @@ import {splatViewer} from './splat.js';
 const $=id=>document.getElementById(id);
 const status=s=>$('status').textContent=s;
 const movie=$('movie'), file=$('file'), history=$('history');
+const wanted=new URLSearchParams(location.search).get('id')||'';
 let viewer,key='',active='',busy=false,source='',fallback='',sequence=0,latest='',timer;
-let referenceURL='',refIndex=0,comparing=false;
+let referenceURL='',refIndex=0,comparing=false,modelFile=null;
 function theme(){document.body.classList.toggle('light',parent.document.body.classList.contains('light'))}
 theme();
 new MutationObserver(theme).observe(parent.document.body,{attributes:true,attributeFilter:['class']});
@@ -39,6 +40,9 @@ function lock(on){
   $('mark').disabled=on||!movie.duration;
   $('build').disabled=on||!file.files.length;
   $('build').textContent=on?'正在重建…':'开始重建';
+  $('model-file').disabled=on;
+  $('model-build').disabled=on||!modelFile;
+  $('model-build').textContent=on?'处理中…':'渲染环绕视频并重建';
   $('progress').hidden=$('cancel').hidden=!on;
 }
 function failure(e){status(e.message||String(e))}
@@ -96,6 +100,7 @@ async function poll(initial=false){
     }
     if(running)timer=setTimeout(()=>poll(),1000);
     else if(job.state==='done'&&active!==key&&!initial)await load(active);
+    else if(initial&&wanted&&items.includes(wanted))await load(wanted);
     else if(initial&&items.length&&!file.files.length)await load(items[0]);
   }catch(e){failure(e);timer=setTimeout(()=>poll(),3000)}
 }
@@ -116,6 +121,65 @@ movie.onloadedmetadata=()=>{$('mark').disabled=busy};
 movie.onerror=()=>status('浏览器无法预览，可尝试由本机解码重建。');
 $('mark').onclick=()=>{$('start').value=movie.currentTime.toFixed(1)};
 $('start').onchange=()=>{if(movie.duration)movie.currentTime=+$('start').value};
+$('model-file').onchange=()=>{
+  modelFile=$('model-file').files[0]||null;
+  $('model-name').textContent=modelFile?modelFile.name+' · '+(modelFile.size/1048576).toFixed(1)+' MB':'用本机 Three.js 把铸想导出的 GLB 摆件渲染成约 120° 环绕视频，再交给高斯重建；适合已有模型的快速高斯化。';
+  $('model-build').disabled=busy||!modelFile;
+};
+async function renderOrbit(file){
+  if(file.size>64*1048576)throw Error('模型超过 64 MB，请先用铸想导出较小的 GLB');
+  const buf=await file.arrayBuffer();
+  if(new DataView(buf).getUint32(0,true)!==0x46546c67)throw Error('请选择二进制 GLB 模型');
+  const THREE=await import('three');
+  const {GLTFLoader}=await import('./loaders/GLTFLoader.js');
+  const canvas=document.createElement('canvas');canvas.width=640;canvas.height=640;
+  const renderer=new THREE.WebGLRenderer({canvas,antialias:false,alpha:false,preserveDrawingBuffer:true});
+  renderer.setPixelRatio(1);renderer.setSize(640,640,false);renderer.outputColorSpace=THREE.SRGBColorSpace;
+  const scene=new THREE.Scene();scene.background=new THREE.Color(0x18242c);
+  scene.add(new THREE.HemisphereLight(0xffffff,0x3a4a55,1.6));
+  const key=new THREE.DirectionalLight(0xffffff,2.6);key.position.set(2.5,3.5,4);scene.add(key);
+  const fill=new THREE.DirectionalLight(0xbfe3ff,.8);fill.position.set(-3,1,-2);scene.add(fill);
+  const gltf=await new GLTFLoader().parseAsync(buf,'');
+  const root=gltf.scene;root.updateMatrixWorld(true);
+  const box=new THREE.Box3().setFromObject(root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
+  const maxDim=Math.max(size.x,size.y,size.z)||1;
+  const pivot=new THREE.Group();root.position.sub(center);pivot.add(root);pivot.scale.setScalar(2/maxDim);scene.add(pivot);
+  const camera=new THREE.PerspectiveCamera(35,1,.01,100),R=4.0,arc=1.05;
+  const duration=Math.min(8,Math.max(3,Number($('duration').value)||5));
+  const stream=canvas.captureStream(30);
+  const mime=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
+  if(!mime)throw Error('当前浏览器不支持 MediaRecorder，无法生成环绕视频');
+  const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:6000000}),chunks=[];
+  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  const stopped=new Promise((res,rej)=>{rec.onstop=()=>res();rec.onerror=e=>rej(e.error||Error('环绕视频录制失败'))});
+  camera.position.set(0,.38,R);camera.lookAt(0,0,0);renderer.render(scene,camera);
+  rec.start(200);
+  const t0=performance.now();
+  await new Promise(resolve=>{
+    (function tick(){
+      const t=Math.min(1,(performance.now()-t0)/1000/duration),a=-arc+2*arc*t;
+      camera.position.set(Math.sin(a)*R,.38,Math.cos(a)*R);camera.lookAt(0,0,0);renderer.render(scene,camera);
+      if(t<1)requestAnimationFrame(tick);else setTimeout(resolve,150);
+    })();
+  });
+  rec.stop();await stopped;stream.getTracks().forEach(t=>t.stop());renderer.dispose();
+  const blob=new Blob(chunks,{type:mime});
+  if(blob.size<2000)throw Error('环绕视频生成失败，请换一个 GLB 重试');
+  return {blob,duration};
+}
+$('model-build').onclick=async()=>{
+  if(busy||!modelFile)return;
+  lock(true);active='';$('progress').value=0;$('cancel').disabled=true;
+  status('正在渲染模型环绕视频…');
+  try{
+    const {blob,duration}=await renderOrbit(modelFile);
+    URL.revokeObjectURL(source);movie.src=source=URL.createObjectURL(blob);show('movie');
+    status('正在读入模型环绕视频…');
+    const job=await (await request('start',blob,{'X-Clip-Start':'0','X-Clip-Duration':String(duration),'X-Quality':$('quality').value})).json();
+    active=job.id;await poll();
+  }catch(e){failure(e);lock(false)}
+  finally{$('cancel').disabled=false}
+};
 $('build').onclick=async()=>{
   const f=file.files[0];
   if(!f||busy)return;

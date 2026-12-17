@@ -94,7 +94,10 @@ function page(id){
   });
   $('breadcrumb').textContent=labels[id];
   const gs=$('gaussian-frame');
-  if(id==='gaussian'&&!gs.getAttribute('src'))gs.src='/perform/gaussian.html';
+  if(id==='gaussian'){
+    const q=(location.hash.split('?')[1]||'');
+    if(q||!gs.getAttribute('src'))gs.src='/perform/gaussian.html'+(q?'?'+q:'');
+  }
   const stage=$('perform-frame');
   if(id==='perform'&&!stage.getAttribute('src'))stage.src='/perform/index.html';
   if(id!=='perform'&&stage.getAttribute('src'))stage.contentWindow.postMessage('stop-stage',location.origin);
@@ -877,10 +880,13 @@ document.addEventListener('visibilitychange',()=>{
 // 深链接（放到最后执行）：#models / #setup / #create 直接落到对应页
 (function(){
   try{
-    const h=(location.hash||'').replace('#','');
+    const h=(location.hash||'').replace('#','').split('?')[0];
     if(h)window.__ffAutoWorkspace=true;
     page(['overview','setup','models','create','assets','perform','gaussian','ops','version'].includes(h) ? h : 'overview');
-    window.addEventListener('popstate',()=>page(location.hash.slice(1)||'overview'));
+    window.addEventListener('popstate',()=>{
+      const raw=location.hash.slice(1)||'overview';
+      page(['overview','setup','models','create','assets','perform','gaussian','ops','version'].includes(raw.split('?')[0]) ? raw.split('?')[0] : 'overview');
+    });
   }catch(e){ console.warn('deep-link skipped', e); }
 })();
 

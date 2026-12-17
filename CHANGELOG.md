@@ -2,6 +2,19 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.17.0 — 铸想能力 × 3D 高斯：模型→高斯、Agent 工具、作品库/深链
+
+- **模型 → 高斯**：高斯页新增「从铸想模型生成」；选 GLB 后由本机 Three.js 渲染约 120° 环绕 WebM，
+  自动进入高斯重建。猫头鹰 GLB 实测 55.6s / 221,536 高斯 / 13 机位 / 留出 PSNR 29.73 dB。
+- **WebM 兼容**：修复 MediaRecorder WebM（OpenCV 报 fps=1000、帧数异常）导致“无法读取视频”；
+  非标准 WebM 改为整段解码并均匀采样 29 帧。
+- **对话/Agent**：新增 `gaussian_rebuild{path,start,duration,quality}`、`gaussian_list{limit}`；
+  说“把 <本机视频> 转成 3D 高斯，精细档，4 秒”走确定性路由后台开始；能力目录新增「3D 高斯」。
+- **作品库/深链**：作品库新增高斯卡片（预览/高斯数/PSNR/PLY/SPLAT/参考图）；交互预览走
+  `Studio#gaussian?id=<结果ID>`，高斯页支持 `?id=` 直达指定结果。
+- 测试：新增 `test_gs_agent.py`、`test_gaussian_gallery.py`，扩展 `test_gaussian_studio.py`；
+  全量测试与实装验证见 `outputs/audit/2026-12-17/RELEASE-5.17.0.md`。
+
 ## v5.16.0 — 视频转 3D 高斯：两阶段训练、大角度补点、原图对照
 
 - Studio 新增「视频转 3D 高斯」页（`/perform/gaussian.html`）：本机视频片段（1–12s、≤2GB、≤4K）

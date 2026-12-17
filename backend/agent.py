@@ -28,6 +28,7 @@ from typing import Optional
 
 from . import describer
 from . import local_tools
+from . import gs_tools
 from .plan_schema import PLAN_SCHEMA
 
 ROOT = Path(__file__).parent.parent
@@ -144,6 +145,7 @@ TOOLS: dict[str, dict] = {
 # Built-in local enhancements (PC/files/apps/screenshot/web/office-read/
 # memory/skills/opt-in shell) share the same whitelist and execution loop.
 TOOLS.update(local_tools.TOOLS)
+TOOLS.update(gs_tools.TOOLS)
 
 
 _RICH_ACTS = {"set_requirement", "set_param", "modify_image", "answer"}
@@ -406,6 +408,8 @@ def _build_compact_prompt(user_text: str, state: dict) -> str:
         "run_shell{command,confirm} ｜ web_fetch{url} ｜ web_search{query} ｜ "
         "read_docx{path} ｜ read_pptx{path} ｜ read_xlsx{path} ｜ read_pdf{path} ｜ "
         "memory_add{key,value} ｜ memory_search{query} ｜ skill_list{} ｜ skill_read{name}。"
+        " 视频转 3D 高斯（用户明确要给本机视频转高斯或看高斯结果时选）："
+        "gaussian_rebuild{path,duration,quality} ｜ gaussian_list{limit}。"
         "办公产物不要抢走 3D 零件需求；用户明确说文档/网站/表格才用 make_*；"
         "铸想运维只在明确问本机状态/产物/更新/体检/校验/配置/下载安装器时用。"
         '列出最近作品或生成文件用 forgeform_outputs，例如最近三件产物对应 {"name":"forgeform_outputs","args":{"limit":3}}。'
@@ -1292,6 +1296,32 @@ def _artifact_plan(name: str, text: str) -> dict:
             "actions": [{"name": name, "args": args}], "thinking": ""}
 
 
+def _gaussian_intent(text: str):
+    """Deterministic routing for local video -> 3D Gaussian requests."""
+    t = (text or "").strip()
+    low = t.lower()
+    if not t or not re.search(r"高斯|3dgs|gaussian|splat", low):
+        return None
+    path = ""
+    m = re.search(r"([A-Za-z]:[\\/][^\"'<>|\n]+?\.(?:mp4|mov|webm|m4v))", t, re.I)
+    if m:
+        path = m.group(1).strip()
+    if path:
+        quality = "pro" if re.search(r"超清|最高|pro", low) else ("fine" if re.search(r"精细|高清|fine", low) else "fast")
+        dm = re.search(r"(?:时长|片段|截取|取)?\s*(\d+(?:\.\d+)?)\s*秒", t)
+        duration = min(12.0, max(1.0, float(dm.group(1)) if dm else 6.0))
+        sm = re.search(r"(?:从|起点|开始)\s*(\d+(?:\.\d+)?)\s*秒", t)
+        start = max(0.0, min(86400.0, float(sm.group(1)) if sm else 0.0))
+        return {"understanding": ["视频转 3D 高斯"], "reply": "开始在本机重建 3D 高斯。",
+                "actions": [{"name": "gaussian_rebuild",
+                             "args": {"path": path, "start": start, "duration": duration, "quality": quality}}]}
+    if re.search(r"列表|历史|记录|作品|有哪些|结果|看看|最近", low):
+        return {"understanding": ["3D 高斯结果"], "reply": "查看本机 3D 高斯结果。",
+                "actions": [{"name": "gaussian_list", "args": {}}]}
+    return {"understanding": ["视频转 3D 高斯"], "reply": "给我本机视频路径（MP4/MOV/WebM）即可转 3D 高斯；也可以说“看看高斯作品”。",
+            "actions": [{"name": "gaussian_list", "args": {}}]}
+
+
 def _local_tools_intent(text: str):
     """Deterministic routing for explicit local-enhancement (PC/web/doc) requests.
 
@@ -1395,6 +1425,9 @@ def plan(user_text: str, state: dict, timeout: int = 75) -> Optional[dict]:
     _ff = _forgeform_intent(user_text)
     if _ff:
         return _ff
+    _gs = _gaussian_intent(user_text)
+    if _gs:
+        return _gs
     _ap = _local_tools_intent(user_text)
     if _ap:
         return _ap
@@ -1500,6 +1533,10 @@ def plan_stream(user_text: str, state: dict, timeout: int = 180):
     _ff = _forgeform_intent(user_text)
     if _ff:
         yield {"plan": _ff}
+        return
+    _gs = _gaussian_intent(user_text)
+    if _gs:
+        yield {"plan": _gs}
         return
     _ap = _local_tools_intent(user_text)
     if _ap:

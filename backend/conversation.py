@@ -12,6 +12,7 @@ from . import intent_classifier as ic
 from . import describer
 from . import agent
 from . import local_tools as _ap
+from . import gs_tools as _gs
 from .friendly_errors import friendly as _friendly
 
 
@@ -912,6 +913,9 @@ class ConversationManager:
                 r = _ff.dispatch("forgeform_outputs" if name == "read_outputs" else name, a or {}, st)
                 reply_parts.append(r.get("summary") or ("完成" if r.get("ok") else str(r.get("error") or "失败")))
 
+            elif name in _gs.TOOL_NAMES:
+                r = _gs.dispatch(name, a or {})
+                reply_parts.append(r.get("summary") or ("完成" if r.get("ok") else str(r.get("error") or "失败")))
             elif name in _ap.TOOL_NAMES:
                 r = _ap.dispatch(name, a or {})
                 reply_parts.append(r.get("summary") or ("完成" if r.get("ok") else str(r.get("error") or "失败")))

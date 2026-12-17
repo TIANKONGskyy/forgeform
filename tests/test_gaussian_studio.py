@@ -93,3 +93,22 @@ def test_reference_view_is_wired():
     assert "reference.jpg" in js and "comparing" in js
     assert 'folder/"reference.jpg"' in rec and "reference_image=True" in rec
     assert '"reference.jpg"' in jobs
+
+
+def test_model_to_gaussian_and_agent_entry_are_wired():
+    """GLB -> turntable WebM -> Gaussian, Agent tools, and gallery deep link."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "ui/perform/gaussian.html").read_text(encoding="utf-8")
+    js = (root / "ui/perform/gaussian.js").read_text(encoding="utf-8")
+    studio = (root / "ui/studio.js").read_text(encoding="utf-8")
+    gs = (root / "backend/gs_tools.py").read_text(encoding="utf-8")
+    assert 'id="model-file"' in html and 'id="model-build"' in html
+    assert "importmap" in html and "three.module.js" in html
+    assert "renderOrbit" in js and "MediaRecorder" in js and "GLTFLoader" in js
+    assert "wanted" in js and "location.search" in js
+    assert "gaussian.html" in studio and "split('?')" in studio
+    assert "gaussian_rebuild" in gs and "gaussian_list" in gs
+    # MediaRecorder WebM reports fps=1000; extract must fall back to whole-clip sampling.
+    rec = (root / "backend/gs_reconstruct.py").read_text(encoding="utf-8")
+    assert "not (1 <= fps <= 500)" in rec

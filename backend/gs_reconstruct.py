@@ -23,13 +23,39 @@ def extract(path, start, seconds, pose_images=None):
         raise ValueError("无法读取视频，请选择本地 MP4、MOV 或 WebM")
     cap = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
     frames = []
+    def store(img):
+        h, w = img.shape[:2]
+        size = tuple(round(x*min(1.,1024/max(h,w))) for x in (w,h))
+        if min(size) < 140:
+            raise ValueError("画幅过窄，请选择普通横屏或竖屏视频")
+        if pose_images is not None:
+            # Resample once from the original for reproducible feature tracks.
+            key_size = tuple(round(x*608/max(h,w)) for x in (w,h))
+            pose_images.append(cv2.resize(img, key_size, interpolation=cv2.INTER_AREA))
+        frames.append(cv2.resize(img, size, interpolation=cv2.INTER_AREA))
     try:
         fps = cap.get(cv2.CAP_PROP_FPS)
         count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-        if not cap.isOpened() or not 1 <= fps <= 500 or not count > 1:
+        if not cap.isOpened():
             raise ValueError("无法读取视频，请使用本机可解码的 MP4、MOV 或 WebM")
         if cap.get(3)*cap.get(4) > 4096*2304:
             raise ValueError("请先将视频缩小至 4K 以内")
+        # MediaRecorder/WebM live files report fps=1000 and a bogus frame count.
+        # Decode the whole short clip and sample 29 frames; start/duration are
+        # enforced by the UI/worker for those generated clips.
+        if not (1 <= fps <= 500) or not count > 1:
+            raw = []
+            for _ in range(900):
+                ok, img = cap.read()
+                if not ok:
+                    break
+                raw.append(img)
+            if len(raw) < 10:
+                raise ValueError("可解码的帧数不足")
+            for k, i in enumerate(np.linspace(0, len(raw)-1, min(29, len(raw)), dtype=int)):
+                store(raw[i])
+                progress(2+int(13*k/max(1,len(raw)-1)), f"抽取画面 · {len(frames)} 帧")
+            return np.stack(frames)
         first = int(start*fps)
         length = min(int(seconds*fps), int(count)-first)
         if length < 10:
@@ -44,15 +70,7 @@ def extract(path, start, seconds, pose_images=None):
                 ok, img = cap.retrieve()
                 if not ok:
                     continue
-                h, w = img.shape[:2]
-                size = tuple(round(x*min(1.,1024/max(h,w))) for x in (w,h))
-                if min(size) < 140:
-                    raise ValueError("画幅过窄，请选择普通横屏或竖屏视频")
-                if pose_images is not None:
-                    # Resample once from the original for reproducible feature tracks.
-                    key_size = tuple(round(x*608/max(h,w)) for x in (w,h))
-                    pose_images.append(cv2.resize(img,key_size,interpolation=cv2.INTER_AREA))
-                frames.append(cv2.resize(img, size, interpolation=cv2.INTER_AREA))
+                store(img)
                 progress(2+int(13*i/length), f"抽取画面 · {len(frames)} 帧")
     finally:
         cap.release()

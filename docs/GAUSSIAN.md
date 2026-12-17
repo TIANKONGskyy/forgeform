@@ -8,9 +8,27 @@ v5.16.0 起，Studio 左侧「视频转 3D 高斯」= `/perform/gaussian.html` +
 > 用 OpenCV 估计位姿与多视角深度，再在 PyTorch 里可微渲染训练各向异性高斯。它不是完整 360° 3DGS 采集，
 > 未拍到的背面/大角度外沿仍会缺失；优点是无需 COLMAP、装好即用、CPU 也能跑快速档。
 
+## 与铸想能力结合（v5.17.0）
+
+3D 高斯不再是一个孤立工具，已接入铸想的模型、对话和作品库：
+
+1. **模型 → 高斯**：高斯页「01 从铸想模型生成」选本机 GLB（铸想导出的摆件/模型）→ 本机 Three.js
+   直接渲染约 **120° 环绕 WebM**（5 秒/30fps，640×640，无需用户拍摄）→ 自动交给高斯重建。
+   实测猫头鹰 GLB：55.6s、221,536 高斯、13 机位、留出 PSNR 29.73 dB；相机轨迹只覆盖 120°，
+   ±40° 外沿空洞约 20%，适用于"已有模型快速高斯化/做可旋转预览"。
+2. **对话 / Agent**：新增工具 `gaussian_rebuild{path,start,duration,quality}`、`gaussian_list{limit}`。
+   在对话里说「把 D:\...\flowers.mp4 转成 3D 高斯，精细档，4 秒」会走确定性路由后台开始任务；
+   「看看最近的高斯作品」返回结果/查看链接；能力目录新增「3D 高斯」分组。Agent API 用 `mode=auto`
+   同样走这条路由。
+3. **作品库**：`outputs/gaussian` 的结果会以卡片出现在作品库（预览/高斯数/PSNR/PLY/SPLAT/参考图），
+   点「交互预览」打开 `#gaussian?id=<结果ID>`；高斯页支持 `?id=` 直达指定结果，Studio 深链会透传。
+4. **兼容 MediaRecorder WebM**：浏览器录制的 WebM 在 OpenCV 里会报 fps=1000、帧数异常；提取器检测到
+   非标准时长/帧率时改为整段解码并均匀采样 29 帧（WebM 的 start/duration 以整段为准）。
+
 ## 使用
 
 1. 左侧选择「视频转 3D 高斯」。
+   - 已有 GLB：直接在「01 从铸想模型生成」选模型 → 渲染环绕视频并重建。
 2. 选本机视频（MP4/MOV/WebM/M4V，≤2 GB，长边 ≤4K），设置起点（秒）和时长（1–12 秒）。
    - 建议 4–8 秒，镜头缓慢横移或环绕**静止**主体；固定机位、纯转动、切镜、主体自己运动容易失败或有重影。
 3. 选质量档：
@@ -98,3 +116,6 @@ v5.16.0 起，Studio 左侧「视频转 3D 高斯」= `/perform/gaussian.html` +
 | `ui/perform/splat.js` | WebGL2 高斯预览 + 补缝层 |
 | `ui/studio.html` / `studio.js` | 侧栏入口、iframe、自动启动保护 |
 | `tests/test_gaussian_studio.py` | 路由/安全/预览/参考图测试 |
+| `backend/gs_tools.py` | Agent/对话：gaussian_rebuild / gaussian_list |
+| `tests/test_gs_agent.py` | 工具注册、确定性路由、列表/开始校验 |
+| `tests/test_gaussian_gallery.py` | 作品库高斯卡片/深链 |

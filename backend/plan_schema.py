@@ -66,6 +66,8 @@ ACTION_NAMES: Final[tuple[str, ...]] = (
     "memory_search",
     "skill_list",
     "skill_read",
+    "gaussian_rebuild",
+    "gaussian_list",
 )
 
 PLAN_SCHEMA: Final[dict] = {

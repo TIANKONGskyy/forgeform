@@ -1,5 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:">
+<script type="importmap">{"imports":{"three":"./three.module.js"}}</script>
 <link rel="stylesheet" href="style.css">
 <style>
 body{font-size:14px}main{grid-template-columns:minmax(0,1fr) 308px}
@@ -25,17 +26,21 @@ p{line-height:1.65;margin:7px 0}progress{width:100%;height:7px;accent-color:var(
 <p id="coverage" hidden></p><p id="compare-note" hidden></p><p id="angle"></p><p id="metrics">建议选取 4–8 秒，镜头缓慢横移或环绕静止物体，避免变焦和切镜。</p>
 <p id="status" role="status">就绪</p><progress id="progress" max="100" value="0" hidden></progress>
 </section>
-<aside><h3>01　视频片段</h3>
+<aside><h3>01　从铸想模型生成（可选）</h3>
+<label class="file">选择本机 GLB 模型<input type="file" id="model-file" accept=".glb"></label>
+<p id="model-name">用本机 Three.js 把铸想导出的 GLB 摆件渲染成约 120° 环绕视频，再交给高斯重建；适合已有模型的快速高斯化。</p>
+<button id="model-build" disabled>渲染环绕视频并重建</button>
+<h3>02　视频片段</h3>
 <label class="file">选择本机视频<input type="file" id="file" accept=".mp4,.mov,.webm,.m4v"></label>
 <p id="name">MP4、MOV、WebM · 最高 4K、2 GB</p>
 <div class="row"><label>起点 / 秒<input id="start" type="number" value="0" min="0" max="86400" step=".1"></label>
 <label>时长 / 秒<input id="duration" type="number" value="6" min="1" max="12" step=".1"></label></div>
 <button id="mark" disabled>从当前画面开始</button>
-<h3>02　重建质量</h3>
+<h3>03　重建质量</h3>
 <select id="quality" aria-label="重建质量"><option value="fast">快速 · GPU 320 / CPU 160</option><option value="fine">精细 · 768 · CUDA</option><option value="pro">超清 · 1024 · CUDA</option></select>
 <p>数字为训练长边上限，受原片分辨率限制。精细与超清先优化几何，再细分训练。请从不同角度拍全主体，未拍到的区域仍可能缺失。</p>
 <button class="primary" id="build" disabled>开始重建</button><button id="cancel" hidden>取消任务</button>
-<h3>03　本机结果</h3><select id="history" aria-label="重建历史"><option value="">暂无重建记录</option></select>
+<h3>04　本机结果</h3><select id="history" aria-label="重建历史"><option value="">暂无重建记录</option></select>
 <div id="exports" hidden><div class="row"><button data-export="scene.ply">导出 PLY</button><button data-export="scene.splat">导出 SPLAT</button></div>
 <button data-export="reference.jpg">导出参考原图</button><button data-export="report.json">保存相机轨迹与指标</button></div>
 <p>结果保存在铸想目录 outputs/gaussian，保留最近 24 项入口。任务结束后清理视频临时副本。</p>
