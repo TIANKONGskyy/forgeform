@@ -309,7 +309,7 @@ def render():
     except Exception:
         pass
 
-    with gr.Accordion("🛠 能力工作台 · 骨骼 / 贴图 / 精修 / 多视图 / 动画", open=False,
+    with gr.Accordion("🛠 能力工作台 · 骨骼 / 贴图 / 精修 / 多视图 / 动画 / 拆件", open=False,
                       elem_id="capability_lab"):
         gr.Markdown("这些是**产品入口**：和命令行 `tools/asset_refine_rig.py`、"
                     "`tools/paint_asset.py` 走同一套代码。长任务（贴图）请耐心等，"
@@ -447,7 +447,61 @@ def render():
                              outputs=[mo_dl, mo_log], api_name="cap_motion")
 
             # ⑥ 我的资产
-            with gr.Tab("⑥ 我的资产"):
+            # ⑦ 拆件 / 打印 3MF（2026-12-18，参考 Meshy Auto Split / Tripo Print Check）
+            with gr.Tab("⑥ 拆件 / 打印 3MF"):
+                gr.Markdown(
+                    "**拆件 + 双销连接件 + 打印检查 + 3MF 装配**（纯 CPU，无 GPU/云）。"
+                    "自动选切面（2/3 件）、每件取最大连通体、双销防转（截面窄时自动单销）、"
+                    "逐件 STL（落床居中）+ `assembly.3mf` + `assembly.glb` 预览 + 报告 ZIP。"
+                    "壁厚为抽样提示；拆完请按报告/README 在切片软件里再确认支撑。"
+                )
+                with gr.Row():
+                    sp_mesh = gr.File(label="网格（.stl / .glb / .obj）", file_types=[".stl", ".glb", ".obj"])
+                    with gr.Column():
+                        sp_parts = gr.Radio([2, 3], value=2, label="拆成几件")
+                        sp_axis = gr.Radio(["z", "x", "y"], value="z", label="切分方向")
+                with gr.Row():
+                    sp_pins = gr.Checkbox(value=True, label="双销连接件（防转）")
+                    sp_clear = gr.Number(value=0.4, label="销孔单边间隙 mm")
+                    sp_limit = gr.Number(value=220, label="打印机单边上限 mm")
+                sp_btn = gr.Button("拆件 + 打印检查 + 3MF", variant="primary")
+                sp_out = gr.Model3D(label="装配预览（GLB）", height=320)
+                sp_dl = gr.File(label="下载（STL + 3MF + GLB + 报告 ZIP）")
+                sp_log = gr.Markdown("等待开始")
+
+                def _split(mesh, parts, axis, pins, clearance, limit):
+                    from . import part_split as _ps
+                    p = getattr(mesh, "name", mesh)
+                    if not p:
+                        return None, None, "请先上传网格（.stl / .glb / .obj）。"
+                    try:
+                        r = _ps.split_mesh(p, parts=int(parts), axis=str(axis or "z"),
+                                           pins=bool(pins), clearance=float(clearance or 0.4),
+                                           printer_limit=float(limit or 220))
+                        ok = sum(1 for c in r["checks"] if c["ok"])
+                        lines = [
+                            f"**{r['title']}** · {len(r['parts'])} 件 · 切面 {r['cut_positions_mm']} mm · {r['elapsed_s']}s",
+                            f"检查 {ok}/{len(r['checks'])} 通过 · 可打印闸门：{'PASS' if r['printable'] else '有警告/未通过'}",
+                            "连接件：" + "；".join(
+                                f"{c['between']} {c.get('pins', 0)} 销" + ("（防转）" if c.get("anti_rotation") else "")
+                                for c in r["connectors"]),
+                            "各件：" + "；".join(
+                                f"{p['name']} {p['faces']:,}面 / {p['bed_extents_mm']}mm / 水密{'✓' if p['watertight'] else '✗'}"
+                                for p in r["parts"]),
+                        ]
+                        for c in r["checks"]:
+                            if not c["ok"]:
+                                lines.append(f"- ⚠ {c['name']}：{c['detail']}")
+                        lines.append(f"输出目录：{r['files']['dir']}")
+                        return r["files"].get("assembly_glb"), r["files"].get("zip"), "\n".join(lines)
+                    except Exception as exc:
+                        return None, None, f"拆件失败：{type(exc).__name__}: {exc}"
+
+                sp_btn.click(_split, inputs=[sp_mesh, sp_parts, sp_axis, sp_pins, sp_clear, sp_limit],
+                             outputs=[sp_out, sp_dl, sp_log], api_name="cap_split")
+
+            # ⑥ 我的资产
+            with gr.Tab("⑦ 我的资产"):
                 gr.Markdown("所有能力的产物都在这里，按类型和时间排列。")
                 asset_html = gr.HTML(_asset_html())
                 asset_refresh = gr.Button("刷新", size="sm")

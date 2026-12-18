@@ -2,6 +2,23 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.24.0 — 拆件 / 双销连接件 / 打印检查 / 3MF（旧创作空间 · 能力工作台⑥）
+
+- **入口**：旧「创作空间」→ 更多工具 → 能力工作台 → **⑥ 拆件 / 打印 3MF**（原⑥我的资产顺延⑦）；旧 UI 其余不动。
+  命令行 `python tools/part_split.py --mesh model.stl --parts 2`（同代码，`--print-only` 只检查）。
+- **自动拆件**：Z/X/Y 切 2–3 件；候选切面按体积均衡/水密/碎片择优；每件取最大连通体、切面封口、碎片入报告。
+  robot 4.2s → 2 件 55,820/25,910 面（切面 52mm）；owl 5.0s → 2 件 39,160/44,372 面（切面 36mm）；均水密/单连通。
+- **连接件**：相邻件自动加双销+销孔（防转；截面窄自动单销）；销径按截面自适应（2.2–5mm）、销高 8mm、
+  单边间隙 0.4mm；owl 2 销（r=5）防转 PASS；robot 截面窄 1 销（防转 WARN）。
+- **打印检查**：水密/单连通/尺寸≤上限/壁厚抽样（射线，提示）/连接件/防转/碎片；`printable` 闸门。
+- **导出**：逐件 STL（落床居中）、`assembly.3mf`（多 object 装配坐标，XML 解析验证）、`assembly.glb`（Y-up 预览）、
+  `split_report.json`、`README.txt`（装配顺序/打印建议）、ZIP（3.3–3.6MB）。
+- **文件**：`backend/part_split.py`、`tools/part_split.py`、`tests/test_part_split.py`（5 条）、`docs/PART-SPLIT-PRINT.md`；
+  `backend/capability_ui.py` 新增 tab；`outputs/audit/2026-12-18/{creation/12-CREATION-ROADMAP.md,RELEASE-5.24.0.md,p0a-shots/80-82}`。
+- **验证**：旧 UI Edge/CDP 真 E2E（上传 robot.stl → 拆件 4.26s → 装配 Model3D/ZIP 3.3MB/报告）；全量 pytest 见下。
+- **边界**：壁厚为抽样提示（robot 尖角 0.42mm WARN）；自动切面未做应力/外观/支撑；窄截面单销；3MF 装配坐标；
+  榫卯/卡扣/螺丝柱/自动排盘/语义拆件待 P1；纯 CPU，6GB 可跑。
+
 ## v5.23.1 — 依赖补齐：requirements 加 xatlas（贴图/抠图之外的新装环境）
 
 - 5.23.0 的图片工坊/旧「按描述改图」/P0-A 贴图都会用到 `xatlas`（本地 venv 已有 0.0.11），
