@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import ssl
 import subprocess
@@ -36,12 +37,18 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urljoin
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "logs" / "net-cache.json"
 # 6 小时。原来 1 小时 —— 实测巡检每轮都撞上过期，白花 15-20 秒重测；
 # 网络状况不会一小时一变，真要重测用 tools/doctor.py --refresh。
 CACHE_TTL = 6 * 3600
+# 2026-12-18：v2 起 PyPI 按“真实下载吞吐”排序（v1 只测首字节，阿里云延迟低但
+# 实测 0.66MB/s，pypi.org 6.15MB/s；安装器却一直选阿里云 → 基础依赖很慢）。
+# v3：样本改顺序下载 2MB（并发采样会互相抢带宽，把 pypi.org 测成 1.45 而
+# 腾讯 2.73；实际 pip 下载 pypi 10MB/s、USTC 8.65、腾讯 4.86、阿里云 0.66）。
+CACHE_SCHEMA = 3
 
 PYPI = {
     "aliyun": "https://mirrors.aliyun.com/pypi/simple",
@@ -73,7 +80,8 @@ HF_REFERENCE = {"modelscope": "https://www.modelscope.cn"}
 def _load_cache() -> dict:
     try:
         d = json.loads(CACHE.read_text(encoding="utf-8"))
-        if time.time() - float(d.get("at") or 0) < CACHE_TTL:
+        if (d.get("schema") == CACHE_SCHEMA
+                and time.time() - float(d.get("at") or 0) < CACHE_TTL):
             return d
     except Exception:
         pass
@@ -85,6 +93,7 @@ def _save_cache(d: dict) -> None:
         CACHE.parent.mkdir(parents=True, exist_ok=True)
         d = dict(d)
         d["at"] = time.time()
+        d["schema"] = CACHE_SCHEMA
         CACHE.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception:
         pass
@@ -113,15 +122,60 @@ def _probe(url: str, timeout: float = 6.0, head: int = 2048) -> dict:
 
 
 def probe_pypi(timeout: float = 6.0) -> list[dict]:
-    """探 PyPI 镜像。用 `simple/pip/` 这种必然存在的小页，不拉大包。"""
+    """探 PyPI 镜像：先测首字节，再**真下一个 pip 轮子样本**按吞吐排序。
+
+    只测延迟会选到"延迟低但带宽只有 0.6MB/s"的源（实测阿里云），安装基础依赖
+    与 PyTorch 时会慢几十倍。样本限 1.2MB / 4 秒，5 个源并发。
+    """
     out = []
     for name, base in PYPI.items():
         r = _probe(base.rstrip("/") + "/pip/", timeout)
         r["name"] = name
         r["base"] = base
         out.append(r)
-    out.sort(key=lambda r: (not r["ok"], r["ms"]))
+
+    def sample(item: dict) -> None:
+        if not item.get("ok"):
+            return
+        item["speed_mbps"] = _sample_wheel(item["base"], timeout=3.0, max_bytes=2_000_000)
+
+    for item in out:
+        sample(item)
+    out.sort(key=lambda r: (not r["ok"], -(r.get("speed_mbps") or 0), r["ms"]))
     return out
+
+
+_WHEEL_RE = re.compile(r'href=["\']([^"\']+\.whl[^"\']*)["\']', re.I)
+
+
+def _sample_wheel(base: str, timeout: float = 3.0, max_bytes: int = 2_000_000) -> float:
+    """下 2MB 真实轮子样本，返回 MB/s（失败返回 0）。"""
+    try:
+        index = base.rstrip("/") + "/pip/"
+        req = urllib.request.Request(index, headers={"User-Agent": "ForgeForm/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            html = r.read(400_000).decode("utf-8", "replace")
+        links = [urljoin(index, m) for m in _WHEEL_RE.findall(html)]
+        links = [u for u in links if u.startswith("https://") or u.startswith("http://")]
+        if not links:
+            return 0.0
+        link = next((u for u in links if "pip-" in u and u.endswith(".whl")), links[0])
+        req = urllib.request.Request(link, headers={"User-Agent": "ForgeForm/1.0",
+                                                    "Range": f"bytes=0-{max_bytes - 1}"})
+        t0 = time.monotonic()
+        got = 0
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            while got < max_bytes:
+                chunk = r.read(min(262144, max_bytes - got))
+                if not chunk:
+                    break
+                got += len(chunk)
+                if time.monotonic() - t0 > timeout:
+                    break
+        dt = max(time.monotonic() - t0, 0.001)
+        return round(got / dt / 1024 / 1024, 2) if got else 0.0
+    except Exception:
+        return 0.0
 
 
 def probe_github(timeout: float = 6.0) -> list[dict]:

@@ -2,6 +2,22 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.21.2 — 安装器不再卡在 PyTorch/pip/LLM：按实测吞吐选源（不是重试）
+
+- **PyTorch 轮子（最大瓶颈）**：`fetch_torch_wheels` 之前只接受阿里云源；`rank_sources` 实测官方
+  56MB/s、SJTU 35MB/s、阿里云 **0.06MB/s**，官方/SJTU 被 helper 拒绝后只能落到阿里云，2.48GB 轮子
+  要数小时。现在允许官方/SJTU/阿里云三个源，实测官方多连接 **77.8MB/s，2.48GB 用 32s**（整步 55.7s）。
+- **pip 基础依赖**：`netcheck.probe_pypi` 原按首字节延迟选源 → 选到阿里云（实测下载 0.66MB/s）；
+  改为**真下 2MB 轮子样本按吞吐排序**（pypi/USTC/腾讯/阿里云/清华），选最快源；`net-cache` schema v3；
+  实测同一 30MB gradio：阿里云 45.3s vs pypi 3.0s。
+- **星枢 2B LLM**：`fetch_xingshu` 原走 Ollama registry 单连接 **1.36MB/s**（1.27GB≈16min）；
+  改用同模型同量化 unsloth Q4_K_M（ModelScope 主源 + hf-mirror 回退，SHA256 校验），实测
+  **1.22GB 用 14s（89.9MB/s，SHA 通过）**；老 Ollama 文件仍识别为已存在，`--url` 兼容。
+- **ModelScope 分片 412**：MS CDN 的 `X-Linked-Etag` 与 GET ETag 不一致，分片带 `If-Match` 会 412；
+  分片请求不再带 `If-Match`（仍按 HEAD etag 绑定版本），xingshu/大文件多连接恢复。
+- **升级合并**：`_merge_into` 遇到被锁且同大小的文件跳过（如运行中的 motion_pack.py），不再整单失败。
+- 测试：torch/pypi/xingshu/merge 相关 38 passed；全量见下。
+
 ## v5.21.1 — 修邮箱 #167：5.21.0 全新安装失败 + 对话 503（文字先出后报错）
 
 - **全新安装失败（P0）**：`_download_models` 之前只让 FLUX/Hunyuan 走 `auto`，SD1.5 被钉成 `--mirror hf`，

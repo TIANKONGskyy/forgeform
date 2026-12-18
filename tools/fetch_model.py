@@ -459,6 +459,10 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
     if size <= 0:
         raise RuntimeError(f"拿不到文件大小: {url}")
     threads = max(1, min(threads, 16))
+    # ModelScope CDN / Gitee LFS：HEAD 的 X-Linked-Etag 与 GET 分片的 ETag 不一致，
+    # 发 If-Match 会被 CDN 以 412 拒绝（2026-12-18 xingshu 1.28GB 实测）。
+    # 分片目录仍按 HEAD 的 etag 绑定版本；分片请求本身不再带 If-Match。
+    range_etag = "" if ("modelscope.cn" in url or "gitee.com" in url) else etag
     if not etag:
         # Multiple independent requests cannot be tied to one revision.
         threads = 1
@@ -493,7 +497,7 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
             return
         for attempt in range(retries):
             try:
-                _fetch_range(url, s, e, part_dir / f"{i:03d}", stop, total=size, etag=etag)
+                _fetch_range(url, s, e, part_dir / f"{i:03d}", stop, total=size, etag=range_etag)
                 return
             except Exception as exc:
                 if attempt == retries - 1:

@@ -15,7 +15,23 @@ sys.path.insert(0, str(ROOT))
 from tools.fetch_model import download_file
 
 
+_ALLOWED_MIRRORS = {
+    'download.pytorch.org': r'/whl/cu[0-9]+/',
+    'mirror.sjtu.edu.cn': r'/pytorch-wheels/cu[0-9]+/',
+    'mirrors.aliyun.com': r'/pytorch-wheels/cu[0-9]+/',
+}
+
+
+def _validate_mirror(mirror: str) -> None:
+    """只允许三个已知 HTTPS PyTorch 轮子源，防止把任意 URL 当下载源。"""
+    source = urlsplit(mirror)
+    pattern = _ALLOWED_MIRRORS.get(source.hostname or '')
+    if source.scheme != 'https' or not pattern or not re.fullmatch(pattern, source.path):
+        raise ValueError('不支持的 PyTorch 镜像地址')
+
+
 def fetch_one(mirror: str, cache: Path, name: str) -> Path:
+    _validate_mirror(mirror)
     if not re.fullmatch(r'(?:torch|torchvision)-[0-9.]+\+cu[0-9]+-cp[0-9]+-cp[0-9]+-win_amd64\.whl', name):
         raise ValueError('无效的 PyTorch 安装包名称')
     dest = cache / name
@@ -55,9 +71,11 @@ def main():
     parser.add_argument('--mirror', required=True)
     parser.add_argument('names', nargs=2)
     args = parser.parse_args()
-    source = urlsplit(args.mirror)
-    if source.scheme != 'https' or source.hostname != 'mirrors.aliyun.com' or not re.fullmatch(r'/pytorch-wheels/cu[0-9]+/', source.path):
-        raise ValueError('不支持的 PyTorch 镜像地址')
+    # 2026-12-18（邮箱 #167 后续）：之前只允许阿里云；但 rank_sources 实测官方
+    # 56MB/s、SJTU 35MB/s、阿里云 0.06MB/s，于是官方/SJTU 被这里拒绝后只能落到
+    # 阿里云，2.4GB 轮子极慢。现在允许三个已知 HTTPS 源，让 rank_sources 的
+    # 实测排序真正生效。
+    _validate_mirror(args.mirror)
     cache = Path(args.cache)
     cache.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=2) as pool:

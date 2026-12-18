@@ -555,7 +555,15 @@ def _merge_into(root: Path, dest: Path) -> Path:
                 shutil.rmtree(target, ignore_errors=True)
             shutil.copytree(item, target)
         else:
-            shutil.copy2(item, target)
+            try:
+                shutil.copy2(item, target)
+            except PermissionError:
+                # 2026-12-18：升级时目标文件可能被正在运行的服务/杀软锁住。
+                # 同大小视为未变内容（如 motion_pack.py），跳过；其余仍报错。
+                if target.exists() and target.is_file() and target.stat().st_size == item.stat().st_size:
+                    log(f"  ⚠ 文件被占用，内容大小相同，跳过：{item.name}")
+                    continue
+                raise
     # 内容都合并过去了，剩下的空壳/副本整棵删掉
     import shutil as _sh
     _sh.rmtree(root, ignore_errors=True)

@@ -26,10 +26,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_ID = "qwen3.5-2b-q4_K_M"
-MODEL_SHA = "20cb277f0967ace47b0b5d5658e5e494a88937f7378b74b5a266496400938f4c"
-MODEL_BYTES = 1_274_396_992
-MODEL_URL = ("https://registry.ollama.ai/v2/library/qwen3.5/blobs/"
-             "sha256:" + MODEL_SHA)
+# 2026-12-18（邮箱 #167 后续）：Ollama registry 只有 1.36MB/s（1.27GB 要 16 分钟）。
+# 改用同一模型同量化的 unsloth Q4_K_M GGUF：ModelScope 实测 34MB/s、hf-mirror 18.7MB/s。
+MODEL_BYTES = 1_280_835_840
+MODEL_SHA = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+MODEL_URL = ("https://modelscope.cn/models/unsloth/Qwen3.5-2B-GGUF/resolve/master/"
+             "Qwen3.5-2B-Q4_K_M.gguf")
+FALLBACK_URLS = [
+    "https://hf-mirror.com/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
+]
+# 老版本（Ollama blob）已装可继续用；--url 指向 registry 时仍按老字节/SHA 校验。
+LEGACY_BYTES = 1_274_396_992
+LEGACY_SHA = "20cb277f0967ace47b0b5d5658e5e494a88937f7378b74b5a266496400938f4c"
+LEGACY_URL = ("https://registry.ollama.ai/v2/library/qwen3.5/blobs/"
+              "sha256:" + LEGACY_SHA)
 DEST = ROOT / "models" / "llm" / f"{MODEL_ID}.gguf"
 OPENAI_URL = "http://127.0.0.1:8090/v1"
 OPENAI_ROOT = "http://127.0.0.1:8090"
@@ -48,58 +58,47 @@ def _sha256(path: Path) -> str:
 
 
 def _download(url: str, dest: Path, expected: int = 0) -> None:
+    """走 fetch_model 的断点/多连接下载器（ModelScope 4 线程；Ollama 自动单线程）。"""
+    from tools.fetch_model import download_file
+
     dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_suffix(dest.suffix + ".part")
-    done = part.stat().st_size if part.exists() else 0
-    if expected and done > expected:
-        part.unlink()
-        done = 0
-    headers = {"User-Agent": "ForgeForm-XingShu/1.0"}
-    if done:
-        headers["Range"] = f"bytes={done}-"
-        say(f"  续传：已有 {done / 1024 ** 3:.2f} GB")
-    req = urllib.request.Request(url, headers=headers)
-    t0 = time.time()
-    last = 0.0
-    with urllib.request.urlopen(req, timeout=120) as r:
-        total = int(r.headers.get("Content-Length") or 0) + done
-        if expected:
-            total = expected
-        mode = "ab" if done and r.status == 206 else "wb"
-        if mode == "wb":
-            done = 0
-        with part.open(mode) as f:
-            while True:
-                chunk = r.read(1024 * 1024)
-                if not chunk:
-                    break
-                f.write(chunk)
-                done += len(chunk)
-                now = time.time()
-                if now - last >= 2:
-                    last = now
-                    pct = (done * 100 / total) if total else 0
-                    speed = done / max(now - t0, 0.1) / 1024 ** 2
-                    say(f"  {pct:5.1f}%  {done / 1024 ** 3:5.2f} GB  {speed:5.1f} MB/s")
-    part.replace(dest)
+    if dest.exists() and expected and dest.stat().st_size != expected:
+        dest.unlink()
+    if not download_file(url, dest, expected, threads=4, retries=2):
+        raise RuntimeError(f"下载未完成：{url}")
 
 
 def ensure_model(dry: bool = False, url: str = MODEL_URL) -> bool:
-    if DEST.is_file() and DEST.stat().st_size == MODEL_BYTES:
-        say(f"模型已存在：{DEST}（{DEST.stat().st_size / 1024 ** 3:.2f} GB）")
-        return True
-    say(f"下载 2B GGUF（{MODEL_BYTES / 1024 ** 3:.2f} GB，Ollama registry 直取，不装 Ollama）")
+    legacy = url == LEGACY_URL or "registry.ollama.ai" in url
+    expected, sha = (LEGACY_BYTES, LEGACY_SHA) if legacy else (MODEL_BYTES, MODEL_SHA)
+    if DEST.is_file() and DEST.stat().st_size in (MODEL_BYTES, LEGACY_BYTES):
+        want = LEGACY_SHA if DEST.stat().st_size == LEGACY_BYTES else MODEL_SHA
+        if _sha256(DEST).lower() == want:
+            say(f"模型已存在：{DEST}（{DEST.stat().st_size / 1024 ** 3:.2f} GB）")
+            return True
+    say(f"下载 2B GGUF（{expected / 1024 ** 3:.2f} GB，ModelScope/hf-mirror 多源，不装 Ollama）")
     if dry:
         say(f"  [dry-run] {url} -> {DEST}")
         return True
-    _download(url, DEST, MODEL_BYTES)
-    if DEST.stat().st_size != MODEL_BYTES:
-        raise RuntimeError(f"大小不对：{DEST.stat().st_size} != {MODEL_BYTES}")
-    got = _sha256(DEST)
-    if got.lower() != MODEL_SHA:
-        raise RuntimeError(f"SHA256 不对：{got}")
-    say(f"模型就绪：{DEST}")
-    return True
+    sources = [url] + ([] if legacy else list(FALLBACK_URLS))
+    errors: list[str] = []
+    for src in sources:
+        try:
+            if DEST.exists():
+                DEST.unlink()
+            _download(src, DEST, expected)
+            if DEST.stat().st_size != expected:
+                raise RuntimeError(f"大小不对：{DEST.stat().st_size} != {expected}")
+            got = _sha256(DEST)
+            if got.lower() != sha:
+                raise RuntimeError(f"SHA256 不对：{got}")
+            say(f"模型就绪：{DEST}（来源 {src.split('/')[2]}）")
+            return True
+        except Exception as exc:                    # noqa: BLE001
+            errors.append(f"{src.split('/')[2]}: {type(exc).__name__}: {exc}")
+            DEST.unlink(missing_ok=True)
+            say(f"  源失败（{src.split('/')[2]}）：{type(exc).__name__}: {exc}")
+    raise RuntimeError("所有 GGUF 源都失败：" + "；".join(errors))
 
 
 def ensure_engine(dry: bool = False) -> bool:
@@ -188,7 +187,7 @@ def main(argv=None) -> int:
     ap.add_argument("--model-only", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-verify", action="store_true")
-    ap.add_argument("--url", default=MODEL_URL, help="GGUF 下载地址（默认 Ollama registry blob）")
+    ap.add_argument("--url", default=MODEL_URL, help="GGUF 下载地址（默认 ModelScope Q4_K_M）")
     ns = ap.parse_args(argv)
     try:
         if not ns.model_only:
