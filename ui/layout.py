@@ -266,6 +266,37 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         # 2026-11-29：动作条里已有「修改图片」，这里不再重复
                         btn_edit_submit = gr.Button("按描述改图", variant="secondary",
                                                     scale=0, min_width=96, elem_id="btn_edit_submit")
+                    # 2026-12-18：图片工坊（抠图换背景 / 局部重绘·消除）—— 接在旧「参考图修改」里，
+                    # 不改旧布局；本机 ComfyUI：BiRefNet 抠图 + Z-Image masked inpaint。
+                    gr.Markdown(
+                        "---\n**图片工坊** · 抠图 / 换背景 / 局部重绘·消除（本机 ComfyUI）  \n"
+                        "在下方上传原图；局部重绘/消除请在图上涂抹要改的区域。"
+                        "局部重绘约 17GB 显存（V100/≥16GB）；6GB 笔记本仅抠图/换背景可用。",
+                        elem_id="ws_help")
+                    ws_editor = gr.ImageEditor(
+                        label="原图 + 涂抹遮罩（局部重绘/消除：在图上涂抹；抠图/换背景：只上传原图）",
+                        type="numpy", height=230, sources=["upload", "clipboard"],
+                        brush=gr.Brush(colors=["#ff3b30"], color_mode="fixed", default_size=18),
+                        eraser=gr.Eraser(default_size=18), elem_id="ws_editor")
+                    ws_mode = gr.Radio(
+                        choices=[("抠图（透明底 PNG）", "cutout"),
+                                 ("换背景", "bg"),
+                                 ("局部重绘 / 消除", "inpaint")],
+                        value="cutout", label="图片工坊操作", elem_id="ws_mode")
+                    ws_prompt = gr.Textbox(
+                        label="修改 / 消除内容（局部重绘用；留空=消除涂抹区域）",
+                        placeholder="例如：把这里改成金属质感；留空=去掉涂抹的物体/瑕疵",
+                        lines=1, elem_id="ws_prompt")
+                    with gr.Row():
+                        ws_bg_color = gr.ColorPicker(value="#f2ede2", label="背景颜色（换背景）",
+                                                     elem_id="ws_bg_color")
+                        ws_bg_img = gr.Image(label="自定义背景图（可选）", type="filepath",
+                                             height=90, elem_id="ws_bg_img")
+                    ws_run = gr.Button("执行图片工坊", variant="primary", elem_id="ws_run")
+                    ws_out = gr.Image(label="结果预览", type="filepath", interactive=False,
+                                      height=220, elem_id="ws_out")
+                    ws_file = gr.File(label="下载结果（抠图为透明 PNG）", elem_id="ws_file")
+                    ws_status = gr.Markdown("", elem_id="ws_status")
 
                 # ★ 2026-11-15：精度档一键选择。
                 #   原来只能靠对话里说"高质量"来改，用户根本不知道有这个开关。

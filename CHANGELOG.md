@@ -2,6 +2,22 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.23.0 — 图片工坊：抠图 / 换背景 / 局部重绘·消除（旧创作空间内；参考 ComfyUI + 国内商业化）
+
+- **位置**：旧「创作空间」→ 右侧 **参考图修改** 折叠面板内新增「图片工坊」（不改默认 UI/不新增页面；新控件 CSS 压回旧墨绿主题）。
+- **抠图**：本机 ComfyUI 原生 BiRefNet（`LoadBackgroundRemovalModel→RemoveBackground→InvertMask→JoinImageWithAlpha`），
+  3.1s（冷 6.2s）/4.6GB；输出透明 PNG + 白底预览，自动设为参考图可直接「生成 3D」。
+- **换背景**：抠图 + PIL 纯色/自定义背景图（cover 裁切），秒级、干净；6GB 可试。
+- **局部重绘 / 消除**：ImageEditor 涂抹（红笔刷/橡皮/撤销）+ 提示词（留空=消除）；Z-Image masked inpaint
+  18.6–31.5s / ~17GB（仅 V100/≥16GB）；**绕开 `build_workflow('image')` 的 z_image/sdxl 静默忽略 mask bug**；
+  遮罩阈值+膨胀（MaxFilter 15）与 8 倍数/≤1024 对齐；结果回写当前项目/对话/候选/参考图。
+- 新增：`backend/image_workshop.py`、`ui/image_workshop.css`、`tests/test_image_workshop.py`、`docs/IMAGE-WORKSHOP.md`；
+  `ui/layout.py`、`app.py` 增量接线；`outputs/audit/2026-12-18/creation/{10-comfyui-bench,11-cn-commercial,12-CREATION-ROADMAP}.md`。
+- 实测：cutout 0.6–3.1s；bg 7.2s（含抠图）；inpaint 30.6s；Gradio handler 三模式 18 输出/state/对话正常；
+  Edge/CDP 真浏览器 ImageEditor 上传→执行→结果/下载/对话/候选通过；截图 `p0a-shots/70-image-workshop-ui.png`。
+- 边界：Z-Image 重绘偏温和（无专用 inpaint 通道）；边界硬边；AI 生成式换背景不默认（有锯齿）；
+  视频本机无权重、高清放大无模型（见 roadmap P1）；6GB 仅抠图/换背景。
+
 ## v5.22.1 — 默认 UI 恢复为「创作空间」；P0-A 能力全部保留为可选
 
 - 撤销 5.22.0 对默认入口的改动：移除 `/suite` 跳转与启动时自动拉起 7870；`7860` 默认界面、布局、交互

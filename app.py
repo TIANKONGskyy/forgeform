@@ -182,6 +182,8 @@ CSS += "\n\n/* ── forgeform.css (v2 design system) ── */\n"
 CSS += (ROOT / "ui" / "forgeform.css").read_text(encoding="utf-8")
 CSS += "\n\n/* Desktop workspace layout, loaded after the visual theme. */\n"
 CSS += (ROOT / "ui" / "desktop_workspace.css").read_text(encoding="utf-8")
+CSS += "\n\n/* 图片工坊（2026-12-18）：新控件沿用旧创作空间配色 */\n"
+CSS += (ROOT / "ui" / "image_workshop.css").read_text(encoding="utf-8")
 
 
 THEME_JS = r"""() => {
@@ -672,6 +674,134 @@ def on_upload_and_edit(file_obj, prompt: str, state: dict):
         if not (state or {}).get("ref_upload") or state.get("ref_upload") == previous:
             return
     yield from on_edit_with_prompt(prompt, state)
+
+
+def _ws_editor_inputs(editor, state: dict, workdir: Path, ts: int):
+    """把 Gradio ImageEditor 的返回值整理成 (原图路径, 遮罩路径|None)。
+
+    ImageEditor(type="numpy") 返回 {background, layers, composite}：
+      · background：原图（RGB np）；
+      · layers：涂抹层（RGBA np），alpha>8 即视为要重绘/消除的区域；
+      · 没上传时回退到 state.selected / state.ref_upload（当前参考图）。
+    """
+    import numpy as np
+    from PIL import Image
+
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    src_path = None
+    mask_path = None
+
+    def _as_image(obj):
+        if isinstance(obj, Image.Image):
+            return obj
+        if isinstance(obj, np.ndarray):
+            arr = np.asarray(obj)
+            if arr.dtype != np.uint8:
+                arr = np.clip(arr, 0, 255).astype(np.uint8)
+            return Image.fromarray(arr)
+        if isinstance(obj, (str, Path)) and Path(obj).is_file():
+            return Image.open(obj)
+        return None
+
+    if isinstance(editor, dict):
+        bg = _as_image(editor.get("background"))
+        if bg is not None:
+            bg = bg.convert("RGB")
+            src_path = str(workdir / f"_ws_src_{ts}.png")
+            bg.save(src_path, "PNG")
+            mask = np.zeros((bg.height, bg.width), dtype=bool)
+            for layer in (editor.get("layers") or []):
+                li = _as_image(layer)
+                if li is None:
+                    continue
+                arr = np.asarray(li.convert("RGBA"))
+                if arr.shape[:2] != mask.shape:
+                    li = li.resize((bg.width, bg.height), Image.Resampling.NEAREST)
+                    arr = np.asarray(li.convert("RGBA"))
+                mask |= arr[:, :, 3] > 8
+            if mask.any():
+                m = Image.fromarray((mask.astype(np.uint8) * 255), mode="L")
+                mask_path = str(workdir / f"_ws_mask_{ts}.png")
+                m.save(mask_path, "PNG")
+    elif isinstance(editor, (str, Path)) and Path(editor).is_file():
+        src_path = str(editor)
+    if not src_path:
+        for key in ("selected", "ref_upload", "ref_upload_pending"):
+            p = (state or {}).get(key)
+            if p and Path(p).is_file():
+                src_path = str(p)
+                break
+    return src_path, mask_path
+
+
+def on_image_workshop(mode: str, editor, prompt: str, bg_color: str, bg_img, state: dict):
+    """图片工坊（旧「参考图修改」内的新增能力）：抠图 / 换背景 / 局部重绘·消除。
+
+    输出：结果预览 + 下载 + 状态；结果同时写入当前组（设为参考图/选中图），
+    因此可直接继续点「生成 3D」。旧 UI 布局与旧能力不变。
+    """
+    state = dict(state or {})
+    try:
+        if not state.get("path"):
+            state = pm.create_project()
+        proj = Path(state["path"])
+        cdir = proj / "candidates"
+        cdir.mkdir(parents=True, exist_ok=True)
+        ts = int(time.time())
+        mode = str(mode or "cutout")
+        if mode not in ("cutout", "bg", "inpaint"):
+            raise ValueError(f"不认识的操作：{mode}")
+        yield state, *_update_ui_with_note(state, "⏳ 图片工坊处理中…（本机 ComfyUI）"), None, None, "正在处理…"
+        src, mask = _ws_editor_inputs(editor, state, cdir, ts)
+        if not src or not Path(src).is_file():
+            raise ValueError("请先在图片工坊上传原图（或先在对话里上传参考图）")
+        from backend import image_workshop as iw
+
+        label = {"cutout": "抠图", "bg": "换背景", "inpaint": "局部重绘/消除"}.get(mode, mode)
+        if mode == "cutout":
+            actual = cdir / f"shop_cutout_{ts}.png"
+            r = iw.cutout(src, actual)
+            white = cdir / f"shop_cutout_{ts}_white.png"
+            iw.white_preview(actual, white)
+            prep, display = str(white), str(white)
+            note = f"抠图完成 {r.get('elapsed', 0)}s · 透明 PNG · 前景覆盖 {float(r.get('alpha_coverage') or 0) * 100:.0f}%"
+        elif mode == "bg":
+            cut = cdir / f"shop_cut_{ts}.png"
+            rc = iw.cutout(src, cut)
+            actual = cdir / f"shop_bg_{ts}.png"
+            iw.replace_background(cut, actual, color=bg_color or "#f2ede2",
+                                  bg_image=(str(bg_img) if bg_img else None))
+            prep = display = str(actual)
+            note = f"换背景完成 · 抠图 {rc.get('elapsed', 0)}s"
+        else:
+            if not mask:
+                raise ValueError("局部重绘/消除：请先在图上涂抹要改的区域（红色笔刷）")
+            actual = cdir / f"shop_inpaint_{ts}.png"
+            text = (prompt or "").strip()
+            r = iw.inpaint(src, mask, text, actual, erase=not text)
+            prep = display = str(actual)
+            note = (f"局部重绘完成 {r.get('elapsed', 0)}s · 遮罩 {float(r.get('mask_coverage') or 0) * 100:.1f}%"
+                    + ("（留空=消除涂抹区域）" if not text else ""))
+        try:
+            preview = _select_prepared_reference(state, prep)
+        except Exception as pe:
+            state.update(selected=str(prep), ref_upload=str(prep), phase="selecting", img_stage="hd")
+            preview = str(prep)
+            note += f"（自动预处理跳过：{pe}）"
+        from backend.asset_ops import register_image
+        try:
+            register_image(str(actual), source="image_workshop",
+                           params={"project": state.get("folder", ""), "mode": mode, "note": note})
+        except Exception:
+            pass
+        conv._append_conversation(state, "user", f"（图片工坊：{label}）", "")
+        conv._append_conversation(state, "assistant", "", note, images=[preview])
+        pm.save_project(state)
+        yield state, *_update_ui_with_note(state, "✓ " + note), display, str(actual), note
+    except Exception as e:
+        msg = f"图片工坊失败：{e}"
+        yield state, *_update_ui_with_note(state, msg), None, None, msg
 
 
 def on_edit_with_prompt(prompt: str, state: dict):
@@ -1252,6 +1382,16 @@ def build():
         btn_model = C["btn_model"]
         edit_prompt = C["edit_prompt"]
         btn_edit_submit = C["btn_edit_submit"]
+        # 2026-12-18：图片工坊（抠图/换背景/局部重绘·消除）
+        ws_mode = C["ws_mode"]
+        ws_editor = C["ws_editor"]
+        ws_prompt = C["ws_prompt"]
+        ws_bg_color = C["ws_bg_color"]
+        ws_bg_img = C["ws_bg_img"]
+        ws_run = C["ws_run"]
+        ws_out = C["ws_out"]
+        ws_file = C["ws_file"]
+        ws_status = C["ws_status"]
         btn_refine = C["btn_refine"]
         btn_gen = C["btn_gen"]
         btn_image_only = C["btn_image_only"]
@@ -1488,6 +1628,14 @@ def build():
         # 上传图片 + 提示词 → 改图；不自动建模
         btn_edit_submit.click(fn=on_upload_and_edit, inputs=[ref_up, edit_prompt, state],
                               outputs=[state] + ui_outputs).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
+
+        # 2026-12-18：图片工坊 —— 抠图/换背景/局部重绘·消除，输出回写当前组参考图（可直接点生成 3D）
+        ws_run.click(
+            fn=on_image_workshop,
+            inputs=[ws_mode, ws_editor, ws_prompt, ws_bg_color, ws_bg_img, state],
+            outputs=[state] + ui_outputs + [ws_out, ws_file, ws_status],
+            concurrency_limit=1,
+        ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
 
         # 2026-09-25：去掉了「🌐 联网找」入口（界面精简）——
         # 想联网找就点 🖼 上传按钮旁边的"联网找"提示（todo）。
