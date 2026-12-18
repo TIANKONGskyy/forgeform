@@ -1,7 +1,9 @@
 # 铸想创作套件 · P0-A 可编辑资产（v5.22.0）
 
 > 目标：把铸想从「一次性生成器」变成「可迭代、可回退的资产工作台」。
-> 入口：`http://127.0.0.1:7870/`（或 `http://127.0.0.1:7860/suite` 自动跳转）
+> **2026-12-18 晚（v5.22.1）**：按用户要求，默认 UI 已恢复为 5.21.3 的「创作空间」（7860）；本套件不再自动启动、
+> 不再替换 `/suite` 入口，**能力/数据/接口全部保留为可选工具**：需要时手动运行
+> `.venv\Scripts\python.exe tools\suite_server.py`（`http://127.0.0.1:7870/`）。旧界面与旧能力不受影响。
 > 数据：`outputs/suite/<作品ID>/suite/`；旧 `projects/*`、`outputs/gallery-*` 只读导入，不改原文件。
 
 ## 能做什么
@@ -42,8 +44,7 @@ cd D:\ForgeForm-oss
 # 浏览器 http://127.0.0.1:7870/
 ```
 
-- ForgeForm 启动（`app.py`）时会自动后台拉起 :7870（`FORGEFORM_NO_SUITE_BG=1` 可关；`PYTEST_CURRENT_TEST` 下不启动）；`/suite` 路由自动跳转。
-- 生产实装 `D:\ForgeForm` 同样：启动 app 即带套件。
+- **v5.22.1 起已撤销自动启动与 `/suite` 跳转**：默认只开「创作空间」；套件按上面的命令手动启动。
 
 ## 接口（详见 `outputs/audit/2026-12-18/vision/P0A-UI-CONTRACT.md`）
 

@@ -2,6 +2,18 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.22.1 — 默认 UI 恢复为「创作空间」；P0-A 能力全部保留为可选
+
+- 撤销 5.22.0 对默认入口的改动：移除 `/suite` 跳转与启动时自动拉起 7870；`7860` 默认界面、布局、交互
+  与 5.21.3 完全一致（旧 UI 文件一行未改）。所有既有能力（出图/建模/绑骨/贴图/精修/多视图/动画/3DGS/
+  资产库/模型库/Agent/Studio/打印）保留。
+- P0-A 可编辑资产能力完整保留、只是不再默认出现：`backend/suite/`（Project/Version/Op、6 类直接编辑、
+  自然语言修改、版本/对比/回退）、`tools/suite_server.py`、`ui/suite/`、`tests/test_suite_p0a.py`、
+  `docs/SUITE-P0A.md`、演示数据 `outputs/suite/`（owl 6 版 / robot 3 版）。
+  需要使用时可手动启动：`.venv\Scripts\python.exe tools\suite_server.py`（127.0.0.1:7870）；
+  不影响 7860 旧界面，也不改旧能力数据。
+- 测试：全量 1336 passed / 5 skipped；`test_suite_p0a.py` 10 passed。
+
 ## v5.22.0 — P0-A 可编辑资产：3D 创作套件（直接改模 / 自然语言修改 / 版本回退）
 
 - **新入口**：`http://127.0.0.1:7870/`（或 `http://127.0.0.1:7860/suite`）；ForgeForm 启动时自动后台拉起；
