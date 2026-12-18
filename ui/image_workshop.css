@@ -137,3 +137,62 @@
 .reference-panel hr{ border-color:#273042 !important; }
 #ws_status{ color:#9ce4da !important; font-size:12px !important; }
 #ws_help{ color:#9da9bd !important; font-size:11px !important; line-height:1.7 !important; }
+
+/* ── 模板 · 一键同款（2026-12-18，P0-3）：沿用旧墨绿；只作用于模板折叠 ── */
+.template-panel{
+  --color-accent:#72cfc0 !important;
+  --color-accent-soft:rgba(114,207,192,.16) !important;
+  --color-accent-soft-hover:rgba(114,207,192,.26) !important;
+  --color-accent-strong:#9ce4da !important;
+  --checkbox-background-color-selected:#72cfc0 !important;
+  --slider-color:#72cfc0 !important;
+  --button-primary-background-fill:#9ce4da !important;
+  --button-primary-background-fill-hover:#b8f1e7 !important;
+  --button-primary-text-color:#08302b !important;
+  --button-secondary-background-fill:#141a27 !important;
+  --button-secondary-text-color:#edf1fa !important;
+  --button-secondary-border-color:rgba(255,255,255,.13) !important;
+  --border-color-primary:rgba(255,255,255,.10) !important;
+  --panel-background-fill:#141a27 !important;
+  --background-fill-primary:#0c1019 !important;
+  --background-fill-secondary:#141a27 !important;
+  --input-background-fill:#141a27 !important;
+}
+.template-panel .image-container,
+.template-panel .image-frame,
+.template-panel .block,
+.template-panel [data-testid="image"]{
+  background:#141a27 !important;
+  border-color:#273042 !important;
+  color:#edf1fa !important;
+}
+.template-panel .upload-container,
+.template-panel .dropzone,
+.template-panel [class*="upload"]{
+  background:#101622 !important;
+  border-color:#273042 !important;
+  color:#9da9bd !important;
+}
+.template-panel [class*="upload"] button{ background:#141a27 !important; }
+.template-panel [class*="upload"] svg{ color:#9ce4da !important; }
+/* gr.Image 顶栏/工具条在模板面板里也会露紫，压回旧色 */
+.template-panel label.float,
+.template-panel label[class*="float"],
+.template-panel [class*="top-panel"],
+.template-panel [class*="icon-button"],
+.template-panel [class*="toolbar"]{
+  background:#101622 !important;
+  background-image:none !important;
+  border-color:#273042 !important;
+  color:#edf1fa !important;
+}
+.template-panel label.float svg,
+.template-panel label[class*="float"] svg,
+.template-panel [class*="icon-button"] svg,
+.template-panel [class*="toolbar"] svg{ color:#edf1fa !important; }
+.template-panel #tpl_img button{ background:#141a27 !important; color:#edf1fa !important; border-color:#273042 !important; }
+#tpl_pick label, #tpl_prompt label{ color:#9da9bd !important; }
+#tpl_desc{ color:#c9d4e5 !important; font-size:12px !important; line-height:1.7 !important; }
+#tpl_desc strong{ color:#9ce4da !important; }
+#tpl_help{ color:#9da9bd !important; font-size:11px !important; }
+#tpl_status{ color:#9ce4da !important; font-size:12px !important; line-height:1.7 !important; }

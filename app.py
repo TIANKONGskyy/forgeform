@@ -804,6 +804,163 @@ def on_image_workshop(mode: str, editor, prompt: str, bg_color: str, bg_img, sta
         yield state, *_update_ui_with_note(state, msg), None, None, msg
 
 
+def _tpl_source_image(img, state: dict) -> str:
+    """模板参考图：优先本次上传，其次当前选中/参考图。"""
+    for p in (img, (state or {}).get("selected"), (state or {}).get("ref_upload")):
+        if isinstance(p, (str, Path)) and str(p) and Path(str(p)).is_file():
+            return str(p)
+    return ""
+
+
+def on_template_pick(template_id: str):
+    """切换模板：更新说明 + 默认提示词。"""
+    try:
+        from backend import templates as tpls
+        return tpls.default_prompt(template_id), tpls.markdown(template_id)
+    except Exception as exc:
+        return "", f"模板加载失败：{exc}"
+
+
+def on_template_run(template_id: str, img, prompt: str, state: dict):
+    """模板 / 一键同款（P0-3；旧侧栏「模板 · 一键同款」）。
+
+    五个模板 = 参数化工作流：
+      figure    参考图 → 3D 手办（本机 Hunyuan3D）
+      cutout_bg 参考图 → 透明抠图 + 浅色背景（BiRefNet + CPU）
+      sticker   参考图 → 透明底 + 白描边（BiRefNet + PIL）
+      product   描述 → 产品图（本机出图，仅图片）
+      ornament  描述 → 出图 → 3D 摆件（本机出图 + 3D）
+    输出：state + 14 项 UI + 模板状态（16 项）；结果进候选/对话/我的资产。
+    """
+    state = dict(state or {})
+    try:
+        from backend import templates as tpls
+        tpl = tpls.get(template_id)
+    except Exception as exc:
+        yield state, *_update_ui_with_note(state, f"模板失败：{exc}"), f"模板失败：{exc}"
+        return
+    name = tpl["name"]
+    engine = tpl["engine"]
+    text = (prompt or "").strip() or str(tpl.get("prompt") or "")
+    src = _tpl_source_image(img, state)
+
+    def _note(st, msg):
+        return (st, *_update_ui_with_note(st, msg), msg)
+
+    try:
+        if not state.get("path"):
+            state = pm.create_project()
+        proj = Path(state["path"])
+        cdir = proj / "candidates"
+        cdir.mkdir(parents=True, exist_ok=True)
+        ts = int(time.time())
+
+        # ── 快模板：抠图换背景 / 透明贴纸（图像工坊同源）──
+        if engine in ("cutout_bg", "sticker"):
+            if not src:
+                raise ValueError("这个模板需要参考图：上传一张，或先在对话里上传/选中图片")
+            yield _note(state, f"⏳ {name}：处理中…（{tpl.get('eta', '')}）")
+            from backend import image_workshop as iw
+            from backend.asset_ops import register_image
+            cut = cdir / f"tpl_{engine}_{ts}_cut.png"
+            rc = iw.cutout(src, cut)
+            if engine == "cutout_bg":
+                out = cdir / f"tpl_{engine}_{ts}.png"
+                iw.replace_background(cut, out, color=tpl.get("bg_color") or "#f2ede2")
+                prep = display = str(out)
+                download = out
+                msg = f"✓ {name}完成 · {rc.get('elapsed', 0)}s · 已设为当前参考图（可继续生成 3D）"
+            else:
+                out = cdir / f"tpl_sticker_{ts}.png"
+                rs = iw.make_sticker(cut, out, border=int(tpl.get("border") or 14))
+                white = cdir / f"tpl_sticker_{ts}_white.png"
+                iw.white_preview(out, white)
+                prep = display = str(white)
+                download = out
+                msg = (f"✓ {name}完成 · {rs.get('elapsed', 0)}s · 透明底 {rs.get('width')}×{rs.get('height')} · "
+                       f"白描边 {rs.get('border_px')}px")
+            try:
+                preview = _select_prepared_reference(state, prep)
+            except Exception as pe:
+                state.update(selected=str(prep), ref_upload=str(prep), phase="selecting", img_stage="hd")
+                preview = str(prep)
+                msg += f"（自动预处理跳过：{pe}）"
+            try:
+                register_image(str(download), source=f"template:{engine}",
+                               params={"project": state.get("folder", ""), "template": engine, "note": msg})
+            except Exception:
+                pass
+            conv._append_conversation(state, "user", f"（模板：{name}）", "")
+            conv._append_conversation(state, "assistant", "", msg, images=[preview])
+            pm.save_project(state)
+            yield _note(state, msg)
+            return
+
+        # ── 出图类模板：产品图 / 3D 摆件 / 手办化 ──
+        if engine in ("image", "image3d"):
+            if not text:
+                raise ValueError("这个模板需要提示词")
+            # 模板要求从描述起新图：清掉旧选中/参考，避免走成参考图分支
+            state["base_prompt"] = state["user_prompt"] = text
+            state["refinements"] = []
+            state["selected"] = ""
+            state["ref_upload"] = ""
+            state["phase"] = "confirm"
+            conv._append_conversation(state, "user", f"（模板：{name}）{text}")
+            msg0 = f"⏳ {name}：出图中…（{tpl.get('eta', '')}）"
+            yield _note(state, msg0)
+            last = None
+            for row in on_btn_image_only(state, None):
+                last = row
+                yield (row[0], *row[1:], f"⏳ {name}：出图中…（{tpl.get('eta', '')}）")
+            st = last[0] if last else state
+            cands = [c for c in (st.get("candidates") or []) if c and Path(c).is_file()]
+            if not cands:
+                msg = f"✗ {name}没出图：请看对话里的原因（模型/显存/提示词）。"
+                yield _note(st, msg)
+                return
+            if engine == "image":
+                msg = f"✓ {name}完成 · {len(cands)} 张候选已进候选/对话/「我的资产」；点一张可继续生成 3D。"
+                yield _note(st, msg)
+                return
+            # 3D 摆件：出图后自动选第一张 → 3D
+            if not st.get("selected") or not Path(str(st.get("selected"))).is_file():
+                st["selected"] = cands[0]
+                st["selected_idx"] = 0
+            for row in on_btn_model(st, None):
+                last = row
+                yield (row[0], *row[1:], f"⏳ {name}：3D 建模中…（本机 {tpl.get('eta', '')}）")
+            st = last[0] if last else st
+            ok = bool(st.get("glb_path") and Path(str(st["glb_path"])).is_file())
+            msg = (f"✓ {name}完成 · 已出图 {len(cands)} 张并建模；3D 模型/STL 在查看器与「我的资产」。"
+                   if ok else f"✗ {name}：出图完成，但 3D 建模未成功；可点「生成 3D」重试。")
+            yield _note(st, msg)
+            return
+
+        # ── 手办化：参考图 → 3D ──
+        if engine == "figure3d":
+            if not src:
+                raise ValueError("手办化需要参考图：上传一张，或先在对话里上传/选中图片")
+            yield _note(state, f"⏳ {name}：准备参考图并开始 3D 建模…（{tpl.get('eta', '')}）")
+            prep = _select_prepared_reference(state, src)
+            conv._append_conversation(state, "user", f"（模板：{name}）{text}".strip(), "")
+            last = None
+            for row in on_btn_model(state, None):
+                last = row
+                yield (row[0], *row[1:], f"⏳ {name}：3D 建模中…（本机 {tpl.get('eta', '')}）")
+            st = last[0] if last else state
+            ok = bool(st.get("glb_path") and Path(str(st["glb_path"])).is_file())
+            msg = (f"✓ {name}完成 · 参考图已转 3D 手办；GLB/STL 在查看器与「我的资产」。"
+                   if ok else f"✗ {name}：3D 建模未成功；可点「生成 3D」重试或换一张参考图。")
+            yield _note(st, msg)
+            return
+
+        raise ValueError(f"未实现的模板引擎：{engine}")
+    except Exception as exc:
+        msg = f"模板失败：{type(exc).__name__}: {str(exc)[:220]}"
+        yield _note(state, msg)
+
+
 def on_edit_with_prompt(prompt: str, state: dict):
     """上传图片 + 提示词 → 按提示词改图；不自动建模，用户再点「生成 3D」。"""
     if state is None:
@@ -1392,6 +1549,13 @@ def build():
         ws_out = C["ws_out"]
         ws_file = C["ws_file"]
         ws_status = C["ws_status"]
+        # 2026-12-18：模板 / 一键同款（P0-3）
+        tpl_pick = C["tpl_pick"]
+        tpl_desc = C["tpl_desc"]
+        tpl_img = C["tpl_img"]
+        tpl_prompt = C["tpl_prompt"]
+        tpl_run = C["tpl_run"]
+        tpl_status = C["tpl_status"]
         btn_refine = C["btn_refine"]
         btn_gen = C["btn_gen"]
         btn_image_only = C["btn_image_only"]
@@ -1634,6 +1798,15 @@ def build():
             fn=on_image_workshop,
             inputs=[ws_mode, ws_editor, ws_prompt, ws_bg_color, ws_bg_img, state],
             outputs=[state] + ui_outputs + [ws_out, ws_file, ws_status],
+            concurrency_limit=1,
+        ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
+
+        # 2026-12-18：模板 / 一键同款（P0-3；结果进当前作品候选/对话/资产）
+        tpl_pick.change(fn=on_template_pick, inputs=[tpl_pick], outputs=[tpl_prompt, tpl_desc])
+        tpl_run.click(
+            fn=on_template_run,
+            inputs=[tpl_pick, tpl_img, tpl_prompt, state],
+            outputs=[state] + ui_outputs + [tpl_status],
             concurrency_limit=1,
         ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
 

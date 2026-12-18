@@ -302,6 +302,32 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     ws_file = gr.File(label="下载结果（抠图为透明 PNG）", elem_id="ws_file")
                     ws_status = gr.Markdown("", elem_id="ws_status")
 
+                # 2026-12-18：模板 / 一键同款（P0-3）——旧侧栏新折叠，五项模板 = 参数化工作流
+                try:
+                    from backend import templates as _tpl
+                    _tpl_choices = _tpl.choices()
+                    _tpl_prompt0 = _tpl.default_prompt("figure")
+                    _tpl_desc0 = _tpl.markdown("figure")
+                except Exception:
+                    _tpl_choices = [("🧍 手办化", "figure")]
+                    _tpl_prompt0 = ""
+                    _tpl_desc0 = "模板加载失败"
+                with gr.Accordion("模板 · 一键同款", open=False, elem_classes="template-panel",
+                                  elem_id="template_panel"):
+                    gr.Markdown("选模板 → 上传参考图或改提示词 → **一键同款**；结果进当前作品候选/对话/「我的资产」。",
+                                elem_id="tpl_help")
+                    tpl_pick = gr.Dropdown(choices=_tpl_choices, value="figure", label="模板",
+                                           elem_id="tpl_pick")
+                    tpl_desc = gr.Markdown(_tpl_desc0, elem_id="tpl_desc")
+                    tpl_img = gr.Image(
+                        label="参考图（手办化/抠图换背景/表情包；可留空用当前图）",
+                        type="filepath", height=175, sources=["upload", "clipboard"], elem_id="tpl_img")
+                    tpl_prompt = gr.Textbox(
+                        label="提示词 / 同款说明（产品图 / 3D 摆件 / 手办化用，可改）",
+                        value=_tpl_prompt0, lines=2, elem_id="tpl_prompt")
+                    tpl_run = gr.Button("一键同款", variant="primary", elem_id="tpl_run")
+                    tpl_status = gr.Markdown("", elem_id="tpl_status")
+
                 # ★ 2026-11-15：精度档一键选择。
                 #   原来只能靠对话里说"高质量"来改，用户根本不知道有这个开关。
                 #   现在四个档位直接点，写进 state.quality（生图）和

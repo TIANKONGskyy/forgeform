@@ -312,6 +312,48 @@ def inpaint(image_path: str | Path, mask_path: str | Path, prompt: str, out_path
     return res
 
 
+def make_sticker(image: Any, out_path: Any, border: int = 14, color: str = "#ffffff") -> dict:
+    """透明贴纸/表情包：BiRefNet 抠图 + 白色描边 + 透明底 PNG（P0-3 模板用）。
+
+    描边 = alpha 膨胀（MaxFilter），把原图垫在白色描边层之上；裁到 alpha 包围盒（留 2px）。
+    """
+    t0 = time.time()
+    src, out = Path(image), Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    b = max(2, min(64, int(border or 14)))
+    tmp = out.parent / f"_sticker_cut_{int(time.time() * 1000)}.png"
+    try:
+        r = cutout(src, tmp)
+        rgba = Image.open(tmp).convert("RGBA")
+        pad = b + 2
+        canvas = Image.new("RGBA", (rgba.width + 2 * pad, rgba.height + 2 * pad), (0, 0, 0, 0))
+        canvas.paste(rgba, (pad, pad))
+        alpha = canvas.getchannel("A")
+        dil = alpha.filter(ImageFilter.MaxFilter(2 * b + 1))
+        c = str(color or "#ffffff").strip()
+        try:
+            rgb = tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) if c.startswith("#") and len(c) == 7 else (255, 255, 255)
+        except Exception:
+            rgb = (255, 255, 255)
+        edge = Image.new("RGBA", canvas.size, (*rgb, 0))
+        edge.putalpha(dil)
+        im = Image.alpha_composite(edge, canvas)
+        bb = im.getchannel("A").getbbox()
+        if bb:
+            im = im.crop((max(0, bb[0] - 2), max(0, bb[1] - 2),
+                          min(im.width, bb[2] + 2), min(im.height, bb[3] + 2)))
+        im.save(out, "PNG")
+        cov = float((np.asarray(im.getchannel("A")) > 8).mean())
+        return {"path": str(out), "elapsed": round(time.time() - t0, 2), "border_px": b,
+                "width": int(im.width), "height": int(im.height),
+                "alpha_coverage": round(cov, 4), "cutout_elapsed": r.get("elapsed")}
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
 def availability() -> dict:
     """给 UI/诊断用：ComfyUI 是否在线、可用能力与硬件门槛（无 GPU 探测）。"""
     out = {"ok": False, "cutout": False, "inpaint": False, "replace_bg": True,
@@ -336,5 +378,5 @@ def availability() -> dict:
 
 
 __all__ = ["WorkshopError", "prepare_pair", "build_cutout_workflow", "build_zimage_inpaint_workflow",
-           "cutout", "white_preview", "replace_background", "inpaint", "availability",
+           "cutout", "white_preview", "replace_background", "make_sticker", "inpaint", "availability",
            "DEFAULT_ERASE_PROMPT", "DEFAULT_INPAINT_PROMPT"]
