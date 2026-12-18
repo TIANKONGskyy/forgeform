@@ -1272,13 +1272,12 @@ class Studio:
 
     def _download_models(self, model_items):
         if model_items:
-            # 2026-12-18：三个独立主机——HF 直连、ModelScope、Gitee hf-models（Hunyuan）。
-            # 可用多源的仓库走 auto（内部按文件交替 HF / MS / Gitee），其余走 hf。
-            extra_capable = {"black-forest-labs/FLUX.2-klein-base-4B",
-                             "tencent/Hunyuan3D-2mini", "tencent/Hunyuan3D-2.1"}
+            # 2026-12-18（邮箱 #167）：所有仓库统一 auto。之前 SD1.5 不在白名单被钉成
+            # --mirror hf，本机连 huggingface.co 超时 → 全新安装整单失败；auto 会先走
+            # hf-mirror 等可用源，有 ModelScope/Gitee 映射的仓库再按文件分流。
             manifest = []
             for item in model_items:
-                mirror = "auto" if item.repo in extra_capable else "hf"
+                mirror = "auto"
                 manifest.append({'repo': item.repo, 'dest': item.dest, 'mirror': mirror,
                                  'include': list(item.include), 'exclude': list(item.exclude)})
             self.job.update(download_completed=0, download_total=0, download_active=[],
@@ -1296,9 +1295,20 @@ class Studio:
                 # 每个仓库 2 个大文件交替走 HF/MS，两个仓库并发，凑满多主机带宽。
                 workers = min(4, len(manifest))
                 file_workers = 2
-                self.command([sys.executable, '-u', str(self.root / 'tools/fetch_bundle.py'),
-                              '--manifest', str(manifest_path), '--workers', str(workers),
-                              '--file-workers', str(file_workers), '--threads', '8'])
+                try:
+                    self.command([sys.executable, '-u', str(self.root / 'tools/fetch_bundle.py'),
+                                  '--manifest', str(manifest_path), '--workers', str(workers),
+                                  '--file-workers', str(file_workers), '--threads', '8'])
+                except CommandFailed as exc:
+                    lines = [line.strip() for line in exc.output_tail.splitlines() if line.strip()]
+                    hint = next((line for line in reversed(lines)
+                                 if any(key in line for key in ('列文件失败', '所有候选源', '无法列出',
+                                                                'WinError', 'timeout', 'timed out', 'HTTP'))),
+                                lines[-1] if lines else '')
+                    detail = f'模型下载失败：{hint[:240]}' if hint else '模型下载失败，请查看详细记录后重试'
+                    self._task_detail('models', detail)
+                    self.log(detail)
+                    raise RuntimeError(detail) from exc
             finally:
                 if manifest_path is not None:
                     manifest_path.unlink(missing_ok=True)

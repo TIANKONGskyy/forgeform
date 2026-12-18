@@ -2,6 +2,19 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.21.1 — 修邮箱 #167：5.21.0 全新安装失败 + 对话 503（文字先出后报错）
+
+- **全新安装失败（P0）**：`_download_models` 之前只让 FLUX/Hunyuan 走 `auto`，SD1.5 被钉成 `--mirror hf`，
+  本机连 huggingface.co 超时 → 列文件失败 → 整单失败。现在**所有仓库统一 `auto`**（hf-mirror 优先、HF 兜底，
+  FLUX/Hunyuan/SD1.5 走多主机分流）；SD1.5 增加 ModelScope + Gitee hf-models 映射；文件列表遇到
+  429/502/503/10060 等瞬态错误**同源重试一次**再换源。
+- **失败提示**：模型下载失败时把最后一条真实原因（如「所有候选源均无法列出文件」）写进任务详情与异常，
+  不再只显示“退出码 1”。
+- **对话 503（文字已输出后追加报错）**：应用邮箱附带的 `tools/ff_llm.py` 补丁——子进程输出统一
+  `encoding="utf-8", errors="replace"` + `stdout or ""` 兜底；`load()` 失败清端口重试一次；`/health` 带 `last_error`；
+  启动先探活防 Windows 同端口多实例。`tests/test_ff_llm.py` 10 passed。
+- 测试：`test_studio_bundle_integration` 新增「manifest 全 auto」「下载失败带原因」断言。
+
 ## v5.21.0 — 第三个模型镜像：Gitee hf-models（Hunyuan 实测 4.7MB/s）
 
 - 新增 **Gitee hf-models** 第三主机：`tencent/Hunyuan3D-2mini` → `hf-models/Hunyuan3D-2mini`

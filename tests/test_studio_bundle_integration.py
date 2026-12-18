@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 from backend.backends.recommend import Download, Profile
-from backend.studio import Studio
+from backend.studio import CommandFailed, Studio
 
 
 def _studio(tmp_path):
@@ -38,6 +38,7 @@ def test_studio_downloads_models_during_dependency_install_and_commits_on_succes
     monkeypatch.setattr('backend.studio.subprocess.run', lambda *a, **k: SimpleNamespace(stdout=''))
     app.install('laptop')
     assert len(manifests) == 1 and [x['repo'] for x in manifests[0]] == ['org/image', 'org/mesh']
+    assert all(x['mirror'] == 'auto' for x in manifests[0])  # #167: 不再把 SD1.5 等钉死 hf 直连
     bundle = next(i for i, cmd in enumerate(commands) if any(str(x).endswith('fetch_bundle.py') for x in cmd))
     assert any('transformers==5.14.1' in cmd for cmd in commands)
     assert commands[bundle][commands[bundle].index('--threads') + 1] == '8'
@@ -56,6 +57,23 @@ def test_failed_bundle_does_not_commit_config(tmp_path):
         app.install('laptop')
     assert json.loads((tmp_path / 'config.json').read_text(encoding='utf-8')) == {'before': True}
     assert not list((tmp_path / 'temp').glob('ff-download-*.json'))
+
+
+def test_download_failure_reports_last_mirror_error(tmp_path):
+    app = _studio(tmp_path)
+    app.job['install_tasks'] = [{'key': 'models', 'label': '图片与建模模型', 'state': 'waiting'}]
+    item = Download('image', 'sd15', 'stable-diffusion-v1-5/stable-diffusion-v1-5',
+                    str(tmp_path / 'models' / 'image'), ['model_index.json'], [])
+
+    def command(argv):
+        raise CommandFailed(1, '[stable-diffusion-v1-5/stable-diffusion-v1-5] 列文件失败（https://huggingface.co）\n'
+                               '[stable-diffusion-v1-5/stable-diffusion-v1-5] 所有候选源均无法列出文件\n')
+
+    app.command = command
+    with pytest.raises(RuntimeError, match='模型下载失败.*所有候选源均无法列出文件'):
+        app._download_models([item])
+    task = next(t for t in app.job['install_tasks'] if t['key'] == 'models')
+    assert '模型下载失败' in task['detail']
 
 
 def test_environment_chat_and_models_run_concurrently(tmp_path, monkeypatch):

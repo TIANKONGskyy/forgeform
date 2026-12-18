@@ -54,12 +54,14 @@ MS_REPOS = {
     "black-forest-labs/FLUX.2-klein-base-4B": "black-forest-labs/FLUX.2-klein-base-4B",
     "tencent/Hunyuan3D-2mini": "AI-ModelScope/Hunyuan3D-2mini",
     "tencent/Hunyuan3D-2.1": "AI-ModelScope/Hunyuan3D-2.1",
+    "stable-diffusion-v1-5/stable-diffusion-v1-5": "AI-ModelScope/stable-diffusion-v1-5",
 }
 # Gitee hf-models 镜像作为第三主机：Hunyuan3D-2mini 实测 LFS ~5.3MB/s（无 Range，单连接）；
 # FLUX.2 的 Gitee 镜像实测仅 0.01–0.19MB/s，不启用。
 GITEE_REPOS = {
     "tencent/Hunyuan3D-2mini": "hf-models/Hunyuan3D-2mini",
     "tencent/Hunyuan3D-2.1": "hf-models/Hunyuan3D-2.1",
+    "stable-diffusion-v1-5/stable-diffusion-v1-5": "hf-models/stable-diffusion-v1-5",
 }
 
 
@@ -617,13 +619,22 @@ def main() -> int:
     files = None
     revision = ""
     for candidate in list_bases:
-        try:
-            revision = resolve_revision(args.repo, candidate)
-            files = list_files(args.repo, candidate, revision or "main")
-            base = candidate
+        # 2026-12-18（邮箱 #167）：hf-mirror 偶发 429、HF 直连超时；同一源重试一次再换源。
+        for attempt in (1, 2):
+            try:
+                revision = resolve_revision(args.repo, candidate)
+                files = list_files(args.repo, candidate, revision or "main")
+                base = candidate
+                break
+            except Exception as exc:
+                if attempt == 1 and any(code in str(exc) for code in ("429", "502", "503", "10060", "timed out", "Timeout")):
+                    print(f"列文件失败（{candidate}）: {type(exc).__name__}: {exc}；1.5 秒后重试")
+                    time.sleep(1.5)
+                    continue
+                print(f"列文件失败（{candidate}）: {type(exc).__name__}: {exc}")
+                break
+        if files is not None:
             break
-        except Exception as exc:
-            print(f"列文件失败（{candidate}）: {type(exc).__name__}: {exc}")
     if files is None:
         print("所有候选源均无法列出文件")
         return 1

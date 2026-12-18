@@ -99,8 +99,14 @@ def _pick_device() -> str:
     cli = _bin().with_name("llama-cli.exe")
     dev = ""
     try:
+        # ★ 2026-12-11 修（对话 503 的真凶）：PYTHONUTF8=1 时 text=True 按 UTF-8 解码，
+        # 而 llama-cli/netstat 在中文 Windows 上会吐 GBK 字节 → 读线程解码失败。
+        # CPython 3.11 这时**不抛异常**，而是让 subprocess.run(...).stdout 变成 None，
+        # 于是 None.splitlines() → /load 返回 500 → 铸想 503（回显"[描述生成失败]"）。
+        # 一律 encoding="utf-8", errors="replace"，并对 None 兜底。
         out = subprocess.run([str(cli), "--list-devices"], stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, timeout=60).stdout
+                             stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace", timeout=60).stdout or ""
         want = ("nvidia", "geforce", "rtx", "radeon", "arc")
         best = None
         for line in out.splitlines():
@@ -165,8 +171,11 @@ def _kill_stale(port: int) -> None:
     """
     import subprocess
     try:
+        # 同 _pick_device：别让解码失败把 stdout 变成 None（否则 out.splitlines() 炸，
+        # /load 500、/unload 直接断连，表现就是对话 503）
         out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True,
-                             text=True, timeout=25).stdout
+                             text=True, encoding="utf-8", errors="replace",
+                             timeout=25).stdout or ""
     except Exception:                                  # noqa: BLE001
         return
     for line in out.splitlines():
@@ -185,45 +194,61 @@ def load(model_id: str = "", ctx: int = 4096) -> dict:
             if not model_id or model_id == _state["model"]:
                 return {"ok": True, "model": _state["model"], "already": True}
             unload()
-        _kill_stale(_llama_port)
-        path = _model_path(model_id)
-        alias = path.stem
-        args = [_bin(), "-m", str(path), "--port", str(_llama_port),
-                "--alias", alias, "-c", str(ctx), "--jinja", "--no-webui",
-                # CPU 版实测（i7-11800H 8C16T）：6→20.6 / 8→21.2 / 12→22.3 / 16→19.8 tok/s
-                # 超过物理核数反而掉速，所以封顶 12；GPU 版这个值基本无所谓。
-                "--threads", str(int(os.environ.get("FF_LLM_THREADS", "0"))
-                                 or min(12, max(4, (os.cpu_count() or 8) - 2)))]
-        ngl = _gpu_ngl()
-        if ngl:
-            args += ["-ngl", str(ngl)]
-            dev = _pick_device()
-            if dev:
-                args += ["--device", dev]
-        log_dir = ROOT / "logs"
-        log_dir.mkdir(exist_ok=True)
-        log = open(log_dir / "xingshu-server.log", "ab")
-        proc = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        # 等它 ready（模型加载 CPU 约 2-6 秒，GPU 更快）
-        deadline = time.time() + 120
-        while time.time() < deadline:
-            if proc.poll() is not None:
-                raise RuntimeError(f"llama-server 退出（code {proc.returncode}），见 logs/xingshu-server.log")
-            if _alive():
-                _state.update(proc=proc, model=alias, started_at=time.time(),
-                              last_used=time.time(),
-                              requests=0, stream_requests=0,
-                              completion_tokens=0, prompt_tokens=0, last_ttft_ms=0)
-                try:
-                    from backend.xingshu import vram
-                    vram.lease("chat", path.stat().st_size / 1024 ** 3 + 0.6, alias)
-                except Exception:
-                    pass
-                return {"ok": True, "model": alias, "port": _llama_port}
-            time.sleep(0.3)
-        proc.terminate()
-        raise RuntimeError("llama-server 120 秒内没 ready")
+        try:
+            return _spawn_engine(model_id, ctx)
+        except Exception as exc:                       # noqa: BLE001
+            # 2026-12-11：一次偶发失败（端口残留 / 内核秒退）不该让整场对话一直 503。
+            # 清一次端口再试一遍，并把原因记下来给 /health 看。
+            print(f"[星枢] 内核启动失败: {exc!r} —— 清理后重试一次", flush=True)
+            _state["last_error"] = str(exc)
+            _state.update(proc=None, model="", started_at=0.0)
+            _kill_stale(_llama_port)
+            time.sleep(0.5)
+            return _spawn_engine(model_id, ctx)
+
+
+def _spawn_engine(model_id: str, ctx: int = 4096) -> dict:
+    """真正起 llama-server 并等它 ready（load() 里可重试的那一段）。"""
+    _kill_stale(_llama_port)
+    path = _model_path(model_id)
+    alias = path.stem
+    args = [_bin(), "-m", str(path), "--port", str(_llama_port),
+            "--alias", alias, "-c", str(ctx), "--jinja", "--no-webui",
+            # CPU 版实测（i7-11800H 8C16T）：6→20.6 / 8→21.2 / 12→22.3 / 16→19.8 tok/s
+            # 超过物理核数反而掉速，所以封顶 12；GPU 版这个值基本无所谓。
+            "--threads", str(int(os.environ.get("FF_LLM_THREADS", "0"))
+                             or min(12, max(4, (os.cpu_count() or 8) - 2)))]
+    ngl = _gpu_ngl()
+    if ngl:
+        args += ["-ngl", str(ngl)]
+        dev = _pick_device()
+        if dev:
+            args += ["--device", dev]
+    log_dir = ROOT / "logs"
+    log_dir.mkdir(exist_ok=True)
+    log = open(log_dir / "xingshu-server.log", "ab")
+    proc = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    # 等它 ready（模型加载 CPU 约 2-6 秒，GPU 更快）
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"llama-server 退出（code {proc.returncode}），见 logs/xingshu-server.log")
+        if _alive():
+            _state.update(proc=proc, model=alias, started_at=time.time(),
+                          last_used=time.time(),
+                          requests=0, stream_requests=0,
+                          completion_tokens=0, prompt_tokens=0, last_ttft_ms=0,
+                          last_error="")
+            try:
+                from backend.xingshu import vram
+                vram.lease("chat", path.stat().st_size / 1024 ** 3 + 0.6, alias)
+            except Exception:
+                pass
+            return {"ok": True, "model": alias, "port": _llama_port}
+        time.sleep(0.3)
+    proc.terminate()
+    raise RuntimeError("llama-server 120 秒内没 ready")
 
 
 def unload() -> dict:
@@ -303,7 +328,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/health":
             return self._json({"status": "ok", "loaded": bool(_state["proc"]),
-                               "model": _state["model"], "engine": "llama.cpp"})
+                               "model": _state["model"], "engine": "llama.cpp",
+                               "last_error": _state.get("last_error", "")})
         if path == "/v1/models":
             return self._json({"object": "list", "data": [
                 {"id": m["id"], "object": "model", "owned_by": "zykt",
@@ -417,6 +443,15 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(data)
 
 
+def _already_running(port: int) -> bool:
+    """这个端口上已经有健康的星枢在跑吗？（用来挡掉重复实例）"""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
 def main(argv=None) -> int:
     global _llama_port, _idle_sec
     ap = argparse.ArgumentParser(description="铸想本地对话推理服务（llama.cpp 内核）")
@@ -426,6 +461,13 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     _llama_port = args.llama_port
     _idle_sec = args.idle
+    # ★ 2026-12-11：ThreadingHTTPServer 默认 allow_reuse_address，Windows 上允许
+    # **同一端口重复 bind**。铸想每次发现"模型没加载"都会再拉一个 ff_llm，于是
+    # 8090 上同时挂过 3 个实例：它们各自持有 _state、互相 _kill_stale 对方的
+    # llama-server → 请求时好时坏、频繁 503。这里先探活，已有实例就直接退出。
+    if _already_running(args.port):
+        print(f"[星枢] :{args.port} 已有实例在跑，本进程退出（不重复占端口）", flush=True)
+        return 0
     threading.Thread(target=_idle_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"[星枢] http://127.0.0.1:{args.port}  engine=llama.cpp  "
