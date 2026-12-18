@@ -2,6 +2,22 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.21.3 — 邮箱 #174/#175：下载源记忆与 ModelScope 文件清单；提示词/星枢两处修复
+
+- **#174 下载慢/卡住（SSD-1B 18 文件 24min）**：应用笔记本补丁——`_stream_download` 错误分类
+  （400/401/403/404/405/410/451 立即换源；URLError/408/425/429/5xx 最多 3 次，429 尊重 Retry-After）；
+  `fetch_one` 跨文件记住源成功/失败（死源降级/拉黑）；`rank_file_sources` 返回测速；探活失败不再直接退出；
+  SSD-1B 加 ModelScope 映射；ModelScope/Gitee 小文件流式不再用 HEAD etag 做 If-Match。
+- **本轮补充（服务端实测发现）**：HF API 429/超时时仍会卡在“所有候选源均无法列出文件”；新增
+  `list_files_modelscope()` 直接走 ModelScope files API 递归取证文件清单（SSD-1B 18 文件/4.16GB），
+  HF 列文件全失败时自动切 MS 清单（MS 源优先，跨源按大小校验）。本机在 hf-mirror 429 + HF 超时下
+  SSD-1B `vae/config.json`、`tokenizer_2/merges.txt` 下载成功（100s，含失败重试）。
+- **#175 提示词/星枢 502**：应用笔记本补丁——`tools/ff_llm.py` 请求进行中登记 `busy`，空闲循环不再把
+  正在生成的 llama-server 杀掉；`backend/describer.py` 兜底词表补 动漫人物/动漫角色/卡通人物/卡通角色/人物/角色 与
+  卡通/动漫/机械风 风格词（修「机械风格的动漫人物」→ mechanical part）。
+- 测试：下载/安装/提示词相关 **78 passed**；新增 `test_fetch_model_resilience.py` 8 条、
+  `test_ff_llm_idle.py`、`test_fallback_prompt_humanoid.py`；全量见下。
+
 ## v5.21.2 — 安装器不再卡在 PyTorch/pip/LLM：按实测吞吐选源（不是重试）
 
 - **PyTorch 轮子（最大瓶颈）**：`fetch_torch_wheels` 之前只接受阿里云源；`rank_sources` 实测官方

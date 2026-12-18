@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -55,6 +56,9 @@ MS_REPOS = {
     "tencent/Hunyuan3D-2mini": "AI-ModelScope/Hunyuan3D-2mini",
     "tencent/Hunyuan3D-2.1": "AI-ModelScope/Hunyuan3D-2.1",
     "stable-diffusion-v1-5/stable-diffusion-v1-5": "AI-ModelScope/stable-diffusion-v1-5",
+    # 2026-12-18：SSD-1B 不在映射里 → 只能走 hf-mirror（实测 1.8–2 MB/s）
+    # 或 huggingface.co（超时）。ModelScope 同名仓库实测 7.5–15.8 MB/s 且支持 Range。
+    "segmind/SSD-1B": "AI-ModelScope/SSD-1B",
 }
 # Gitee hf-models 镜像作为第三主机：Hunyuan3D-2mini 实测 LFS ~5.3MB/s（无 Range，单连接）；
 # FLUX.2 的 Gitee 镜像实测仅 0.01–0.19MB/s，不启用。
@@ -124,6 +128,41 @@ def list_files(repo: str, base: str, revision: str = "main") -> list[tuple[str, 
     raise RuntimeError(f"列文件失败: {last}")
 
 
+def list_files_modelscope(repo: str) -> list[tuple[str, int]]:
+    """用 ModelScope 的 files API 列出文件（HF API 429/超时时的兜底）。
+
+    2026-12-18（邮箱 #174 续）：SSD-1B 的 hf-mirror API 偶发 429、HF 直连超时；
+    即使文件能走 ModelScope 下载，列文件仍卡在 HF API → 整单失败。这里直接走
+    `https://modelscope.cn/api/v1/models/<repo>/repo/files?Revision=master&Root=`
+    递归列目录；返回 [(path, size)]，与 HF list_files 同形状。
+    """
+    ms_repo = MS_REPOS[repo]
+    api = ("https://modelscope.cn/api/v1/models/" + ms_repo + "/repo/files"
+           "?Revision=master&Root=")
+    out: list[tuple[str, int]] = []
+    seen_dirs: set[str] = set()
+
+    def walk(root: str, depth: int = 0) -> None:
+        if root in seen_dirs or depth > 6:
+            return
+        seen_dirs.add(root)
+        data = json.loads(_get(api + urllib.parse.quote(root), timeout=15))
+        files = ((data or {}).get("Data") or {}).get("Files") or []
+        for item in files:
+            path = str(item.get("Path") or "")
+            if not path:
+                continue
+            if item.get("Type") == "tree":
+                walk(path, depth + 1)
+            else:
+                out.append((path, int(item.get("Size") or 0)))
+
+    walk("")
+    if not out:
+        raise RuntimeError("ModelScope 列文件为空")
+    return sorted(out)
+
+
 def resolve_revision(repo: str, base: str) -> str:
     """Return a verified commit id, or empty when the mirror cannot supply one."""
     try:
@@ -162,11 +201,17 @@ def probe_mirrors(repo: str, timeout: int = 8) -> tuple[str, float]:
     return "", 999.0
 
 
-def rank_file_sources(repo: str, revision: str, files: list[tuple[str, int]], bases: list[str]) -> list[str]:
-    """Compare bounded real-file ranges concurrently; retain unmeasured fallbacks."""
+def rank_file_sources(repo: str, revision: str, files: list[tuple[str, int]], bases: list[str],
+                      with_rates: bool = False):
+    """Compare bounded real-file ranges concurrently; retain unmeasured fallbacks.
+
+    with_rates=True 时额外返回 {base: 采样字节/秒 或 None}，让调用方能把"测不到"的源
+    排到最后（2026-12-18：实测 hf-api.gitee.com 502、huggingface.co 超时，
+    以前按文件轮转时会把它们排在第一位，每个文件先白等 10 次重试）。
+    """
     sample = max(files, key=lambda item: item[1], default=None)
     if not revision or len(bases) < 2 or not sample or sample[1] < 1024 * 1024:
-        return bases
+        return (bases, {b: None for b in bases}) if with_rates else bases
     path, total = sample
     size = 256 * 1024
 
@@ -195,6 +240,8 @@ def rank_file_sources(repo: str, revision: str, files: list[tuple[str, int]], ba
     for i in ranked:
         if rates[i] is not None:
             print(f"  下载源 {bases[i]}：抽样 {rates[i] / 1024**2:.2f} MiB/s", flush=True)
+    if with_rates:
+        return [bases[i] for i in ranked], {bases[i]: rates[i] for i in range(len(bases))}
     return [bases[i] for i in ranked]
 
 
@@ -263,6 +310,40 @@ def _fetch_range(url: str, start: int, end: int, part: Path, stop: threading.Eve
                 remaining -= len(chunk)
             if remaining:
                 raise RuntimeError('分片传输提前结束')
+
+
+_PERMANENT_HTTP = {400, 401, 403, 404, 405, 410, 451}
+_RETRY_CAPPED_HTTP = {408, 425, 429, 500, 502, 503, 504}
+
+
+def _http_code(exc: BaseException) -> int:
+    code = getattr(exc, "code", None)
+    return code if isinstance(code, int) else 0
+
+
+def _retry_cap(exc: BaseException) -> int:
+    """连接级失败 / 网关错误最多试 3 次；中途断流仍按 retries 重试。
+
+    2026-12-18（笔记本实测）：huggingface.co 直连 21 秒超时、hf-api.gitee.com 秒 502，
+    这两种源以前每个文件都要重试 10 次（URLError 最多 3 分钟/文件）才肯换源。
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        return 3 if exc.code in _RETRY_CAPPED_HTTP else 10 ** 6
+    if isinstance(exc, urllib.error.URLError):
+        return 3
+    return 10 ** 6
+
+
+def _retry_delay(exc: BaseException, attempt: int) -> float:
+    """429 尊重 Retry-After；其它错误固定 2 秒，给镜像/CDN 喘口气。"""
+    if _http_code(exc) == 429:
+        headers = getattr(exc, "headers", None)
+        raw = headers.get("Retry-After") if headers is not None else None
+        try:
+            return max(1.0, min(30.0, float(raw)))
+        except (TypeError, ValueError):
+            return 3.0
+    return 2.0
 
 
 def _stream_download(url: str, dest: Path, size: int, retries: int = 10,
@@ -388,12 +469,22 @@ def _stream_download(url: str, dest: Path, size: int, retries: int = 10,
                                   f"{speed:.2f} MB/s  ({dest.name})", flush=True)
                             progress_last = now
         except Exception as exc:
+            # 2026-12-18：HTTP 错误分类，别再对 404/451/502 一律重试 10 次。
+            code = _http_code(exc)
+            name = f"{type(exc).__name__}{f' HTTP {code}' if code else ''}"
+            if code in _PERMANENT_HTTP:
+                print(f"    ✗ {name}（不可重试，换源）: {dest.name}", flush=True)
+                return False
+            limit = min(retries, _retry_cap(exc))
+            if attempt + 1 >= limit:
+                print(f"    ✗ {name}（{attempt + 1} 次后放弃，换源）: {dest.name}", flush=True)
+                return False
             if resp_holder["closed"]:
                 print(f"    重连（第 {attempt + 1}/{retries} 次），从 "
                       f"{part.stat().st_size / 1024 / 1024:.1f} MB 续传…", flush=True)
             else:
-                print(f"    中断: {type(exc).__name__}（第 {attempt + 1} 次），续传…", flush=True)
-            time.sleep(2)
+                print(f"    中断: {name}（第 {attempt + 1}/{retries} 次），续传…", flush=True)
+            time.sleep(_retry_delay(exc, attempt))
             continue
         finally:
             stop_wd.set()
@@ -479,7 +570,12 @@ def download_file(url: str, dest: Path, size: int, threads: int = 8,
     # 2026-11-13：单线程走流式（不用 Range）。大文件优先用这个，
     # 因为 hf-mirror 的 Range 在 4 GB 以上不稳（实测分片涨到 170%）。
     if threads <= 1 or size < 16 << 20:
-        result = _stream_download(url, dest, size, part=part_dir / "stream", etag=etag)
+        # ★ 2026-12-18：流式那条路也要用 range_etag！ModelScope 的 HEAD 给
+        #   X-Linked-Etag，但 GET 响应不带 ETag、带 If-Match 也不回显 → 原来
+        #   `etag and r.headers.get("ETag") != etag` 每次必抛 RuntimeError，
+        #   小文件（config.json / tokenizer）重试 10 次全部失败才换源。
+        #   实测 SSD-1B 的 vae/config.json 就是这样 10 连败。
+        result = _stream_download(url, dest, size, part=part_dir / "stream", etag=range_etag)
         if result:
             try:
                 part_dir.rmdir()
@@ -607,11 +703,15 @@ def main() -> int:
         print("挑镜像:")
         base, _t = probe_mirrors(args.repo)
         if not base:
-            print("所有镜像都不可用")
-            return 1
+            # 2026-12-18：单次探活失败（如 hf-mirror 临时 429）不该直接判死刑 ——
+            # 下面还会逐个源尝试列文件（带重试）。
+            print("镜像探活都失败，继续逐个尝试列文件（可能只是临时 429/超时）")
     else:
         base = MIRRORS[args.mirror]
-    bases = list(dict.fromkeys([base, *MIRRORS.values()])) if args.mirror == "auto" else [base]
+    if args.mirror == "auto":
+        bases = list(dict.fromkeys(b for b in [base, *MIRRORS.values()] if b))
+    else:
+        bases = [base]
     ms_base = ("ms:" + MS_REPOS[args.repo]) if (args.mirror == "auto" and args.repo in MS_REPOS) else ""
     if ms_base:
         bases.append(ms_base)
@@ -623,30 +723,50 @@ def main() -> int:
     files = None
     revision = ""
     for candidate in list_bases:
-        # 2026-12-18（邮箱 #167）：hf-mirror 偶发 429、HF 直连超时；同一源重试一次再换源。
-        for attempt in (1, 2):
+        # 2026-12-18（邮箱 #167）：hf-mirror 偶发 429、HF 直连超时；同一源重试后再换源。
+        # 2026-12-18 再改：429/5xx 最多 3 次并按 Retry-After 等；连接级 URLError 只试 2 次。
+        for attempt in (1, 2, 3):
             try:
                 revision = resolve_revision(args.repo, candidate)
                 files = list_files(args.repo, candidate, revision or "main")
                 base = candidate
                 break
             except Exception as exc:
-                if attempt == 1 and any(code in str(exc) for code in ("429", "502", "503", "10060", "timed out", "Timeout")):
-                    print(f"列文件失败（{candidate}）: {type(exc).__name__}: {exc}；1.5 秒后重试")
-                    time.sleep(1.5)
+                code = _http_code(exc)
+                retry = (code in _RETRY_CAPPED_HTTP and attempt < 3) or (
+                    isinstance(exc, urllib.error.URLError) and attempt < 2)
+                if retry:
+                    wait = _retry_delay(exc, attempt)
+                    print(f"列文件失败（{candidate}）: {type(exc).__name__}: {exc}；{wait:.0f} 秒后重试")
+                    time.sleep(wait)
                     continue
                 print(f"列文件失败（{candidate}）: {type(exc).__name__}: {exc}")
                 break
         if files is not None:
             break
+    if files is None and ms_base:
+        # 2026-12-18（邮箱 #174 续）：HF API 429/超时时，用 ModelScope 文件清单兜底，
+        # 否则即使映射了 ModelScope 下载，也会卡死在「所有候选源均无法列出文件」。
+        try:
+            files = list_files_modelscope(args.repo)
+            revision = ""
+            base = ms_base
+            bases = [ms_base] + [candidate for candidate in bases if candidate != ms_base]
+            print(f"HF 列文件失败，改用 ModelScope 文件清单（{len(files)} 个文件）")
+        except Exception as exc:
+            print(f"ModelScope 列文件也失败: {type(exc).__name__}: {exc}")
     if files is None:
         print("所有候选源均无法列出文件")
         return 1
     bases = [base] + [candidate for candidate in bases if candidate != base]
     if not revision:
-        # Cannot prove that another mirror has the same object revision.
-        bases = [base]
-        print("无法确定仓库提交版本，本次不跨镜像切换；文件一致性需要另行验证。")
+        if base.startswith("ms:"):
+            # ModelScope 清单没有 HF commit；跨源下载靠文件大小校验，失败自动换源。
+            print("使用 ModelScope 文件清单（无 HF commit）；跨源下载按文件大小校验。")
+        else:
+            # Cannot prove that another mirror has the same object revision.
+            bases = [base]
+            print("无法确定仓库提交版本，本次不跨镜像切换；文件一致性需要另行验证。")
     else:
         print(f"仓库版本: {revision}")
     print(f"使用: {base}\n")
@@ -666,8 +786,9 @@ def main() -> int:
     if not picked:
         print("未找到匹配的模型文件，请检查仓库与过滤条件。")
         return 1
+    measured_rates = None
     if args.mirror == 'auto' and not args.dry_run:
-        bases = rank_file_sources(args.repo, revision, picked, bases)
+        bases, measured_rates = rank_file_sources(args.repo, revision, picked, bases, with_rates=True)
     total = sum(s for _, s in picked)
     print(f"待下载 {len(picked)} 个文件，合计 {total/1024**3:.2f} GB\n")
 
@@ -696,6 +817,12 @@ def main() -> int:
 
     t0 = time.time()
     status_lock = threading.Lock()
+    # 2026-12-18：本轮各源的失败/成功次数（跨文件共享）。一个源在 2 个文件上
+    # 失败过且从没成功过 → 后面所有文件都不再先试它；成功过的源只挪到最后。
+    # 否则像 hf 直连（超时）会被轮转到每个文件头上，每个文件都白等 3 次重试。
+    source_ok: dict[str, int] = {}
+    source_failures: dict[str, int] = {}
+    source_lock = threading.Lock()
     progress = {"completed": 0, "total": len(picked), "active": [], "failed": 0}
 
     def report():
@@ -709,20 +836,44 @@ def main() -> int:
         success = False
         try:
             print(f"[{index}/{len(picked)}] {path}  ({size/1024**2:.1f} MB)", flush=True)
-            candidates = prioritize_partial_sources(bases, args.repo, revision, path, dest / path, size, args.threads)
-            if args.mirror == "auto" and len(candidates) > 1:
+            with source_lock:
+                dead = {c for c, n in source_failures.items()
+                        if n >= 2 and not source_ok.get(c)}
+            usable = [c for c in bases if c not in dead] or bases
+            candidates = prioritize_partial_sources(usable, args.repo, revision, path,
+                                                    dest / path, size, args.threads)
+            if args.mirror == "auto" and len(candidates) > 1 and revision:
                 # 大文件分散到不同主机（HF / ModelScope），避免单站被限速。
                 k = (index - 1) % len(candidates)
                 candidates = candidates[k:] + candidates[:k]
+
+                # 2026-12-18：轮转后把"抽样测不到"或"本轮失败过"的源挪到最后，
+                # 不让它们占据每个文件的第一个位置（hf 直连 21s 超时、gitee api 502
+                # 之前就是被轮转到第一个位置才反复白等）。
+                # 稳定排序：先按"是否有测速/已知可用"，再按本轮失败次数。
+                def _source_key(c: str):
+                    known = c.startswith("gt:") or (
+                        measured_rates is not None and measured_rates.get(c) is not None)
+                    with source_lock:
+                        fails = source_failures.get(c, 0)
+                    return (0 if known else 1, fails)
+
+                candidates = sorted(candidates, key=_source_key)
             for candidate in candidates:
                 url = _source_url(candidate, args.repo, revision or "main", path)
                 per_threads = min(args.threads, 4) if candidate.startswith(("ms:", "gt:")) else args.threads
                 try:
-                    if download_file(url, dest / path, size, threads=per_threads):
-                        success = True
-                        break
+                    ok = bool(download_file(url, dest / path, size, threads=per_threads))
                 except Exception as exc:
                     print(f"    ✗ {path}: {type(exc).__name__}: {exc}", flush=True)
+                    ok = False
+                if ok:
+                    with source_lock:
+                        source_ok[candidate] = source_ok.get(candidate, 0) + 1
+                    success = True
+                    break
+                with source_lock:
+                    source_failures[candidate] = source_failures.get(candidate, 0) + 1
                 if candidate != candidates[-1]:
                     print(f"    {path}：当前源失败，尝试下一来源。", flush=True)
             return success

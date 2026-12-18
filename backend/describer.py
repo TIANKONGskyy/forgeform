@@ -1456,6 +1456,9 @@ _ATTR_LEXICON = [
     # 材质（打印出来的观感）
     ("木质", "wooden"), ("金属", "metallic"), ("陶瓷", "ceramic"),
     ("玻璃", "glass"), ("皮革", "leather"),
+    # 风格（2026-12-18：兜底模板把「机械风格的动漫人物」翻成了 mechanical part，
+    #   因为“卡通/动漫/机械风格”这些风格词根本没进词表）
+    ("卡通", "cartoon style"), ("动漫", "anime style"), ("机械风", "mecha style"),
 ]
 
 
@@ -1584,6 +1587,15 @@ _OBJECT_EN = {
     "蜗牛": "snail", "霸王龙": "T-rex", "恐龙": "dinosaur",
     "独角兽": "unicorn", "龙": "dragon",
     # ── 人物 / 角色 ──
+    # 2026-12-18：原来没有「动漫人物/卡通人物」这类词 → “机械风格的动漫人物”
+    # 只能命中“机械”→ mechanical part（机械零件），人物主体整个丢了。
+    # 注意：最长匹配优先，所以「动漫人物」会赢过「机械」。
+    "动漫人物": "anime character",
+    "动漫角色": "anime character",
+    "卡通人物": "cartoon character",
+    "卡通角色": "cartoon character",
+    "人物": "character",
+    "角色": "character",
     "女孩": "girl", "男孩": "boy", "女人": "woman", "男人": "man",
     "公主": "princess", "骑士": "knight", "战士": "warrior", "忍者": "ninja",
     "机器人": "robot", "机甲人": "mecha robot", "骷髅": "skull figure",

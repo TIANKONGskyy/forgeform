@@ -55,6 +55,9 @@ _state = {
     "completion_tokens": 0,
     "prompt_tokens": 0,
     "last_ttft_ms": 0,
+    # 2026-12-18：进行中的请求数。>0 时空闲循环不许卸载模型，否则会把正在
+    # 生成的 llama-server 杀掉（实测 15 秒空闲卸载与对话请求撞车 → 502）。
+    "busy": 0,
 }
 _lock = threading.RLock()
 _idle_sec = 15.0
@@ -276,15 +279,31 @@ def unload() -> dict:
         return {"ok": True, "unloaded": True}
 
 
+def _idle_tick(now: float | None = None) -> bool:
+    """空闲清理一次（供 _idle_loop 与测试调用）。
+
+    ★ 2026-12-18 修（对话/扩写偶发 502）：原来只看 last_used，而流式请求的
+    last_used 要等**请求结束**才更新 → 15 秒空闲一满，循环会在请求进行中
+    调 unload() 杀掉 llama-server → 正在生成的请求直接断，下一次调用 502。
+    现在只要 busy>0 就不卸载。
+    """
+    now = time.time() if now is None else now
+    with _lock:
+        proc = _state.get("proc")
+        if not proc or _idle_sec <= 0:
+            return False
+        if _state.get("busy", 0):
+            return False
+        if now - _state.get("last_used", 0) > _idle_sec:
+            unload()
+            return True
+    return False
+
+
 def _idle_loop():
     while True:
         time.sleep(5)
-        with _lock:
-            proc = _state.get("proc")
-            if not proc or _idle_sec <= 0:
-                continue
-            if time.time() - _state.get("last_used", 0) > _idle_sec:
-                unload()
+        _idle_tick()
 
 
 def _upstream(payload: dict, timeout: int = 300):
@@ -373,6 +392,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "error": str(exc)}, 500)
         if path not in ("/v1/chat/completions", "/v1/completions"):
             return self._json({"error": "not found"}, 404)
+        # 2026-12-18：请求进行中登记 busy，空闲卸载循环就不会把正在用的 llama-server 杀掉
+        with _lock:
+            _state["busy"] = _state.get("busy", 0) + 1
+            _state["last_used"] = time.time()
+        try:
+            return self._serve_chat(payload)
+        finally:
+            with _lock:
+                _state["busy"] = max(0, _state.get("busy", 0) - 1)
+                _state["last_used"] = time.time()
+
+    def _serve_chat(self, payload):
+        """一次对话请求（调用方已登记 busy）。"""
         try:
             load(payload.get("model", ""))
         except Exception as exc:                        # noqa: BLE001
