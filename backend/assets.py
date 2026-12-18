@@ -43,6 +43,7 @@ KINDS = {
     "painted": ("贴图", "🎨"),
     "rigged": ("骨骼", "🦴"),
     "motion": ("动画", "🏃"),
+    "parts": ("拆件", "🧩"),
 }
 
 MAX_BYTES = int(os.environ.get("FORGEFORM_ASSET_MAX_BYTES", str(8 * 1024 ** 3)))

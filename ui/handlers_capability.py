@@ -11,11 +11,13 @@ from pathlib import Path
 from backend import assets as asset_store, project_manager as pm
 from .pure import ring_html
 
-_CAP_LABEL = {"rig": "骨骼绑定", "paint": "贴图", "refine": "精修", "motion": "动画"}
+_CAP_LABEL = {"rig": "骨骼绑定", "paint": "贴图", "refine": "精修", "motion": "动画",
+              "split": "拆件", "print_check": "打印检查"}
 
 
 _CAP_ETA = {"rig": "约 40 秒～1 分钟", "paint": "约 8～20 分钟",
-            "refine": "约 1 分钟", "motion": "约 15 秒"}
+            "refine": "约 1 分钟", "motion": "约 15 秒",
+            "split": "约 5～15 秒（纯 CPU）", "print_check": "约 1～3 秒（纯 CPU）"}
 
 
 def _cap_reply_impl(state: dict, text: str, D, *, ring: str = "") -> tuple:
@@ -40,6 +42,81 @@ def run(cap: dict, state: dict, D):
     yield _cap_reply_impl(state, f"🔧 开始{label}（{cap.get('note') or ''}）—— 预计{_CAP_ETA.get(action, '一会儿')}，"
                             f"跑完我把产物放进「我的资产」并在这里给你路径。",
                      D, ring=ring_html("model"))
+
+    # ── 拆件 / 打印检查（2026-12-18，P0-2 接入「一键处理当前模型」与对话）──
+    if action in ("split", "print_check"):
+        t0 = time.time()
+        from backend import part_split as _ps
+        try:
+            proj = Path(state["path"]) if state.get("path") else None
+            out_root = (proj / "parts") if proj else None
+            if action == "split":
+                rep = _ps.split_mesh(
+                    src, out_root=out_root, parts=int(params.get("parts", 2)),
+                    axis=str(params.get("axis", "z")), pins=bool(params.get("pins", True)),
+                    clearance=float(params.get("clearance", 0.4)),
+                    title=(proj.name if proj else Path(src).stem))
+                zip_ = rep["files"]["zip"]
+                entry = {}
+                try:
+                    entry = asset_store.register(
+                        zip_, "parts",
+                        title=f"{Path(src).stem}-拆件{len(rep['parts'])}件",
+                        params=params, source="对话 · 拆件",
+                        metrics={"parts": len(rep["parts"]), "printable": bool(rep["printable"]),
+                                 "pins": sum(int(c.get("pins", 0)) for c in rep["connectors"])})
+                except Exception:
+                    pass
+                ok = sum(1 for c in rep["checks"] if c["ok"])
+                lines = [
+                    f"✅ 拆件完成（{rep['elapsed_s']}s）",
+                    f"· {len(rep['parts'])} 件 · 切面 {rep['cut_positions_mm']} mm · 方向 {str(rep['axis']).upper()}",
+                    "· 连接件：" + "；".join(
+                        f"{c['between']} {c.get('pins', 0)} 销" + ("（防转）" if c.get("anti_rotation") else "（单销）")
+                        for c in rep["connectors"]),
+                    f"· 检查 {ok}/{len(rep['checks'])} 通过 · 可打印闸门：{'PASS' if rep['printable'] else '有警告/未通过'}",
+                ]
+                for c in rep["checks"]:
+                    if not c["ok"]:
+                        lines.append(f"  ⚠ {c['name']}：{c['detail']}")
+                lines += [
+                    f"· 逐件 STL：`{rep['files']['dir']}`",
+                    f"· 3MF：`{rep['files']['assembly_3mf']}`",
+                    f"· ZIP：`{zip_}`",
+                    (f"· 资产编号：`{entry.get('id')}`（已放进「我的资产」）" if entry.get("id") else ""),
+                ]
+                yield _cap_reply_impl(state, "\n".join(x for x in lines if x), D,
+                                      ring=ring_html("model", time.time() - t0, done=True))
+                return
+            # 打印检查
+            m = _ps.load_mesh(src)
+            chk = _ps.print_check(m, min_wall=float(params.get("min_wall", 1.0)),
+                                  printer_limit=float(params.get("printer_limit", 220.0)))
+            out_dir = (proj / "parts") if proj else (Path(__file__).resolve().parent.parent / "outputs" / "split")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            jp = out_dir / f"print_check_{time.strftime('%Y%m%d-%H%M%S')}.json"
+            import json as _json
+            jp.write_text(_json.dumps(chk, ensure_ascii=False, indent=2), encoding="utf-8")
+            st = chk["stats"]
+            th = chk["thickness"]
+            lines = [
+                f"✅ 打印检查完成（{time.time() - t0:.1f}s）",
+                f"· {st['faces']:,} 面 · 水密 {'✓' if st['watertight'] else '✗'} · 连通体 {st['components']} · 尺寸 {st['extents_mm']} mm",
+                (f"· 壁厚抽样 min {th.get('min_mm')} / 中位 {th.get('median_mm')} mm（阈值 {th.get('min_wall_mm')}）"
+                 if th.get("min_mm") is not None else "· 壁厚抽样：未命中（非阻塞）"),
+                f"· 结论：{'PASS 可打印' if chk['ok'] else '有阻塞项'}" + (f"，{len(chk['issues'])} 条提示" if chk["issues"] else ""),
+            ]
+            for it in chk["issues"]:
+                lines.append(f"  ⚠ {it}")
+            lines += [f"· 报告：`{jp}`", "· 需要拆件 + 双销 + 3MF 就说「拆成两件并做打印检查」。"]
+            yield _cap_reply_impl(state, "\n".join(lines), D,
+                                  ring=ring_html("model", time.time() - t0, done=True))
+            return
+        except Exception as exc:
+            _register_report(action, state, exc)
+            yield _cap_reply_impl(state, f"✗ {label}失败：{type(exc).__name__}: {str(exc)[:220]}\n"
+                                    f"模型需为水密网格；可先点「生成 3D」或换一个 STL 再试。", D)
+            return
 
     t0 = time.time()
     path, msg = (None, "未执行")

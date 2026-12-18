@@ -2,6 +2,22 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.25.0 — 拆件/打印检查接入「一键处理当前模型」+ 对话（P0-4 子集）
+
+- **一键处理当前模型**（旧右侧折叠）新增 3 个选项：**拆成两件（双销 + 3MF）**、**拆成三件（双销 + 3MF）**、**打印检查**；
+  当前模型为 STL/GLB 时点「开始」即跑，无需再上传。
+- **对话直通**：说「拆成两件并做打印检查」「拆成三件」「沿 x 轴拆成两件不要销」「打印检查当前模型」等，
+  `capability_router` 识别 → `handlers_capability` 执行；拆件结果写入当前项目 `parts/`（逐件 STL/3MF/GLB/报告/ZIP），
+  ZIP 登记进「我的资产」（新类型 `parts` 🧩）；打印检查写 `parts/print_check_*.json` 并回检查结论。
+- 参数可从话里捞：2/3 件、沿 x/y/z、不要销/不加销、间隙 0.x；无模型或「生成一个新东西」不误触。
+- 文件：`backend/capability_router.py`、`ui/handlers_capability.py`、`ui/layout.py`、`backend/assets.py`、`backend/asset_ui.py`、
+  `backend/asset_ops.py`、`tests/test_split_route.py`、`docs/PART-SPLIT-PRINT.md`。
+- 实测：真浏览器（开发 7875，Edge/CDP）当前项目 robot 模型：
+  「拆成两件并做打印检查」→ 4.01s、2 件、1 销、8/10、ZIP 落在项目 `parts/`、资产 id `37fc63282a4f`；
+  「打印检查当前模型」→ 0.7s、79,922 面、水密✓、壁厚 min 2.74mm、PASS、报告落盘；
+  截图 `p0a-shots/90-chat-split.png`、`91-chat-print-check.png`；下拉选项经 `/config` 校验 7 项齐全。
+- 边界：拆件不替换当前模型（避免误改）；快速动作的「拆成两件/三件」固定默认参数，细调（轴/间隙/销径）走对话或能力工作台；纯 CPU。
+
 ## v5.24.0 — 拆件 / 双销连接件 / 打印检查 / 3MF（旧创作空间 · 能力工作台⑥）
 
 - **入口**：旧「创作空间」→ 更多工具 → 能力工作台 → **⑥ 拆件 / 打印 3MF**（原⑥我的资产顺延⑦）；旧 UI 其余不动。

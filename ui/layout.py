@@ -250,10 +250,14 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                             choices=[("绑定骨骼", "给当前模型绑定骨骼"),
                                      ("生成贴图", "给当前模型贴图"),
                                      ("精修模型", "精修当前模型"),
-                                     ("走路动作", "让当前模型做走路动画")],
+                                     ("走路动作", "让当前模型做走路动画"),
+                                     ("拆成两件（双销 + 3MF）", "拆成两件并做打印检查"),
+                                     ("拆成三件（双销 + 3MF）", "拆成三件并做打印检查"),
+                                     ("打印检查", "打印检查当前模型")],
                             value="给当前模型绑定骨骼", label="选择操作", scale=3)
                         quick_run = gr.Button("开始", variant="primary", scale=1, elem_id="quick_run")
-                    gr.Markdown("也可以直接在对话中说出要求。动画目前支持人形模板和预设动作。")
+                    gr.Markdown("也可以直接在对话中说出要求。动画目前支持人形模板和预设动作；"
+                                "拆件/打印检查是纯 CPU，6GB 也能跑。")
 
                 with gr.Accordion("参考图修改", open=False, elem_classes="reference-panel"):
                     with gr.Row(elem_classes="reference-header"):

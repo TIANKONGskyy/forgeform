@@ -35,6 +35,9 @@ RIG_WORDS = ("绑骨骼", "绑定骨骼", "加骨骼", "骨骼", "骨架", "绑�
 PAINT_WORDS = ("上色", "上个色", "上颜色", "涂个色", "贴图", "材质", "涂装", "pbr", "喷漆", "换皮")
 REFINE_WORDS = ("精修", "提精度", "提高精度", "精度不够", "更精细", "细化模型", "加细节")
 MOTION_WORDS = ("动画", "动作", "走一个", "让它走", "让它跑", "动起来", "做个动作", "挥手", "招手", "鞠躬")
+SPLIT_WORDS = ("拆件", "拆成", "拆分", "分件", "拆开", "拆两", "拆三", "拆2", "拆3",
+               "切成两", "切成三", "切成2", "切成3", "分解成", "拆成两", "拆成三")
+PRINT_CHECK_WORDS = ("打印检查", "打印体检", "可打印性", "打印检测", "检查打印", "打印前检查", "print check")
 
 
 def _has_new_thing(text: str) -> bool:
@@ -91,6 +94,27 @@ def route(text: str, state: dict) -> dict | None:
         k in t for k in RIG_WORDS + PAINT_WORDS + REFINE_WORDS)
     if _has_new_thing(t) and not concrete_action:
         return None
+
+    # ⓪ 拆件 / 打印检查（2026-12-18：P0-2；"拆成两件并做打印检查"归拆件，拆件本身自带检查）
+    if any(k in t for k in SPLIT_WORDS):
+        if not mesh:
+            return None
+        parts = 3 if re.search(r"(?:三件|3\s*件|三块|3\s*块|三段|三部分|三份)", t) else 2
+        axis = "z"
+        if re.search(r"(?:沿|按|顺着)?\s*x\s*(?:轴|方向)|横切|左右切|水平切", t):
+            axis = "x"
+        elif re.search(r"(?:沿|按|顺着)?\s*y\s*(?:轴|方向)|前后切|竖切", t):
+            axis = "y"
+        pins = not any(k in t for k in ("不加销", "不要销", "无销", "不用销", "别加销", "no pin", "no-pin"))
+        m = re.search(r"(?:间隙|公差)\s*([0-9]+(?:\.[0-9]+)?)", t)
+        clearance = float(m.group(1)) if m else 0.4
+        return {"action": "split", "input": mesh,
+                "params": {"parts": parts, "axis": axis, "pins": pins, "clearance": clearance},
+                "note": f"{parts} 件 · 沿 {axis.upper()} · {'双销+3MF' if pins else '无销'}"}
+    if any(k in t for k in PRINT_CHECK_WORDS):
+        if not mesh:
+            return None
+        return {"action": "print_check", "input": mesh, "params": {}, "note": "打印前检查"}
 
     # ① 骨骼
     if any(k in t for k in RIG_WORDS):
