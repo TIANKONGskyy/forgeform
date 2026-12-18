@@ -25,6 +25,7 @@ matplotlib>=3.8
 # ── 3D / 网格 ─────────────────────────────────────────────
 trimesh>=4.5
 pygltflib>=1.16
+xatlas>=0.0.9
 openpyxl>=3.1
 pypdf>=5.0
 manifold3d>=3.0
