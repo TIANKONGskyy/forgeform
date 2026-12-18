@@ -41,6 +41,8 @@ PRINT_CHECK_WORDS = ("打印检查", "打印体检", "可打印性", "打印检�
 IMAGE_EDIT_WORDS = ("抠图", "抠掉背景", "去背景", "去底", "透明底", "换背景", "换底色", "换个背景",
                     "换白底", "换浅色背景", "换个底色")
 IMAGE_BG_WORDS = ("换背景", "换底色", "换个背景", "换白底", "换浅色背景", "换个底色")
+UPSCALE_WORDS = ("高清放大", "超分", "放大图片", "图片放大", "高清修复", "放大到 2k", "放大到2k",
+                 "放大到 4k", "放大到4k", "2k高清", "4k高清")
 _EDIT_HINT = re.compile(
     r"(改成|改为|改到|改名为|改名|减面|面数|切掉|切底|切去|削底|放大|缩小|"
     r"高度.*(?:改成|改为|改到|调)|尺寸.*(?:改成|改为|改到|调)|毫米|厘米|"
@@ -136,6 +138,18 @@ def route(text: str, state: dict) -> dict | None:
         if not mesh:
             return None
         return {"action": "print_check", "input": mesh, "params": {}, "note": "打印前检查"}
+
+    # ⓪.4 高清放大（RealESRGAN ×4；别被改模的「放大」抢走——只认高清/超分/图片放大）
+    _up = any(k in t for k in UPSCALE_WORDS) or bool(
+        re.search(r"(?:图片|参考图|图).{0,4}放大|放大.{0,4}(?:图片|参考图)", t))
+    if _up:
+        ref = _reference_image(state)
+        if not ref:
+            return None
+        max_side = 4096 if ("4k" in t or "4K" in text) else 2048
+        return {"action": "image_edit", "input": ref,
+                "params": {"mode": "upscale", "max_side": max_side},
+                "note": f"高清放大 ×4 → {max_side}"}
 
     # ⓪.5 图片工坊对话版：抠图 / 换背景（局部重绘/消除需涂抹遮罩，仍在「图片工坊」里做）
     _img_bg = bool(re.search(r"换.{0,6}(?:背景|底色)", t)) or any(k in t for k in IMAGE_BG_WORDS)

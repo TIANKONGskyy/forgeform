@@ -256,6 +256,7 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                                      ("打印检查", "打印检查当前模型"),
                                      ("抠图（当前参考图）", "把当前参考图抠图"),
                                      ("换浅色背景", "给当前参考图换浅色背景"),
+                                     ("高清放大（当前参考图）", "把当前参考图高清放大"),
                                      ("切掉底座", "切掉底座"),
                                      ("减面到 2 万", "减面到 2 万"),
                                      ("高度改成 120mm", "把高度改成 120 毫米")],
@@ -278,9 +279,9 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     # 2026-12-18：图片工坊（抠图换背景 / 局部重绘·消除）—— 接在旧「参考图修改」里，
                     # 不改旧布局；本机 ComfyUI：BiRefNet 抠图 + Z-Image masked inpaint。
                     gr.Markdown(
-                        "---\n**图片工坊** · 抠图 / 换背景 / 局部重绘·消除（本机 ComfyUI）  \n"
+                        "---\n**图片工坊** · 抠图 / 换背景 / 局部重绘·消除 / 高清放大（本机 ComfyUI）  \n"
                         "在下方上传原图；局部重绘/消除请在图上涂抹要改的区域。"
-                        "局部重绘约 17GB 显存（V100/≥16GB）；6GB 笔记本仅抠图/换背景可用。",
+                        "局部重绘约 17GB 显存（V100/≥16GB）；高清放大 RealESRGAN ×4（约 4s/512→2048）；6GB 笔记本抠图/换背景可试。",
                         elem_id="ws_help")
                     ws_editor = gr.ImageEditor(
                         label="原图 + 涂抹遮罩（局部重绘/消除：在图上涂抹；抠图/换背景：只上传原图）",
@@ -290,7 +291,8 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     ws_mode = gr.Radio(
                         choices=[("抠图（透明底 PNG）", "cutout"),
                                  ("换背景", "bg"),
-                                 ("局部重绘 / 消除", "inpaint")],
+                                 ("局部重绘 / 消除", "inpaint"),
+                                 ("高清放大（×4）", "upscale")],
                         value="cutout", label="图片工坊操作", elem_id="ws_mode")
                     ws_prompt = gr.Textbox(
                         label="修改 / 消除内容（局部重绘用；留空=消除涂抹区域）",

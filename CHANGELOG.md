@@ -2,6 +2,20 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.29.0 — 高清放大（P0-5：RealESRGAN ×4 接入图片工坊/对话/一键）
+
+- **权重**：下载 `RealESRGAN_x4plus.pth`（64MB，hf-mirror）到 `D:\ComfyUI-New\models\upscale_models\`；ComfyUI 原生节点
+  `UpscaleModelLoader → ImageUpscaleWithModel`，不重绘、不改内容。
+- **入口**：图片工坊模式 **高清放大（×4）**；对话 `把当前参考图高清放大` / `放大到 2K` / `放大到 4K`；
+  「一键处理当前模型 → 高清放大（当前参考图）」（共 13 项）。输出 `candidates/shop_up_*` / `chat_up_*`，自动设为当前参考图，可继续 3D。
+- **实测**：512×512 → 2048×2048 **4.17s**（对话路径 **3.84s**，3.6MB PNG）；`max_side` 默认 2048（对话 4K=4096），超限 LANCZOS 回缩；
+  截图 `p0a-shots/130-132`；真浏览器 Edge/CDP 对话放大通过。
+- **文件**：`backend/image_workshop.py`（`build_upscale_workflow`/`upscale`/availability）、`app.py`（图片工坊 upscale 分支、对话分流）、
+  `backend/capability_router.py`（高清/超分/图片放大；几何「放大」仍走改模）、`ui/layout.py`（模式 + 一键选项）、
+  `tests/test_image_workshop.py`、`tests/test_edit_route.py`、`docs/IMAGE-WORKSHOP.md`、`docs/CHAT-ACTIONS.md`。
+- **边界**：RealESRGAN 只放大/平滑，不补内容；face restore 模型仍缺（P1）；UI 模式固定 2048，对话 4K 可到 4096；显存未单测峰值。
+- **P0 状态**：P0-1 图片工坊、P0-2 拆件/3MF、P0-3 模板、P0-4 对话/一键、P0-6 改模/版本、P0-5 高清放大均已落地；face restore/视频等留 P1。
+
 ## v5.28.0 — 对话/一键入口收口（P0-4：改模、抠图、换背景直通）
 
 - **对话直通**（旧 7860，无需切面板）：

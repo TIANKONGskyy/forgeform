@@ -58,6 +58,16 @@ def test_route_image_edit(tmp_path):
     assert r["params"]["bg_color"] == "#2f6fd9"
     r = router.route("换个背景 #1f6f78", st)
     assert r and r["params"]["bg_color"] == "#1f6f78"
+    r = router.route("把当前参考图高清放大", st)
+    assert r and r["action"] == "image_edit" and r["params"]["mode"] == "upscale"
+    assert r["params"]["max_side"] == 2048
+    r = router.route("把当前参考图放大到 2K", st)
+    assert r and r["params"]["mode"] == "upscale" and r["params"]["max_side"] == 2048
+    r = router.route("把当前参考图放大到 4K", st)
+    assert r and r["params"]["max_side"] == 4096
+    # 几何放大仍是改模
+    r = router.route("把模型放大 1.2 倍", st)
+    assert r and r["action"] == "model_edit" and r["params"]["ops"][0]["op"] == "mesh.resize"
     assert router.route("把当前参考图抠图", {}) is None
     # 旧路由不被抢
     assert router.route("给当前模型生成贴图", st)["action"] == "paint"
@@ -146,6 +156,19 @@ def test_image_edit_chat_cutout_and_bg(tmp_path, monkeypatch):
                                               "params": {"mode": "bg", "bg_color": "#2f6fd9"}}, rows[-1][1]))
     assert rows2 and len(rows2[-1]) == 16
     assert list((Path(st["path"]) / "candidates").glob("chat_bg_*.png"))
+
+    def fake_upscale(image, out_path, **kw):
+        im = Image.new("RGB", (2048, 2048), (90, 120, 150))
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+        im.save(out_path)
+        return {"elapsed": 4.2, "source_width": 512, "source_height": 512,
+                "width": 2048, "height": 2048, "scale": 4.0}
+
+    monkeypatch.setattr(iw, "upscale", fake_upscale)
+    rows_up = list(app_mod._run_image_edit_chat({"action": "image_edit", "input": str(src),
+                                               "params": {"mode": "upscale", "max_side": 2048}}, rows2[-1][1]))
+    assert rows_up and len(rows_up[-1]) == 16
+    assert list((Path(st["path"]) / "candidates").glob("chat_up_*.png"))
     # 无参考图 → 明确失败提示（仍 16 输出）
     rows3 = list(app_mod._run_image_edit_chat({"action": "image_edit", "input": "/nope.png",
                                               "params": {"mode": "cutout"}}, {"path": st["path"], "folder": "proj"}))

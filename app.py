@@ -753,7 +753,7 @@ def on_image_workshop(mode: str, editor, prompt: str, bg_color: str, bg_img, sta
         cdir.mkdir(parents=True, exist_ok=True)
         ts = int(time.time())
         mode = str(mode or "cutout")
-        if mode not in ("cutout", "bg", "inpaint"):
+        if mode not in ("cutout", "bg", "inpaint", "upscale"):
             raise ValueError(f"不认识的操作：{mode}")
         yield state, *_update_ui_with_note(state, "⏳ 图片工坊处理中…（本机 ComfyUI）"), None, None, "正在处理…"
         src, mask = _ws_editor_inputs(editor, state, cdir, ts)
@@ -761,7 +761,7 @@ def on_image_workshop(mode: str, editor, prompt: str, bg_color: str, bg_img, sta
             raise ValueError("请先在图片工坊上传原图（或先在对话里上传参考图）")
         from backend import image_workshop as iw
 
-        label = {"cutout": "抠图", "bg": "换背景", "inpaint": "局部重绘/消除"}.get(mode, mode)
+        label = {"cutout": "抠图", "bg": "换背景", "inpaint": "局部重绘/消除", "upscale": "高清放大"}.get(mode, mode)
         if mode == "cutout":
             actual = cdir / f"shop_cutout_{ts}.png"
             r = iw.cutout(src, actual)
@@ -777,6 +777,13 @@ def on_image_workshop(mode: str, editor, prompt: str, bg_color: str, bg_img, sta
                                   bg_image=(str(bg_img) if bg_img else None))
             prep = display = str(actual)
             note = f"换背景完成 · 抠图 {rc.get('elapsed', 0)}s"
+        elif mode == "upscale":
+            actual = cdir / f"shop_up_{ts}.png"
+            r = iw.upscale(src, actual)
+            prep = display = str(actual)
+            note = (f"高清放大完成 {r.get('elapsed', 0)}s · "
+                    f"{r.get('source_width')}×{r.get('source_height')} → {r.get('width')}×{r.get('height')}"
+                    f"（RealESRGAN ×4）")
         else:
             if not mask:
                 raise ValueError("局部重绘/消除：请先在图上涂抹要改的区域（红色笔刷）")
@@ -818,21 +825,31 @@ def _run_image_edit_chat(cap: dict, state: dict):
         mode = params.get("mode") or "cutout"
         if not src or not Path(src).is_file():
             raise ValueError("没有可用的参考图：先上传/生成/选中一张图")
-        yield "", state, *_update_ui_with_note(state, "⏳ 正在抠图…" if mode != "bg" else "⏳ 正在换背景…")
+        _busy = {"bg": "⏳ 正在换背景…", "upscale": "⏳ 正在高清放大（RealESRGAN ×4）…"}.get(mode, "⏳ 正在抠图…")
+        yield "", state, *_update_ui_with_note(state, _busy)
         proj = Path(state["path"])
         cdir = proj / "candidates"
         cdir.mkdir(parents=True, exist_ok=True)
         ts = int(time.time())
         from backend import image_workshop as iw
         from backend.asset_ops import register_image
-        out = cdir / (f"chat_bg_{ts}.png" if mode == "bg" else f"chat_cut_{ts}.png")
-        rc = iw.cutout(src, out)
-        if mode == "bg":
+        if mode == "upscale":
+            out = cdir / f"chat_up_{ts}.png"
+            rc = iw.upscale(src, out, max_side=int(params.get("max_side") or 2048))
+            prep = display = str(out)
+            note = (f"高清放大完成 · {rc.get('elapsed', 0)}s · "
+                    f"{rc.get('source_width')}×{rc.get('source_height')} → {rc.get('width')}×{rc.get('height')}"
+                    f"（RealESRGAN ×4）")
+        elif mode == "bg":
+            out = cdir / f"chat_bg_{ts}.png"
+            rc = iw.cutout(src, out)
             bg = params.get("bg_color") or "#f2ede2"
             iw.replace_background(out, out, color=bg)
             prep = display = str(out)
             note = f"换背景完成 · {rc.get('elapsed', 0)}s · 背景 {bg}"
         else:
+            out = cdir / f"chat_cut_{ts}.png"
+            rc = iw.cutout(src, out)
             white = cdir / f"chat_cut_{ts}_white.png"
             iw.white_preview(out, white)
             prep = display = str(white)

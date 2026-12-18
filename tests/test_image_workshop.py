@@ -129,6 +129,19 @@ def test_parse_color_fallback():
     assert iw._parse_color("bad", default=(1, 2, 3)) == (1, 2, 3)
 
 
+def test_upscale_workflow():
+    wf = iw.build_upscale_workflow(None, "src.png")
+    types = {n["class_type"] for n in wf.values()}
+    assert {"LoadImage", "UpscaleModelLoader", "ImageUpscaleWithModel", "SaveImage"} <= types
+    loader = next(n for n in wf.values() if n["class_type"] == "UpscaleModelLoader")
+    assert loader["inputs"]["model_name"] == "RealESRGAN_x4plus.pth"
+    up = next(n for n in wf.values() if n["class_type"] == "ImageUpscaleWithModel")
+    assert up["inputs"]["upscale_model"][0] in wf
+    assert up["inputs"]["image"][0] in wf
+    save = next(n for n in wf.values() if n["class_type"] == "SaveImage")
+    assert save["inputs"]["images"][0] == next(k for k, n in wf.items() if n["class_type"] == "ImageUpscaleWithModel")
+
+
 @pytest.mark.skipif(os.environ.get("RUN_IMAGE_WORKSHOP_LIVE") != "1", reason="真机测试需 RUN_IMAGE_WORKSHOP_LIVE=1")
 def test_live_cutout_inpaint(tmp_path):
     """真机：抠图 + 换背景 + 局部重绘（需 ComfyUI 8188 + birefnet/z_image 权重）。"""

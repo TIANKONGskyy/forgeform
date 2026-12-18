@@ -312,6 +312,42 @@ def inpaint(image_path: str | Path, mask_path: str | Path, prompt: str, out_path
     return res
 
 
+def build_upscale_workflow(client, src_name: str, model_name: str = "RealESRGAN_x4plus.pth") -> dict:
+    """ComfyUI 原生放大链：LoadImage → UpscaleModelLoader → ImageUpscaleWithModel → SaveImage。"""
+    return {
+        "1": {"class_type": "LoadImage", "inputs": {"image": src_name}},
+        "2": {"class_type": "UpscaleModelLoader", "inputs": {"model_name": model_name}},
+        "3": {"class_type": "ImageUpscaleWithModel",
+              "inputs": {"upscale_model": ["2", 0], "image": ["1", 0]}},
+        "4": {"class_type": "SaveImage", "inputs": {"images": ["3", 0], "filename_prefix": "ai_workshop_upscale"}},
+    }
+
+
+def upscale(image_path: str | Path, out_path: str | Path, *, max_side: int = 2048,
+            model_name: str = "RealESRGAN_x4plus.pth", pipe=None, timeout: int = 420) -> dict:
+    """高清放大（RealESRGAN ×4；输出超过 max_side 时 LANCZOS 回缩到 max_side）。"""
+    t0 = time.time()
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    client = _client(pipe)
+    up = client.upload_image(str(image_path), stage="image")
+    wf = build_upscale_workflow(client, up, model_name=model_name)
+    res = _submit_and_download(client, wf, out_path, timeout=timeout, prefix="ai_workshop_upscale")
+    im = Image.open(out_path)
+    src_im = Image.open(image_path)
+    sw, sh = src_im.size
+    w, h = im.size
+    if max_side and max(w, h) > int(max_side):
+        r = float(max_side) / float(max(w, h))
+        im = im.resize((max(1, int(round(w * r))), max(1, int(round(h * r)))), Image.Resampling.LANCZOS)
+        im.save(out_path, "PNG")
+        w, h = im.size
+    res.update({"source_width": sw, "source_height": sh, "width": w, "height": h,
+                "scale": round(max(w / max(sw, 1), h / max(sh, 1)), 2), "model": model_name,
+                "max_side": int(max_side or 0), "elapsed": round(time.time() - t0, 2)})
+    return res
+
+
 def make_sticker(image: Any, out_path: Any, border: int = 14, color: str = "#ffffff") -> dict:
     """透明贴纸/表情包：BiRefNet 抠图 + 白色描边 + 透明底 PNG（P0-3 模板用）。
 
@@ -356,13 +392,14 @@ def make_sticker(image: Any, out_path: Any, border: int = 14, color: str = "#fff
 
 def availability() -> dict:
     """给 UI/诊断用：ComfyUI 是否在线、可用能力与硬件门槛（无 GPU 探测）。"""
-    out = {"ok": False, "cutout": False, "inpaint": False, "replace_bg": True,
+    out = {"ok": False, "cutout": False, "inpaint": False, "replace_bg": True, "upscale": False,
            "notes": ["局部重绘峰值约 16.7GB 显存 → 仅 V100/≥16GB 服务器；6GB 笔记本不建议"]}
     try:
         from backend.env import COMFYUI_DIR
         from pathlib import Path as _P
         for n in ("background_removal/birefnet.safetensors",):
             out["cutout"] = (_P(COMFYUI_DIR) / "models" / n).is_file()
+        out["upscale"] = (_P(COMFYUI_DIR) / "models" / "upscale_models" / "RealESRGAN_x4plus.pth").is_file()
         for n in ("diffusion_models/z_image_turbo_int8_v2.safetensors", "text_encoders/qwen_3_4b_fp8_mixed.safetensors", "vae/ae.safetensors"):
             if not (_P(COMFYUI_DIR) / "models" / n).is_file():
                 out["inpaint"] = False
@@ -379,4 +416,5 @@ def availability() -> dict:
 
 __all__ = ["WorkshopError", "prepare_pair", "build_cutout_workflow", "build_zimage_inpaint_workflow",
            "cutout", "white_preview", "replace_background", "make_sticker", "inpaint", "availability",
+           "build_upscale_workflow", "upscale",
            "DEFAULT_ERASE_PROMPT", "DEFAULT_INPAINT_PROMPT"]
