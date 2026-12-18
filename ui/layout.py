@@ -328,6 +328,38 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     tpl_run = gr.Button("一键同款", variant="primary", elem_id="tpl_run")
                     tpl_status = gr.Markdown("", elem_id="tpl_status")
 
+                # 2026-12-18：改模 · 版本（P0-6；P0-A ops 接旧 UI）——尺寸/切底/减面/材质/贴图/改名 + 版本回退
+                try:
+                    from backend import model_edit as _me
+                    _me_versions, _me_active = _me.version_choices(initial, ensure=False)
+                    _me_status0 = _me.status_text(initial, ensure=False)
+                    _me_ops = list(_me.OPS)
+                except Exception:
+                    _me_versions, _me_active, _me_status0 = [], None, "改模暂不可用"
+                    _me_ops = [("改尺寸（高度 mm）", "mesh.resize")]
+                with gr.Accordion("改模 · 版本", open=False, elem_classes="template-panel model-edit-panel",
+                                  elem_id="model_edit_panel"):
+                    gr.Markdown("对**当前模型**改尺寸/切底/减面/材质/贴图/改名；每次改模存一版，可回退。"
+                                "改完直接更新当前模型、查看器与 STL；旧模型首次改模会自动建 v001 基线。",
+                                elem_id="me_help")
+                    me_op = gr.Dropdown(choices=_me_ops, value="mesh.resize", label="改模操作",
+                                        elem_id="me_op")
+                    me_param = gr.Textbox(
+                        value="120",
+                        label="参数（改尺寸=高度 mm；切底=auto 或 mm；减面=目标面数/50%；材质=#颜色 [金属] [粗糙]；改名=新名字）",
+                        lines=2, elem_id="me_param")
+                    me_tex = gr.Image(label="贴图参考图（仅贴图操作）", type="filepath",
+                                      height=155, sources=["upload", "clipboard"], elem_id="me_tex")
+                    with gr.Row():
+                        me_run = gr.Button("应用改模", variant="primary", elem_id="me_run")
+                        me_refresh = gr.Button("刷新版本", size="sm", elem_id="me_refresh")
+                    me_version = gr.Dropdown(choices=_me_versions, value=_me_active, label="版本",
+                                             elem_id="me_version")
+                    with gr.Row():
+                        me_rollback = gr.Button("回退到所选版本", variant="secondary", elem_id="me_rollback")
+                        me_undo = gr.Button("回退上一版", variant="secondary", elem_id="me_undo")
+                    me_status = gr.Markdown(_me_status0, elem_id="me_status")
+
                 # ★ 2026-11-15：精度档一键选择。
                 #   原来只能靠对话里说"高质量"来改，用户根本不知道有这个开关。
                 #   现在四个档位直接点，写进 state.quality（生图）和

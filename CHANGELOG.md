@@ -2,6 +2,21 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.27.0 — 改模 · 版本（P0-6：P0-A 改模/回退接旧创作空间）
+
+- **位置**：旧「创作空间」→ 右侧 **改模 · 版本** 折叠（旧墨绿；不换 UI、不启 7870）。
+  复用 P0-A `suite.ops`：改尺寸（高度 mm/cm）、切底（auto/mm）、减面（面数/比例）、颜色/材质（#hex/颜色名 + 金属/粗糙）、
+  贴图（参考图投影+UV）、改名；首次应用自动建 v001 基线，每次改模一版；`回退到所选版本` / `回退上一版`（按 parent 撤销）/ `刷新版本`。
+- **联动**：改后 `state.glb_path/stl_path` 指向 active 版本并 `pm.save_project` → 查看器、STL 下载、对话、拆件/打印检查全用新模型；
+  新增模型登记进「我的资产」（精修）；版本存 `projects/<folder>/revisions/`（v001/v002/…，`revisions_prev` 保留旧系列）。
+- **实测**：单测 `tests/test_model_edit.py` 5 passed（尺寸/材质/减面/改名/切底/贴图/回退/重置基线/handler）；
+  真浏览器 Edge/CDP（robot 79,922 面）：高度 60 → `[46.93,25.16,80] → [35.2,18.87,60] mm`（v002/v003，水密）；
+  回退上一版 → v001（80mm）；截图 `p0a-shots/110-112`。
+- **文件**：`backend/model_edit.py`、`app.py`（`on_model_edit_apply/rollback/undo/refresh`）、`ui/layout.py`、
+  `tests/test_model_edit.py`、`docs/MODEL-EDIT.md`。
+- **边界**：外部重新生成 3D 会重置基线（旧版存 `revisions_prev`）；贴图为正面投影+UV（多视角 PBR 仍走能力工作台）；
+  切底 auto 无平底回退 6mm；改名只改版本/资产标题；未做并排对比 UI。
+
 ## v5.26.0 — 模板 · 一键同款（P0-3：5 模板，旧侧栏新折叠）
 
 - **位置**：旧「创作空间」→ 右侧 **模板 · 一键同款**（旧墨绿折叠；不换 UI/不新增页）。

@@ -961,6 +961,98 @@ def on_template_run(template_id: str, img, prompt: str, state: dict):
         yield _note(state, msg)
 
 
+def _me_version_update(st, note: str = ""):
+    """改模/回退后的版本下拉 + 状态文本。"""
+    try:
+        from backend import model_edit as me
+        choices, active = me.version_choices(st, ensure=False)
+        status = me.status_text(st, ensure=False)
+    except Exception as exc:
+        choices, active, status = [], None, f"版本信息读取失败：{exc}"
+    if note:
+        status = f"{note}\n\n{status}"
+    return gr.update(choices=choices, value=active), status
+
+
+def _me_register_asset(st, r, op_label: str):
+    """改模/回退后的模型登记进「我的资产」（失败不影响主流程）。"""
+    try:
+        from backend import assets as asset_store
+        path = r.get("glb") or r.get("stl") or (st or {}).get("glb_path") or ""
+        if path and Path(str(path)).is_file():
+            m = (r.get("version") or {}).get("metrics") or {}
+            asset_store.register(
+                str(path), "refined",
+                title=f"{(st or {}).get('folder', '作品')} · {op_label}",
+                params={"op": r.get("op", ""), "version": r.get("active", "")},
+                source="改模 · 版本",
+                metrics={"faces": m.get("faces"), "watertight": m.get("watertight")})
+    except Exception:
+        pass
+
+
+def on_model_edit_refresh(state: dict):
+    """刷新版本列表：模型变了就重建 v001 基线。"""
+    state = dict(state or {})
+    try:
+        from backend import model_edit as me
+        choices, active = me.version_choices(state, ensure=True)
+        return gr.update(choices=choices, value=active), me.status_text(state, ensure=False)
+    except Exception as exc:
+        return gr.update(choices=[], value=None), f"刷新失败：{exc}"
+
+
+def on_model_edit_apply(op: str, param: str, tex, state: dict):
+    """应用改模（P0-6）：尺寸/切底/减面/材质/贴图/改名 → 新版本 → 更新当前模型/查看器/STL。"""
+    state = dict(state or {})
+    try:
+        from backend import model_edit as me
+        yield state, *_update_ui_with_note(state, "⏳ 改模中…"), gr.update(), "正在改模…"
+        r = me.apply(state, op, param, tex_path=(str(tex) if tex else None))
+        st = r["state"]
+        _me_register_asset(st, r, r.get("op") or "")
+        pm.save_project(st)
+        upd, status = _me_version_update(st, f"✓ {r.get('message')}（{r.get('active')}）")
+        yield st, *_update_ui_with_note(st, f"✓ {r.get('message')}"), upd, status
+    except Exception as exc:
+        msg = f"改模失败：{type(exc).__name__}: {str(exc)[:240]}"
+        yield state, *_update_ui_with_note(state, msg), gr.update(), msg
+
+
+def on_model_edit_rollback(version_id: str, state: dict):
+    """回退到所选版本。"""
+    state = dict(state or {})
+    try:
+        from backend import model_edit as me
+        yield state, *_update_ui_with_note(state, "⏳ 正在回退版本…"), gr.update(), "正在回退…"
+        r = me.restore(state, version_id)
+        st = r["state"]
+        _me_register_asset(st, r, f"回退 {r.get('active')}")
+        pm.save_project(st)
+        upd, status = _me_version_update(st, f"✓ {r.get('message')}")
+        yield st, *_update_ui_with_note(st, f"✓ {r.get('message')}"), upd, status
+    except Exception as exc:
+        msg = f"回退失败：{type(exc).__name__}: {str(exc)[:240]}"
+        yield state, *_update_ui_with_note(state, msg), gr.update(), msg
+
+
+def on_model_edit_undo(state: dict):
+    """回退到上一版。"""
+    state = dict(state or {})
+    try:
+        from backend import model_edit as me
+        yield state, *_update_ui_with_note(state, "⏳ 正在回退上一版…"), gr.update(), "正在回退…"
+        r = me.restore(state, None, previous=True)
+        st = r["state"]
+        _me_register_asset(st, r, f"回退 {r.get('active')}")
+        pm.save_project(st)
+        upd, status = _me_version_update(st, f"✓ {r.get('message')}")
+        yield st, *_update_ui_with_note(st, f"✓ {r.get('message')}"), upd, status
+    except Exception as exc:
+        msg = f"回退失败：{type(exc).__name__}: {str(exc)[:240]}"
+        yield state, *_update_ui_with_note(state, msg), gr.update(), msg
+
+
 def on_edit_with_prompt(prompt: str, state: dict):
     """上传图片 + 提示词 → 按提示词改图；不自动建模，用户再点「生成 3D」。"""
     if state is None:
@@ -1556,6 +1648,16 @@ def build():
         tpl_prompt = C["tpl_prompt"]
         tpl_run = C["tpl_run"]
         tpl_status = C["tpl_status"]
+        # 2026-12-18：改模 · 版本（P0-6）
+        me_op = C["me_op"]
+        me_param = C["me_param"]
+        me_tex = C["me_tex"]
+        me_run = C["me_run"]
+        me_refresh = C["me_refresh"]
+        me_version = C["me_version"]
+        me_rollback = C["me_rollback"]
+        me_undo = C["me_undo"]
+        me_status = C["me_status"]
         btn_refine = C["btn_refine"]
         btn_gen = C["btn_gen"]
         btn_image_only = C["btn_image_only"]
@@ -1807,6 +1909,33 @@ def build():
             fn=on_template_run,
             inputs=[tpl_pick, tpl_img, tpl_prompt, state],
             outputs=[state] + ui_outputs + [tpl_status],
+            concurrency_limit=1,
+        ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
+
+        # 2026-12-18：改模 · 版本（P0-6；每次改模存一版，可回退）
+        me_refresh.click(fn=on_model_edit_refresh, inputs=[state], outputs=[me_version, me_status])
+        me_run.click(
+            fn=on_model_edit_apply,
+            inputs=[me_op, me_param, me_tex, state],
+            outputs=[state] + ui_outputs + [me_version, me_status],
+            concurrency_limit=1,
+        ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
+        me_rollback.click(
+            fn=on_model_edit_rollback,
+            inputs=[me_version, state],
+            outputs=[state] + ui_outputs + [me_version, me_status],
+            concurrency_limit=1,
+        ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
+        me_undo.click(
+            fn=on_model_edit_undo,
+            inputs=[state],
+            outputs=[state] + ui_outputs + [me_version, me_status],
+            concurrency_limit=1,
+        ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
+        me_rollback.click(
+            fn=on_model_edit_rollback,
+            inputs=[me_version, state],
+            outputs=[state] + ui_outputs + [me_version, me_status],
             concurrency_limit=1,
         ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
 
