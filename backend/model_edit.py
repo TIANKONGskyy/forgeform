@@ -399,5 +399,52 @@ def restore(state: dict, version_id: str | None = None, *, previous: bool = Fals
             "glb": str(vdir / "model.glb"), "stl": str(vdir / "model.stl")}
 
 
+def compare(state: dict, version_id: str) -> dict:
+    """并排对比：所选版本 vs 当前 active 版本（返回两个 GLB + 指标差异文字）。"""
+    state = dict(state or {})
+    root, index = ensure_baseline(state)
+    versions = index.get("versions") or []
+    active_id = index.get("active_version")
+    vid = str(version_id or "").strip()
+    if not vid:
+        raise ModelEditError("请选择要对比的版本")
+    a = next((v for v in versions if v.get("id") == vid), None)
+    b = next((v for v in versions if v.get("id") == active_id), None)
+    if not a:
+        raise ModelEditError(f"版本不存在：{vid}")
+    if not b:
+        raise ModelEditError("没有当前版本")
+    if a.get("id") == b.get("id"):
+        raise ModelEditError(f"所选就是当前版本（{vid}）；请选另一个版本再对比")
+    va, vb = root / "versions" / a["id"], root / "versions" / b["id"]
+    ga, gb = va / "model.glb", vb / "model.glb"
+    if not ga.is_file() or not gb.is_file():
+        raise ModelEditError("版本缺少 model.glb，无法并排预览")
+    ma, mb = a.get("metrics") or {}, b.get("metrics") or {}
+    fa, fb = int(ma.get("faces") or 0), int(mb.get("faces") or 0)
+    ea, eb = ma.get("extents_mm") or [], mb.get("extents_mm") or []
+    ca = (ma.get("material") or {}).get("color") or "-"
+    cb = (mb.get("material") or {}).get("color") or "-"
+
+    def _delta(x, y, unit=""):
+        try:
+            d = float(y) - float(x)
+            return f"{float(x):.2f} → {float(y):.2f}{unit}（{d:+.2f}）"
+        except Exception:
+            return f"{x} → {y}"
+
+    lines = [
+        f"**并排对比**：`{a['id']}` {a.get('note') or a.get('op')}  vs  当前 `{b['id']}` {b.get('note') or b.get('op')}",
+        f"- 面数：{fa:,} → {fb:,}（{fb - fa:+,}）",
+        f"- 尺寸：{ea} → {eb} mm",
+        f"- 水密：{'✓' if ma.get('watertight') else '✗'} → {'✓' if mb.get('watertight') else '✗'}",
+        f"- 材质：{ca} → {cb}",
+        "（左=所选版本，右=当前版本；可拖动旋转对比。要恢复所选版本点「回退到所选版本」。）",
+    ]
+    return {"ok": True, "a": {"id": a["id"], "note": a.get("note"), "metrics": ma},
+            "b": {"id": b["id"], "note": b.get("note"), "metrics": mb},
+            "glb_a": str(ga), "glb_b": str(gb), "text": "\n".join(lines)}
+
+
 __all__ = ["OPS", "ModelEditError", "apply", "restore", "ensure_baseline",
-           "version_choices", "status_text"]
+           "version_choices", "status_text", "compare"]

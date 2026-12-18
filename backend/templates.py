@@ -95,6 +95,42 @@ def default_prompt(tid: str) -> str:
         return ""
 
 
+def default_params(tid: str) -> dict:
+    """模板默认高级参数（可在模板 JSON 里改）。"""
+    try:
+        t = get(tid)
+    except KeyError:
+        return {}
+    eng = t.get("engine")
+    if eng == "cutout_bg":
+        return {"bg_color": t.get("bg_color") or "#f2ede2"}
+    if eng == "sticker":
+        return {"border": int(t.get("border") or 14)}
+    if eng == "sticker_pack":
+        return {"border": int(t.get("border") or 14), "captions": t.get("prompt") or ""}
+    if eng == "image":
+        return {"candidates": 3, "image_model": ""}
+    if eng == "image3d":
+        return {"quality": "高质量", "model_3d": "", "candidates": 3}
+    if eng == "figure3d":
+        return {"quality": "高质量", "model_3d": ""}
+    return {}
+
+
+def to_json(tid: str, *, prompt: str | None = None) -> str:
+    """模板 JSON（可复制/改参数/分享；一键同款会读取其中 params）。"""
+    import json as _json
+    try:
+        t = get(tid)
+    except KeyError:
+        return "{}"
+    return _json.dumps({
+        "id": t["id"], "name": t["name"], "engine": t["engine"],
+        "prompt": t.get("prompt") if prompt is None else prompt,
+        "params": default_params(t["id"]),
+    }, ensure_ascii=False, indent=1)
+
+
 def markdown(tid: str) -> str:
     try:
         t = get(tid)
@@ -106,4 +142,5 @@ def markdown(tid: str) -> str:
             f"<span style='opacity:.75'>输入：{req}；结果会进当前作品的候选/对话/「我的资产」。</span>")
 
 
-__all__ = ["TEMPLATES", "ORDER", "list_templates", "choices", "get", "default_prompt", "markdown"]
+__all__ = ["TEMPLATES", "ORDER", "list_templates", "choices", "get", "default_prompt",
+           "default_params", "to_json", "markdown"]

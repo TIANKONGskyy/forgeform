@@ -130,14 +130,23 @@ def test_handler_apply_and_undo(tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod.pm, "save_project", lambda s: None)
     monkeypatch.setattr(app_mod, "_me_register_asset", lambda *a, **k: None)
     rows = list(app_mod.on_model_edit_apply("mesh.resize", "60", None, st))
-    assert rows and len(rows[-1]) == 17
+    assert rows and len(rows[-1]) == 18
     final = rows[-1]
     assert "尺寸" in final[-1] and "v002" in final[-1]
     assert final[0]["glb_path"] and "revisions" in final[0]["glb_path"]
     rows2 = list(app_mod.on_model_edit_undo(final[0]))
-    assert rows2 and len(rows2[-1]) == 17
+    assert rows2 and len(rows2[-1]) == 18
     assert "已回退到 v001" in rows2[-1][-1]
     rows3 = list(app_mod.on_model_edit_refresh(final[0]))
-    assert len(rows3) == 2
+    assert len(rows3) == 3
     rows4 = list(app_mod.on_model_edit_rollback("v002", final[0]))
     assert rows4 and "已回退到 v002" in rows4[-1][-1]
+    # 并排对比：v001 vs 当前 v002
+    cmp = me.compare(final[0], "v001")
+    assert Path(cmp["glb_a"]).is_file() and Path(cmp["glb_b"]).is_file()
+    assert "并排对比" in cmp["text"] and "面数" in cmp["text"]
+    assert str(final[0].get("glb_path", "")).endswith("model.glb")
+    with pytest.raises(me.ModelEditError):
+        me.compare(final[0], "v002")
+    out = app_mod.on_model_edit_compare("v001", final[0])
+    assert len(out) == 3 and Path(out[0]).is_file() and "并排对比" in out[2]

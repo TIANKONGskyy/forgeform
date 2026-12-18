@@ -939,15 +939,48 @@ def _tpl_source_image(img, state: dict) -> str:
 
 
 def on_template_pick(template_id: str):
-    """切换模板：更新说明 + 默认提示词。"""
+    """切换模板：更新说明 + 默认提示词 + 模板 JSON。"""
     try:
         from backend import templates as tpls
-        return tpls.default_prompt(template_id), tpls.markdown(template_id)
+        return tpls.default_prompt(template_id), tpls.markdown(template_id), tpls.to_json(template_id)
     except Exception as exc:
-        return "", f"模板加载失败：{exc}"
+        return "", f"模板加载失败：{exc}", "{}"
 
 
-def on_template_run(template_id: str, img, prompt: str, state: dict):
+def _parse_tpl_params(json_text) -> dict:
+    """解析模板 JSON 里的 params（也接受直接平铺 params）。"""
+    raw = str(json_text or "").strip()
+    if not raw:
+        return {}
+    try:
+        obj = json.loads(raw)
+    except Exception as exc:
+        raise ValueError(f"模板 JSON 解析失败（需合法 JSON）：{exc}")
+    if not isinstance(obj, dict):
+        raise ValueError("模板 JSON 需为对象（含 params）")
+    p = obj.get("params") if isinstance(obj.get("params"), dict) else obj
+    out = {}
+    try:
+        if "border" in p:
+            out["border"] = max(2, min(64, int(p["border"])))
+        if "bg_color" in p:
+            out["bg_color"] = str(p["bg_color"])
+        if "captions" in p:
+            out["captions"] = p["captions"]
+        if "candidates" in p:
+            out["candidates"] = max(1, min(9, int(p["candidates"])))
+        if "quality" in p and str(p["quality"]) in ("快速", "标准", "高质量", "极致"):
+            out["quality"] = str(p["quality"])
+        if "model_3d" in p:
+            out["model_3d"] = str(p["model_3d"])
+        if "image_model" in p:
+            out["image_model"] = str(p["image_model"])
+    except Exception as exc:
+        raise ValueError(f"模板 JSON 参数不合法：{exc}")
+    return out
+
+
+def on_template_run(template_id: str, img, prompt: str, state: dict, json_text: str = ""):
     """模板 / 一键同款（P0-3；旧侧栏「模板 · 一键同款」）。
 
     五个模板 = 参数化工作流：
@@ -967,7 +1000,16 @@ def on_template_run(template_id: str, img, prompt: str, state: dict):
         return
     name = tpl["name"]
     engine = tpl["engine"]
-    text = (prompt or "").strip() or str(tpl.get("prompt") or "")
+    try:
+        from backend import templates as tpls
+        params = {**tpls.default_params(template_id), **_parse_tpl_params(json_text)}
+    except Exception as exc:
+        yield (state, *_update_ui_with_note(state, f"模板失败：{exc}"), f"模板失败：{exc}")
+        return
+    text = (prompt or "").strip()
+    if not text and isinstance(params.get("captions"), str) and params.get("captions"):
+        text = params["captions"]
+    text = text or str(tpl.get("prompt") or "")
     src = _tpl_source_image(img, state)
 
     def _note(st, msg):
@@ -980,6 +1022,16 @@ def on_template_run(template_id: str, img, prompt: str, state: dict):
         cdir = proj / "candidates"
         cdir.mkdir(parents=True, exist_ok=True)
         ts = int(time.time())
+        # 高级参数：候选数 / 画质 / 模型（由各引擎读取）
+        if params.get("candidates"):
+            state["preview_candidates"] = int(params["candidates"])
+        if params.get("quality"):
+            state["quality"] = params["quality"]
+            state.setdefault("auto_params", {})["quality_3d"] = params["quality"]
+        if params.get("model_3d"):
+            state["model_3d"] = params["model_3d"]
+        if params.get("image_model"):
+            state["image_model"] = params["image_model"]
 
         # ── 快模板：抠图换背景 / 透明贴纸（图像工坊同源）──
         if engine in ("cutout_bg", "sticker"):
@@ -991,14 +1043,15 @@ def on_template_run(template_id: str, img, prompt: str, state: dict):
             cut = cdir / f"tpl_{engine}_{ts}_cut.png"
             rc = iw.cutout(src, cut)
             if engine == "cutout_bg":
+                bgc = params.get("bg_color") or tpl.get("bg_color") or "#f2ede2"
                 out = cdir / f"tpl_{engine}_{ts}.png"
-                iw.replace_background(cut, out, color=tpl.get("bg_color") or "#f2ede2")
+                iw.replace_background(cut, out, color=bgc)
                 prep = display = str(out)
                 download = out
                 msg = f"✓ {name}完成 · {rc.get('elapsed', 0)}s · 已设为当前参考图（可继续生成 3D）"
             else:
                 out = cdir / f"tpl_sticker_{ts}.png"
-                rs = iw.make_sticker(cut, out, border=int(tpl.get("border") or 14))
+                rs = iw.make_sticker(cut, out, border=int(params.get("border") or tpl.get("border") or 14))
                 white = cdir / f"tpl_sticker_{ts}_white.png"
                 iw.white_preview(out, white)
                 prep = display = str(white)
@@ -1028,7 +1081,9 @@ def on_template_run(template_id: str, img, prompt: str, state: dict):
                 raise ValueError("表情包套图需要参考图：上传一张，或先在对话里上传/选中图片")
             yield _note(state, f"⏳ {name}：抠图 + 合成 GIF…（{tpl.get('eta', '')}）")
             from backend import sticker_pack as sp
-            r = sp.make_pack(src, proj / "stickers" / str(ts), captions=(text or None),
+            caps_text = params.get("captions") if isinstance(params.get("captions"), str) and params.get("captions") else text
+            r = sp.make_pack(src, proj / "stickers" / str(ts), captions=(caps_text or None),
+                             border=int(params.get("border") or 14),
                              title=str(state.get("folder", "")))
             prep, display = r["white_preview"], r["sheet"]
             try:
@@ -1124,7 +1179,7 @@ def on_template_run(template_id: str, img, prompt: str, state: dict):
 
 
 def _me_version_update(st, note: str = ""):
-    """改模/回退后的版本下拉 + 状态文本。"""
+    """改模/回退后的版本下拉 + 对比下拉 + 状态文本。"""
     try:
         from backend import model_edit as me
         choices, active = me.version_choices(st, ensure=False)
@@ -1133,7 +1188,10 @@ def _me_version_update(st, note: str = ""):
         choices, active, status = [], None, f"版本信息读取失败：{exc}"
     if note:
         status = f"{note}\n\n{status}"
-    return gr.update(choices=choices, value=active), status
+    cmp_choices = [(lbl, vid) for lbl, vid in choices if vid != active]
+    cmp_val = cmp_choices[-1][1] if cmp_choices else None
+    return (gr.update(choices=choices, value=active),
+            gr.update(choices=cmp_choices, value=cmp_val), status)
 
 
 def _me_register_asset(st, r, op_label: str):
@@ -1159,9 +1217,12 @@ def on_model_edit_refresh(state: dict):
     try:
         from backend import model_edit as me
         choices, active = me.version_choices(state, ensure=True)
-        return gr.update(choices=choices, value=active), me.status_text(state, ensure=False)
+        cmp_choices = [(lbl, vid) for lbl, vid in choices if vid != active]
+        return (gr.update(choices=choices, value=active),
+                gr.update(choices=cmp_choices, value=(cmp_choices[-1][1] if cmp_choices else None)),
+                me.status_text(state, ensure=False))
     except Exception as exc:
-        return gr.update(choices=[], value=None), f"刷新失败：{exc}"
+        return gr.update(choices=[], value=None), gr.update(choices=[], value=None), f"刷新失败：{exc}"
 
 
 def on_model_edit_apply(op: str, param: str, tex, state: dict):
@@ -1169,16 +1230,16 @@ def on_model_edit_apply(op: str, param: str, tex, state: dict):
     state = dict(state or {})
     try:
         from backend import model_edit as me
-        yield state, *_update_ui_with_note(state, "⏳ 改模中…"), gr.update(), "正在改模…"
+        yield state, *_update_ui_with_note(state, "⏳ 改模中…"), gr.update(), gr.update(), "正在改模…"
         r = me.apply(state, op, param, tex_path=(str(tex) if tex else None))
         st = r["state"]
         _me_register_asset(st, r, r.get("op") or "")
         pm.save_project(st)
-        upd, status = _me_version_update(st, f"✓ {r.get('message')}（{r.get('active')}）")
-        yield st, *_update_ui_with_note(st, f"✓ {r.get('message')}"), upd, status
+        upd, cmp_upd, status = _me_version_update(st, f"✓ {r.get('message')}（{r.get('active')}）")
+        yield st, *_update_ui_with_note(st, f"✓ {r.get('message')}"), upd, cmp_upd, status
     except Exception as exc:
         msg = f"改模失败：{type(exc).__name__}: {str(exc)[:240]}"
-        yield state, *_update_ui_with_note(state, msg), gr.update(), msg
+        yield state, *_update_ui_with_note(state, msg), gr.update(), gr.update(), msg
 
 
 def on_model_edit_rollback(version_id: str, state: dict):
@@ -1186,16 +1247,16 @@ def on_model_edit_rollback(version_id: str, state: dict):
     state = dict(state or {})
     try:
         from backend import model_edit as me
-        yield state, *_update_ui_with_note(state, "⏳ 正在回退版本…"), gr.update(), "正在回退…"
+        yield state, *_update_ui_with_note(state, "⏳ 正在回退版本…"), gr.update(), gr.update(), "正在回退…"
         r = me.restore(state, version_id)
         st = r["state"]
         _me_register_asset(st, r, f"回退 {r.get('active')}")
         pm.save_project(st)
-        upd, status = _me_version_update(st, f"✓ {r.get('message')}")
-        yield st, *_update_ui_with_note(st, f"✓ {r.get('message')}"), upd, status
+        upd, cmp_upd, status = _me_version_update(st, f"✓ {r.get('message')}")
+        yield st, *_update_ui_with_note(st, f"✓ {r.get('message')}"), upd, cmp_upd, status
     except Exception as exc:
         msg = f"回退失败：{type(exc).__name__}: {str(exc)[:240]}"
-        yield state, *_update_ui_with_note(state, msg), gr.update(), msg
+        yield state, *_update_ui_with_note(state, msg), gr.update(), gr.update(), msg
 
 
 def on_model_edit_undo(state: dict):
@@ -1203,16 +1264,26 @@ def on_model_edit_undo(state: dict):
     state = dict(state or {})
     try:
         from backend import model_edit as me
-        yield state, *_update_ui_with_note(state, "⏳ 正在回退上一版…"), gr.update(), "正在回退…"
+        yield state, *_update_ui_with_note(state, "⏳ 正在回退上一版…"), gr.update(), gr.update(), "正在回退…"
         r = me.restore(state, None, previous=True)
         st = r["state"]
         _me_register_asset(st, r, f"回退 {r.get('active')}")
         pm.save_project(st)
-        upd, status = _me_version_update(st, f"✓ {r.get('message')}")
-        yield st, *_update_ui_with_note(st, f"✓ {r.get('message')}"), upd, status
+        upd, cmp_upd, status = _me_version_update(st, f"✓ {r.get('message')}")
+        yield st, *_update_ui_with_note(st, f"✓ {r.get('message')}"), upd, cmp_upd, status
     except Exception as exc:
         msg = f"回退失败：{type(exc).__name__}: {str(exc)[:240]}"
-        yield state, *_update_ui_with_note(state, msg), gr.update(), msg
+        yield state, *_update_ui_with_note(state, msg), gr.update(), gr.update(), msg
+
+
+def on_model_edit_compare(version_id: str, state: dict):
+    """并排对比：所选历史版本 vs 当前版本（两个 GLB + 指标差异）。"""
+    try:
+        from backend import model_edit as me
+        r = me.compare(state, version_id)
+        return r["glb_a"], r["glb_b"], r["text"]
+    except Exception as exc:
+        return None, None, f"对比失败：{type(exc).__name__}: {str(exc)[:220]}"
 
 
 def on_edit_with_prompt(prompt: str, state: dict):
@@ -1808,6 +1879,7 @@ def build():
         tpl_desc = C["tpl_desc"]
         tpl_img = C["tpl_img"]
         tpl_prompt = C["tpl_prompt"]
+        tpl_params = C["tpl_params"]
         tpl_run = C["tpl_run"]
         tpl_status = C["tpl_status"]
         # 2026-12-18：改模 · 版本（P0-6）
@@ -1820,6 +1892,11 @@ def build():
         me_rollback = C["me_rollback"]
         me_undo = C["me_undo"]
         me_status = C["me_status"]
+        me_cmp = C["me_cmp"]
+        me_compare = C["me_compare"]
+        me_cmp_a = C["me_cmp_a"]
+        me_cmp_b = C["me_cmp_b"]
+        me_cmp_txt = C["me_cmp_txt"]
         btn_refine = C["btn_refine"]
         btn_gen = C["btn_gen"]
         btn_image_only = C["btn_image_only"]
@@ -2066,40 +2143,37 @@ def build():
         ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
 
         # 2026-12-18：模板 / 一键同款（P0-3；结果进当前作品候选/对话/资产）
-        tpl_pick.change(fn=on_template_pick, inputs=[tpl_pick], outputs=[tpl_prompt, tpl_desc])
+        tpl_pick.change(fn=on_template_pick, inputs=[tpl_pick],
+                        outputs=[tpl_prompt, tpl_desc, tpl_params])
         tpl_run.click(
             fn=on_template_run,
-            inputs=[tpl_pick, tpl_img, tpl_prompt, state],
+            inputs=[tpl_pick, tpl_img, tpl_prompt, state, tpl_params],
             outputs=[state] + ui_outputs + [tpl_status],
             concurrency_limit=1,
         ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
 
         # 2026-12-18：改模 · 版本（P0-6；每次改模存一版，可回退）
-        me_refresh.click(fn=on_model_edit_refresh, inputs=[state], outputs=[me_version, me_status])
+        me_refresh.click(fn=on_model_edit_refresh, inputs=[state], outputs=[me_version, me_cmp, me_status])
         me_run.click(
             fn=on_model_edit_apply,
             inputs=[me_op, me_param, me_tex, state],
-            outputs=[state] + ui_outputs + [me_version, me_status],
+            outputs=[state] + ui_outputs + [me_version, me_cmp, me_status],
             concurrency_limit=1,
         ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
         me_rollback.click(
             fn=on_model_edit_rollback,
             inputs=[me_version, state],
-            outputs=[state] + ui_outputs + [me_version, me_status],
+            outputs=[state] + ui_outputs + [me_version, me_cmp, me_status],
             concurrency_limit=1,
         ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
         me_undo.click(
             fn=on_model_edit_undo,
             inputs=[state],
-            outputs=[state] + ui_outputs + [me_version, me_status],
+            outputs=[state] + ui_outputs + [me_version, me_cmp, me_status],
             concurrency_limit=1,
         ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
-        me_rollback.click(
-            fn=on_model_edit_rollback,
-            inputs=[me_version, state],
-            outputs=[state] + ui_outputs + [me_version, me_status],
-            concurrency_limit=1,
-        ).then(_asset_refresh, outputs=[asset_side, asset_pick, gallery_panel])
+        me_compare.click(fn=on_model_edit_compare, inputs=[me_cmp, state],
+                         outputs=[me_cmp_a, me_cmp_b, me_cmp_txt])
 
         # 2026-09-25：去掉了「🌐 联网找」入口（界面精简）——
         # 想联网找就点 🖼 上传按钮旁边的"联网找"提示（todo）。

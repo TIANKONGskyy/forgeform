@@ -27,6 +27,10 @@ def test_five_templates_registry():
     assert tpls.default_prompt("cutout_bg") == ""
     assert "收到" in tpls.default_prompt("sticker_pack") and "，好的" in tpls.default_prompt("sticker_pack")
     assert "表情包" in tpls.markdown("sticker_pack")
+    assert tpls.default_params("cutout_bg")["bg_color"] == "#f2ede2"
+    assert tpls.default_params("sticker_pack")["border"] == 14
+    j = tpls.to_json("product")
+    assert '"engine": "image"' in j and '"candidates": 3' in j
     try:
         tpls.get("不存在")
         raise AssertionError("应抛 KeyError")
@@ -36,11 +40,13 @@ def test_five_templates_registry():
 
 def test_pick_returns_prompt_and_markdown():
     from app import on_template_pick
-    prompt, md = on_template_pick("sticker")
+    prompt, md, js = on_template_pick("sticker")
     assert prompt == ""
     assert "透明贴纸" in md and "4–8" in md
-    prompt2, md2 = on_template_pick("ornament")
+    assert '"border": 14' in js
+    prompt2, md2, js2 = on_template_pick("ornament")
     assert "摆件" in prompt2 and "2–5 分钟" in md2
+    assert '"quality": "高质量"' in js2
 
 
 def test_make_sticker_transparent_with_white_border(tmp_path, monkeypatch):
@@ -109,6 +115,16 @@ def test_template_fast_handlers_cutout_and_sticker(tmp_path, monkeypatch):
     assert rows2 and len(rows2[-1]) == 16
     assert "透明贴纸" in rows2[-1][-1] and "白描边" in rows2[-1][-1]
     assert list(cdir.glob("tpl_sticker_*.png"))
+    # 模板 JSON 参数：换背景色 #123456
+    rows3 = list(app_mod.on_template_run("cutout_bg", str(src), "", proj,
+                                         json_text='{"params": {"bg_color": "#123456"}}'))
+    assert rows3 and "抠图换背景完成" in rows3[-1][-1]
+    newest = sorted(cdir.glob("tpl_cutout_bg_*.png"), key=lambda p: p.stat().st_mtime)[-1]
+    assert Image.open(newest).convert("RGB").getpixel((2, 2)) == (0x12, 0x34, 0x56)
+    # 模板 JSON 参数：描边 20px
+    rows4 = list(app_mod.on_template_run("sticker", str(src), "", proj,
+                                         json_text='{"params": {"border": 20}}'))
+    assert rows4 and "白描边 20px" in rows4[-1][-1]
 
 
 def test_template_image3d_orchestration(tmp_path, monkeypatch):
@@ -141,11 +157,15 @@ def test_template_image3d_orchestration(tmp_path, monkeypatch):
 
     monkeypatch.setattr(app_mod, "on_btn_image_only", fake_image)
     monkeypatch.setattr(app_mod, "on_btn_model", fake_model)
-    rows = list(app_mod.on_template_run("ornament", None, "", proj))
+    rows = list(app_mod.on_template_run("ornament", None, "", proj,
+                                        json_text='{"params": {"candidates": 4, "quality": "标准"}}'))
     assert rows and len(rows[-1]) == 16
     assert calls.get("image") and calls.get("model")
     assert calls["selected"] == str(c1)  # 自动选第一张
     assert "3D 摆件完成" in rows[-1][-1]
+    final_state = rows[-1][0]
+    assert final_state["preview_candidates"] == 4
+    assert (final_state.get("auto_params") or {}).get("quality_3d") == "标准"
 
 
 def test_template_figure3d_orchestration(tmp_path, monkeypatch):

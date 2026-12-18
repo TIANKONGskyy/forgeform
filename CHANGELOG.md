@@ -2,6 +2,20 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.31.0 — 模板 JSON 高级参数 + 版本并排对比（P1）
+
+- **模板 JSON / 高级参数**：模板面板新增文本框，切模板自动填 `{id,name,engine,prompt,params}`；可改/复制分享；一键同款读取 params：
+  `border`（贴纸/表情包描边 2–64）、`bg_color`、`captions`、`candidates`（1–9）、`quality`（快速/标准/高质量/极致）、`model_3d`/`image_model`；
+  非法 JSON/越界明确报错。实测：`bg_color=#123456` → 输出像素 (0x12,0x34,0x56)；`border=20` → 白描边 20px；`candidates=4, quality=标准` → state 生效。
+- **版本并排对比**：改模 · 版本下方「对比版本（历史版本）」+「并排对比（所选 vs 当前）」→ 两个小 Model3D + 指标差异（面数/尺寸/水密/材质）；
+  改模/回退/刷新后对比下拉自动更新（均为 18 输出）；`on_model_edit_compare`；`model_edit.compare()`。
+- **实测**：真浏览器 Edge/CDP（robot）：对话高度 60 → v002；改模面板对比 v001 vs v002 → 两个查看器（80mm/60mm）+ 文本
+  `面数 79,922→79,922(+0)`、`尺寸 …→[35.2,18.87,60.0]`、水密 ✓；截图 `150-compare-ui.png`、`151-template-json-ui.png`。
+- **文件**：`backend/templates.py`（default_params/to_json）、`backend/model_edit.py`（compare）、`app.py`（`_parse_tpl_params`/模板 JSON、
+  `on_model_edit_compare`、18 输出）、`ui/layout.py`（tpl_params、me_cmp/两个 Model3D/对比按钮）、`tests/test_templates.py`、`tests/test_model_edit.py`、
+  `docs/TEMPLATES.md`、`docs/MODEL-EDIT.md`。
+- **边界**：模板 JSON 仅本次生效（不写模板库/无可视化参数表单）；对比为双小查看器+指标（不是差异高亮/叠加）；候选图对比仍用旧候选图库。
+
 ## v5.30.0 — 表情包套图（P1：模板/对话/一键；6 PNG + 6 GIF + 拼图 + ZIP）
 
 - **入口**：模板 · 一键同款 → 新增第 6 个模板 **🎁 表情包套图**；对话 `把当前参考图做成一套表情包`；

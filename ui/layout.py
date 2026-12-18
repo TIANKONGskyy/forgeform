@@ -316,10 +316,12 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     _tpl_choices = _tpl.choices()
                     _tpl_prompt0 = _tpl.default_prompt("figure")
                     _tpl_desc0 = _tpl.markdown("figure")
+                    _tpl_json0 = _tpl.to_json("figure")
                 except Exception:
                     _tpl_choices = [("🧍 手办化", "figure")]
                     _tpl_prompt0 = ""
                     _tpl_desc0 = "模板加载失败"
+                    _tpl_json0 = "{}"
                 with gr.Accordion("模板 · 一键同款", open=False, elem_classes="template-panel",
                                   elem_id="template_panel"):
                     gr.Markdown("选模板 → 上传参考图或改提示词 → **一键同款**；结果进当前作品候选/对话/「我的资产」。",
@@ -333,6 +335,9 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                     tpl_prompt = gr.Textbox(
                         label="提示词 / 同款说明（产品图 / 3D 摆件 / 手办化用，可改）",
                         value=_tpl_prompt0, lines=2, elem_id="tpl_prompt")
+                    tpl_params = gr.Textbox(
+                        label="高级参数 / 模板 JSON（可改 params：border、bg_color、captions、candidates、quality；可复制分享）",
+                        value=_tpl_json0, lines=4, elem_id="tpl_params")
                     tpl_run = gr.Button("一键同款", variant="primary", elem_id="tpl_run")
                     tpl_status = gr.Markdown("", elem_id="tpl_status")
 
@@ -340,10 +345,12 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                 try:
                     from backend import model_edit as _me
                     _me_versions, _me_active = _me.version_choices(initial, ensure=False)
+                    _me_cmp_choices = [(lbl, vid) for lbl, vid in _me_versions if vid != _me_active]
                     _me_status0 = _me.status_text(initial, ensure=False)
                     _me_ops = list(_me.OPS)
                 except Exception:
                     _me_versions, _me_active, _me_status0 = [], None, "改模暂不可用"
+                    _me_cmp_choices = []
                     _me_ops = [("改尺寸（高度 mm）", "mesh.resize")]
                 with gr.Accordion("改模 · 版本", open=False, elem_classes="template-panel model-edit-panel",
                                   elem_id="model_edit_panel"):
@@ -367,6 +374,15 @@ def build_layout(initial: dict, hist_choices: list, init_btns: dict,
                         me_rollback = gr.Button("回退到所选版本", variant="secondary", elem_id="me_rollback")
                         me_undo = gr.Button("回退上一版", variant="secondary", elem_id="me_undo")
                     me_status = gr.Markdown(_me_status0, elem_id="me_status")
+                    gr.Markdown("**并排对比**：选一个历史版本 vs 当前版本（两个小查看器 + 指标差异）。",
+                                elem_id="me_cmp_help")
+                    me_cmp = gr.Dropdown(choices=_me_cmp_choices, value=(_me_cmp_choices[-1][1] if _me_cmp_choices else None),
+                                         label="对比版本（历史版本）", elem_id="me_cmp")
+                    me_compare = gr.Button("并排对比（所选 vs 当前）", size="sm", elem_id="me_compare")
+                    with gr.Row():
+                        me_cmp_a = gr.Model3D(label="所选版本", height=160, elem_id="me_cmp_a")
+                        me_cmp_b = gr.Model3D(label="当前版本", height=160, elem_id="me_cmp_b")
+                    me_cmp_txt = gr.Markdown("", elem_id="me_cmp_txt")
 
                 # ★ 2026-11-15：精度档一键选择。
                 #   原来只能靠对话里说"高质量"来改，用户根本不知道有这个开关。
