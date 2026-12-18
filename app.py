@@ -2120,6 +2120,22 @@ if __name__ == "__main__":
     from backend.viewer_compat import register_viewer_compat
     register_viewer_compat(_sa)
     register_model_library(_sa)
+    # 2026-12-18（P0-A）：可编辑资产创作套件入口（:7870；由后台线程拉起）
+    try:
+        import os as _os
+        from fastapi.responses import RedirectResponse as _Redirect
+
+        @_sa.get("/suite")
+        def _forgeform_suite_entry():
+            return _Redirect("http://127.0.0.1:7870/")
+
+        if not _os.environ.get("PYTEST_CURRENT_TEST"):
+            from backend.suite.server import ensure_background as _suite_bg
+            if _suite_bg(7870):
+                print("[suite] 创作套件已启动: http://127.0.0.1:7870/", flush=True)
+        print("[DSH] 自定义路由注册：/suite → 创作套件（P0-A）", flush=True)
+    except Exception as _e:
+        print(f"[suite] 套件入口没加上（不影响原有功能）: {_e!r}", flush=True)
     try:
         register_model_manager(_sa)
     except Exception:
