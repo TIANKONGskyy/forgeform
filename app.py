@@ -476,6 +476,9 @@ def _update_ui_with_note(state: dict, note: str, glb_override: str = None, ring:
 
 def _run_capability(cap: dict, state: dict, manager=None):
     """薄封装 → ui/handlers_capability.run（2026-11-29 拆出）。"""
+    if (cap or {}).get("action") == "image_edit":
+        yield from _run_image_edit_chat(cap, state)
+        return
     from types import SimpleNamespace
     yield from _cap_run(cap, state, SimpleNamespace(
         conv=manager or ConversationManager(project=state), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note))
@@ -802,6 +805,55 @@ def on_image_workshop(mode: str, editor, prompt: str, bg_color: str, bg_img, sta
     except Exception as e:
         msg = f"图片工坊失败：{e}"
         yield state, *_update_ui_with_note(state, msg), None, None, msg
+
+
+def _run_image_edit_chat(cap: dict, state: dict):
+    """对话版图片工坊（P0-4）：抠图 / 换背景；局部重绘·消除需涂抹遮罩，仍在「图片工坊」里做。"""
+    state = dict(state or {})
+    try:
+        if not state.get("path"):
+            state = pm.create_project()
+        src = cap.get("input") or ""
+        params = cap.get("params") or {}
+        mode = params.get("mode") or "cutout"
+        if not src or not Path(src).is_file():
+            raise ValueError("没有可用的参考图：先上传/生成/选中一张图")
+        yield "", state, *_update_ui_with_note(state, "⏳ 正在抠图…" if mode != "bg" else "⏳ 正在换背景…")
+        proj = Path(state["path"])
+        cdir = proj / "candidates"
+        cdir.mkdir(parents=True, exist_ok=True)
+        ts = int(time.time())
+        from backend import image_workshop as iw
+        from backend.asset_ops import register_image
+        out = cdir / (f"chat_bg_{ts}.png" if mode == "bg" else f"chat_cut_{ts}.png")
+        rc = iw.cutout(src, out)
+        if mode == "bg":
+            bg = params.get("bg_color") or "#f2ede2"
+            iw.replace_background(out, out, color=bg)
+            prep = display = str(out)
+            note = f"换背景完成 · {rc.get('elapsed', 0)}s · 背景 {bg}"
+        else:
+            white = cdir / f"chat_cut_{ts}_white.png"
+            iw.white_preview(out, white)
+            prep = display = str(white)
+            note = f"抠图完成 · {rc.get('elapsed', 0)}s · 透明 PNG 已保存"
+        try:
+            preview = _select_prepared_reference(state, prep)
+        except Exception as pe:
+            state.update(selected=str(prep), ref_upload=str(prep), phase="selecting", img_stage="hd")
+            preview = str(prep)
+            note += f"（自动预处理跳过：{pe}）"
+        try:
+            register_image(str(out), source="chat:image_edit",
+                           params={"project": state.get("folder", ""), "mode": mode, "note": note})
+        except Exception:
+            pass
+        conv._append_conversation(state, "assistant", "", note, images=[preview])
+        pm.save_project(state)
+        yield "", state, *_update_ui_with_note(state, f"✓ {note}；已设为当前参考图，可继续生成 3D")
+    except Exception as exc:
+        msg = f"图片处理失败：{type(exc).__name__}: {str(exc)[:220]}"
+        yield "", state, *_update_ui_with_note(state, msg)
 
 
 def _tpl_source_image(img, state: dict) -> str:

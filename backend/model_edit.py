@@ -303,7 +303,8 @@ def _parse_params(op: str, param: str, tex_path: str | None, root: Path) -> dict
     raise ModelEditError(f"未知改模操作：{op}")
 
 
-def apply(state: dict, op: str, param: str = "", tex_path: str | None = None) -> dict:
+def apply(state: dict, op: str, param: str = "", tex_path: str | None = None,
+          *, params: dict | None = None) -> dict:
     """应用一次改模：产生新版本并返回 state（已指向 active 文件）。"""
     op = str(op or "").strip()
     if op not in sops.op_names():
@@ -313,7 +314,12 @@ def apply(state: dict, op: str, param: str = "", tex_path: str | None = None) ->
     active = _active_version(index, root)
     if not active:
         raise ModelEditError("没有可用基线版本")
-    params = _parse_params(op, param, tex_path, root)
+    if params is None:
+        params = _parse_params(op, param, tex_path, root)
+    else:
+        params = dict(params)
+        if op == "mesh.set_texture" and not params.get("image_path"):
+            raise ModelEditError("贴图需要先在「改模 · 版本」上传参考图")
     vid = _next_vid(index)
     vdir = root / "versions" / vid
     avdir = root / "versions" / active["id"]

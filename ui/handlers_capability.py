@@ -12,12 +12,13 @@ from backend import assets as asset_store, project_manager as pm
 from .pure import ring_html
 
 _CAP_LABEL = {"rig": "骨骼绑定", "paint": "贴图", "refine": "精修", "motion": "动画",
-              "split": "拆件", "print_check": "打印检查"}
+              "split": "拆件", "print_check": "打印检查", "model_edit": "改模"}
 
 
 _CAP_ETA = {"rig": "约 40 秒～1 分钟", "paint": "约 8～20 分钟",
             "refine": "约 1 分钟", "motion": "约 15 秒",
-            "split": "约 5～15 秒（纯 CPU）", "print_check": "约 1～3 秒（纯 CPU）"}
+            "split": "约 5～15 秒（纯 CPU）", "print_check": "约 1～3 秒（纯 CPU）",
+            "model_edit": "约 2～10 秒（纯 CPU）"}
 
 
 def _cap_reply_impl(state: dict, text: str, D, *, ring: str = "") -> tuple:
@@ -116,6 +117,50 @@ def run(cap: dict, state: dict, D):
             _register_report(action, state, exc)
             yield _cap_reply_impl(state, f"✗ {label}失败：{type(exc).__name__}: {str(exc)[:220]}\n"
                                     f"模型需为水密网格；可先点「生成 3D」或换一个 STL 再试。", D)
+            return
+
+    # ── 改模（2026-12-18，P0-4：尺寸/切底/减面/材质/改名，复用 P0-A suite.agent 解析与 ops）──
+    if action == "model_edit":
+        t0 = time.time()
+        try:
+            from backend import model_edit as _me
+            ops = list((params or {}).get("ops") or [])
+            if not ops:
+                yield _cap_reply_impl(state, "没有识别到可执行的改模动作（试试「把高度改成 60 毫米」「切掉底座」「减面到 2 万」「改成红色」）。", D)
+                return
+            st = state
+            done = []
+            for item in ops:
+                op = str(item.get("op") or "")
+                op_params = item.get("params") or {}
+                r = _me.apply(st, op, params=op_params)
+                st = r["state"]
+                done.append(r)
+                try:
+                    m = (r.get("version") or {}).get("metrics") or {}
+                    asset_store.register(
+                        r.get("glb") or r.get("stl") or st.get("glb_path") or "", "refined",
+                        title=f"{(st or {}).get('folder', '作品')} · {op}", params={"op": op, "version": r.get("active")},
+                        source="对话 · 改模", metrics={"faces": m.get("faces"), "watertight": m.get("watertight")})
+                except Exception:
+                    pass
+            pm.save_project(st)
+            last = done[-1]
+            vm = (last.get("version") or {}).get("metrics") or {}
+            choices, active = _me.version_choices(st, ensure=False)
+            lines = [
+                f"✅ 改模完成（{time.time() - t0:.1f}s，{len(done)} 个操作）",
+                "· " + "；".join(str(x.get("message") or x.get("op")) for x in done),
+                f"· 当前 {active or '?'} · {int(vm.get('faces') or 0):,} 面 · 尺寸 {vm.get('extents_mm')} mm · 水密 {'✓' if vm.get('watertight') else '✗'}",
+                f"· 查看器 / STL 下载 / 拆件 / 打印检查已用新模型；版本 {len(choices)} 个",
+                "· 回退到旧版：右侧「改模 · 版本」→ 回退上一版 / 选版本回退；也可继续在对话里说「切掉底座」「减面到 2 万」「改成红色」等。",
+            ]
+            yield _cap_reply_impl(st, "\n".join(lines), D, ring=ring_html("model", time.time() - t0, done=True))
+            return
+        except Exception as exc:
+            _register_report(action, state, exc)
+            yield _cap_reply_impl(state, f"✗ 改模失败：{type(exc).__name__}: {str(exc)[:220]}\n"
+                                    f"模型需为水密网格；可先在「改模 · 版本」查看版本或换一个模型。", D)
             return
 
     t0 = time.time()

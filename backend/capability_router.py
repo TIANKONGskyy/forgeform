@@ -38,6 +38,13 @@ MOTION_WORDS = ("动画", "动作", "走一个", "让它走", "让它跑", "动�
 SPLIT_WORDS = ("拆件", "拆成", "拆分", "分件", "拆开", "拆两", "拆三", "拆2", "拆3",
                "切成两", "切成三", "切成2", "切成3", "分解成", "拆成两", "拆成三")
 PRINT_CHECK_WORDS = ("打印检查", "打印体检", "可打印性", "打印检测", "检查打印", "打印前检查", "print check")
+IMAGE_EDIT_WORDS = ("抠图", "抠掉背景", "去背景", "去底", "透明底", "换背景", "换底色", "换个背景",
+                    "换白底", "换浅色背景", "换个底色")
+IMAGE_BG_WORDS = ("换背景", "换底色", "换个背景", "换白底", "换浅色背景", "换个底色")
+_EDIT_HINT = re.compile(
+    r"(改成|改为|改到|改名为|改名|减面|面数|切掉|切底|切去|削底|放大|缩小|"
+    r"高度.*(?:改成|改为|改到|调)|尺寸.*(?:改成|改为|改到|调)|毫米|厘米|"
+    r"材质.*(?:改成|改为)|颜色.*(?:改成|改为))")
 
 
 def _has_new_thing(text: str) -> bool:
@@ -70,6 +77,20 @@ def _reference_image(state: dict) -> str:
         if isinstance(value, str) and value and Path(value).is_file():
             return value
     return ""
+
+
+_BG_NAMES = (("白", "#ffffff"), ("黑", "#101010"), ("红", "#d93a2f"), ("蓝", "#2f6fd9"),
+             ("绿", "#3a9d5d"), ("灰", "#8a94a6"), ("米", "#f2ede2"), ("浅", "#f2ede2"), ("暖", "#f2ede2"))
+
+
+def _parse_bg_color(text: str) -> str:
+    m = re.search(r"#[0-9a-fA-F]{6}", text or "")
+    if m:
+        return m.group(0).lower()
+    for word, color in _BG_NAMES:
+        if word in (text or ""):
+            return color
+    return "#f2ede2"
 
 
 def route(text: str, state: dict) -> dict | None:
@@ -115,6 +136,34 @@ def route(text: str, state: dict) -> dict | None:
         if not mesh:
             return None
         return {"action": "print_check", "input": mesh, "params": {}, "note": "打印前检查"}
+
+    # ⓪.5 图片工坊对话版：抠图 / 换背景（局部重绘/消除需涂抹遮罩，仍在「图片工坊」里做）
+    _img_bg = bool(re.search(r"换.{0,6}(?:背景|底色)", t)) or any(k in t for k in IMAGE_BG_WORDS)
+    if any(k in t for k in IMAGE_EDIT_WORDS) or _img_bg:
+        ref = _reference_image(state)
+        if not ref:
+            return None
+        if _img_bg and "透明" not in t:
+            bg = _parse_bg_color(text)
+            return {"action": "image_edit", "input": ref,
+                    "params": {"mode": "bg", "bg_color": bg}, "note": f"换背景 {bg}"}
+        return {"action": "image_edit", "input": ref, "params": {"mode": "cutout"},
+                "note": "抠图（透明底 PNG）"}
+
+    # ⓪.6 改模：尺寸/切底/减面/材质/改名（复用 P0-A suite.agent 解析；贴图需上传，走「改模 · 版本」）
+    if _EDIT_HINT.search(t) and mesh:
+        try:
+            from backend.suite.agent import describe_ops, parse_instruction
+            parsed = parse_instruction(text)
+            ops = [o for o in (parsed.get("ops") or []) if o.get("op") != "mesh.set_texture"]
+            if parsed.get("ok") and ops:
+                note = describe_ops(ops)
+                if isinstance(note, (list, tuple)):
+                    note = "；".join(str(x) for x in note)
+                return {"action": "model_edit", "input": mesh, "params": {"ops": ops},
+                        "note": str(note)[:70]}
+        except Exception:
+            pass
 
     # ① 骨骼
     if any(k in t for k in RIG_WORDS):
