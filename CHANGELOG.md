@@ -2,6 +2,16 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.32.0 — ComfyUI 工作流 JSON：导出 + 导入运行（P1）
+
+- **入口**：旧「创作空间」→ 更多工具 → 能力工作台 → **⑧ ComfyUI 工作流**（高级；旧 UI 其余不动）。
+- **导出**（ComfyUI API 格式 JSON，可拖进 ComfyUI/本页运行）：抠图（BiRefNet，6 节点）、高清放大（RealESRGAN ×4，5 节点）、Z-Image 文生图（10 节点/9 类，可改提示词）。
+- **导入运行**：上传 API 格式 JSON（ComfyUI `Save (API Format)`）；若含 `LoadImage` 自动上传输入图并只替换**第一个** LoadImage；提交本机 8188，取回图片输出；输出到 `outputs/workflows/runs/`；当前仅图片输出。
+- **实测**：真机导出 cutout/upscale/image 工作流；导入运行 cutout 3.83s、upscale 3.79s（512→2048）；真浏览器 ⑧ 选中并导出 cutout（6 节点、可下载）；截图 `p0a-shots/160-163`。
+- **文件**：`backend/comfy_workflow.py`、`backend/capability_ui.py`（⑧ tab）、`tests/test_comfy_workflow.py`、`docs/COMFY-WORKFLOW.md`。
+- **2.5D 表情探索（未上线）**：Z-Image masked inpaint 整脸重绘会换人/换发型（denoise 1.0/0.55 实测），不适合同人表情变化；需 52 blendshape/面捕或 LivePortrait 类方案（已记入 roadmap）。
+- **边界**：仅 API 格式、仅图片输出、只换第一个 LoadImage、不装缺失节点/模型；只运行信任的本地工作流；长工作流默认 420s 超时。
+
 ## v5.31.0 — 模板 JSON 高级参数 + 版本并排对比（P1）
 
 - **模板 JSON / 高级参数**：模板面板新增文本框，切模板自动填 `{id,name,engine,prompt,params}`；可改/复制分享；一键同款读取 params：

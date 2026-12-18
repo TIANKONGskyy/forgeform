@@ -507,6 +507,53 @@ def render():
                 asset_refresh = gr.Button("刷新", size="sm")
                 asset_refresh.click(lambda: _asset_html(), outputs=[asset_html], api_name="cap_assets")
 
+            # ⑧ ComfyUI 工作流（高级；2026-12-18 P1：导出本机模板工作流 / 运行导入的 API JSON）
+            with gr.Tab("⑧ ComfyUI 工作流"):
+                gr.Markdown(
+                    "**ComfyUI 工作流（API 格式 JSON）**：导出抠图 / 高清放大 / Z-Image 文生图工作流，或导入你信任的本地工作流运行。\n"
+                    "运行：导入 API 格式 JSON；若含 `LoadImage` 则用下面的输入图（只替换第一个 LoadImage）；当前只支持图片输出工作流。"
+                )
+                with gr.Row():
+                    cw_kind = gr.Dropdown(
+                        choices=[("运行导入的工作流（API JSON）", "run"),
+                                 ("导出：抠图（BiRefNet）", "export_cutout"),
+                                 ("导出：高清放大（RealESRGAN ×4）", "export_upscale"),
+                                 ("导出：Z-Image 文生图", "export_image")],
+                        value="export_cutout", label="操作")
+                    cw_prompt = gr.Textbox(
+                        value="a cute ceramic mug on a light table, soft studio lighting, clean background, high detail",
+                        label="提示词（仅导出 Z-Image 文生图用）", lines=2)
+                cw_file = gr.File(label="ComfyUI 工作流 JSON（API 格式；运行用）", file_types=[".json"])
+                cw_img = gr.Image(label="输入图（工作流含 LoadImage 时用；可留空）", type="filepath", height=140)
+                cw_btn = gr.Button("运行 / 导出", variant="primary")
+                cw_out = gr.Image(label="输出图（运行工作流）", height=260)
+                cw_dl = gr.File(label="下载（工作流 JSON / 输出图）")
+                cw_log = gr.Markdown("等待开始")
+
+                def _cw(kind, wf_file, img, prompt):
+                    from . import comfy_workflow as cw
+                    try:
+                        root = ROOT / "outputs" / "workflows"
+                        if kind == "run":
+                            p = getattr(wf_file, "name", wf_file)
+                            if not p:
+                                return None, None, "请先导入 ComfyUI API 格式工作流 JSON（ComfyUI 里 Save (API Format)）。"
+                            r = cw.run_workflow_file(p, image_path=(img or None), out_dir=root / "runs")
+                            lines = [f"✅ 工作流运行完成（{r['elapsed']}s）",
+                                     f"· 节点 {r['nodes']} · 输出 `{r['path']}`",
+                                     f"· LoadImage: {r['load_image'] or '无（文生图）'}" + (" → 已换成输入图" if r["replaced_load_image"] else "")]
+                            return r["path"], r["path"], "\n".join(lines)
+                        sub = str(kind).replace("export_", "")
+                        r = cw.save_workflow(sub, root, prompt=prompt or "")
+                        return None, r["path"], (f"✅ 已导出 {sub} 工作流：`{r['path']}`（{r['nodes']} 节点）\n"
+                                                 f"· {', '.join(r['classes'])}\n"
+                                                 "· 可拖进 ComfyUI（API 格式），或选「运行导入的工作流」在本页运行。")
+                    except Exception as e:
+                        return None, None, f"工作流失败：{type(e).__name__}: {e}"
+
+                cw_btn.click(_cw, inputs=[cw_kind, cw_file, cw_img, cw_prompt],
+                             outputs=[cw_out, cw_dl, cw_log], api_name="cap_comfy_workflow")
+
 
 # ── 并发防护（2026-11-28）──
 def _ff_cap_guard():

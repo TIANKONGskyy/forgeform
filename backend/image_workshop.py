@@ -122,7 +122,7 @@ def build_cutout_workflow(image_name: str, model_name: str = "birefnet.safetenso
 
 def build_zimage_inpaint_workflow(pipe, src_name: str, mask_name: str, prompt: str, *,
                                   negative: str = "", steps: int = 8, seed: int = -1,
-                                  prefix: str = "ai_workshop_inpaint") -> dict:
+                                  prefix: str = "ai_workshop_inpaint", denoise: float = 1.0) -> dict:
     """Z-Image Turbo + InpaintModelConditioning 的 masked inpaint 工作流。
 
     背景：`ComfyUIClient.build_workflow('image', params)` 的 z_image 分支只认 reference_image，
@@ -181,7 +181,7 @@ def build_zimage_inpaint_workflow(pipe, src_name: str, mask_name: str, prompt: s
     ks_in["positive"] = [inp, 0]
     ks_in["negative"] = [inp, 1]
     ks_in["latent_image"] = [inp, 2]
-    ks_in["denoise"] = 1.0
+    ks_in["denoise"] = max(0.05, min(1.0, float(denoise)))
     ks_in["seed"] = int(seed)
     ks_in["steps"] = int(steps or cfg.get("steps", 8))
     for e in empties:
@@ -292,7 +292,7 @@ def _parse_color(value: str, default=(242, 237, 226)) -> tuple[int, int, int]:
 
 def inpaint(image_path: str | Path, mask_path: str | Path, prompt: str, out_path: str | Path, *,
             erase: bool = False, steps: int = 8, seed: int = -1, grow: int = 15,
-            max_side: int = MAX_SIDE, pipe=None, timeout: int = 300) -> dict:
+            max_side: int = MAX_SIDE, pipe=None, timeout: int = 300, denoise: float = 1.0) -> dict:
     """Z-Image masked inpaint（局部重绘/消除）。返回 {path, elapsed, mask_coverage, ...}。"""
     client = _client(pipe)
     out_path = Path(out_path)
@@ -304,10 +304,11 @@ def inpaint(image_path: str | Path, mask_path: str | Path, prompt: str, out_path
     up_src = client.upload_image(pair["image"], stage="image")
     up_mask = client.upload_image(pair["mask"], stage="image")
     wf = build_zimage_inpaint_workflow(client, up_src, up_mask, text, negative=DEFAULT_NEGATIVE,
-                                       steps=steps, seed=seed)
+                                       steps=steps, seed=seed, denoise=denoise)
     res = _submit_and_download(client, wf, out_path, timeout=timeout, prefix="ai_workshop_inpaint")
     res.update({"mask_coverage": pair["mask_coverage"], "raw_coverage": pair["raw_coverage"],
                 "width": pair["width"], "height": pair["height"], "steps": steps,
+                "denoise": denoise,
                 "model": "z_image_turbo_int8_v2", "prompt": text})
     return res
 
