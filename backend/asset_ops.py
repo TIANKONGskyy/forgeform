@@ -92,7 +92,7 @@ def reference(asset_id: str) -> tuple[bool, str]:
     if not p.is_file():
         return False, "文件已不在磁盘上"
     kind = row.get("kind") or ""
-    if kind not in ("image", "mesh", "multiview", "refined", "painted", "rigged", "motion", "parts"):
+    if kind not in ("image", "mesh", "multiview", "refined", "painted", "rigged", "motion", "parts", "sticker"):
         return False, f"这个类型不能当输入：{kind}"
     if kind == "image" and p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
         return False, "当前对话不支持这种图片格式"

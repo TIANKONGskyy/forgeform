@@ -65,6 +65,8 @@ def test_route_image_edit(tmp_path):
     assert r and r["params"]["mode"] == "upscale" and r["params"]["max_side"] == 2048
     r = router.route("把当前参考图放大到 4K", st)
     assert r and r["params"]["max_side"] == 4096
+    r = router.route("把当前参考图做成一套表情包", st)
+    assert r and r["action"] == "sticker_pack" and r["input"] == _ref
     # 几何放大仍是改模
     r = router.route("把模型放大 1.2 倍", st)
     assert r and r["action"] == "model_edit" and r["params"]["ops"][0]["op"] == "mesh.resize"

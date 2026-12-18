@@ -2,6 +2,21 @@
 
 本项目在 2026-11 首次开源，之前的开发没有对外发布版本，所以下面只从首个公开版本开始记。
 
+## v5.30.0 — 表情包套图（P1：模板/对话/一键；6 PNG + 6 GIF + 拼图 + ZIP）
+
+- **入口**：模板 · 一键同款 → 新增第 6 个模板 **🎁 表情包套图**；对话 `把当前参考图做成一套表情包`；
+  「一键处理当前模型 → 做一套表情包（当前参考图）」（共 14 项）。
+- **产物**：`stickers/<时间>/`：6 张 512² 透明 PNG（白描边 14px + 黑字白边文字）、6 个 12 帧弹跳 GIF（白底）、`sheet.png` 拼图、
+  `preview_white.png`（设当前参考图，可继续 3D）、`README.txt`、ZIP（约 3.2MB，登记「我的资产」新类型：表情包 😀）。
+- **文字**：模板提示词栏填表情文字（逗号/顿号/换行，最多 8 个；留空=收到/好的/谢谢/震惊/无语/加油）。
+- **实测**：真机 6 PNG（~199KB/张）+ 6 GIF（~349KB/个）14.1s（抠图 3.13s）；真浏览器对话 **10.19s**（抠图 3.17s；ZIP 3.23MB；资产 `2a9b57af289c`）；
+  截图 `p0a-shots/140-143`（拼图/对话/GIF/ZIP）。
+- **文件**：`backend/sticker_pack.py`、`backend/templates.py`（第 6 模板）、`app.py`（模板分支 + `_run_sticker_pack_chat`）、
+  `backend/capability_router.py`（表情包/贴纸包路由）、`ui/layout.py`、`backend/assets.py`/`asset_ui.py`/`asset_ops.py`（sticker 类型）、
+  `tests/test_sticker_pack.py`、`tests/test_templates.py`、`tests/test_edit_route.py`、`docs/STICKER-PACK.md`。
+- **边界**：2D 文字表情包（6 张共用同一张图，仅文字不同）；GIF 白底；2.5D/52 blendshape 表情变化 + WebM/WebAR 留 P1 余下；
+  视频核查：本机无权重、无云 key（待资源）。
+
 ## v5.29.0 — 高清放大（P0-5：RealESRGAN ×4 接入图片工坊/对话/一键）
 
 - **权重**：下载 `RealESRGAN_x4plus.pth`（64MB，hf-mirror）到 `D:\ComfyUI-New\models\upscale_models\`；ComfyUI 原生节点

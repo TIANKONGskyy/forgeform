@@ -39,6 +39,14 @@ TEMPLATES: dict[str, dict] = {
         "border": 14,
         "eta": "约 4–8 秒",
     },
+    "sticker_pack": {
+        "id": "sticker_pack", "icon": "🎁", "name": "表情包套图",
+        "desc": "参考图 → 一套表情包：6 张透明 PNG + 6 个弹跳 GIF + 拼图预览 + ZIP（约 10–15 秒）。"
+                "提示词栏填表情文字（逗号分隔，如「收到，好的，谢谢，震惊，无语，加油」，留空=默认 6 个）。",
+        "requires": "image", "engine": "sticker_pack",
+        "prompt": "收到，好的，谢谢，震惊，无语，加油",
+        "eta": "约 10–15 秒（抠图+合成）",
+    },
     "product": {
         "id": "product", "icon": "📦", "name": "产品图",
         "desc": "用一句话描述产品 → 棚拍产品图（本机出图，约 30–60 秒；不建模）。"
@@ -57,7 +65,7 @@ TEMPLATES: dict[str, dict] = {
     },
 }
 
-ORDER = ["figure", "cutout_bg", "sticker", "product", "ornament"]
+ORDER = ["figure", "cutout_bg", "sticker", "sticker_pack", "product", "ornament"]
 
 
 def list_templates() -> list[dict]:

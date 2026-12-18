@@ -479,6 +479,9 @@ def _run_capability(cap: dict, state: dict, manager=None):
     if (cap or {}).get("action") == "image_edit":
         yield from _run_image_edit_chat(cap, state)
         return
+    if (cap or {}).get("action") == "sticker_pack":
+        yield from _run_sticker_pack_chat(cap, state)
+        return
     from types import SimpleNamespace
     yield from _cap_run(cap, state, SimpleNamespace(
         conv=manager or ConversationManager(project=state), _update_ui=_update_ui, _update_ui_with_note=_update_ui_with_note))
@@ -814,6 +817,60 @@ def on_image_workshop(mode: str, editor, prompt: str, bg_color: str, bg_img, sta
         yield state, *_update_ui_with_note(state, msg), None, None, msg
 
 
+def _run_sticker_pack_chat(cap: dict, state: dict):
+    """对话版表情包套图（P1）：参考图 → PNG + GIF + 拼图 + ZIP。"""
+    state = dict(state or {})
+    try:
+        if not state.get("path"):
+            state = pm.create_project()
+        src = cap.get("input") or ""
+        if not src or not Path(src).is_file():
+            raise ValueError("没有可用的参考图：先上传/生成/选中一张图")
+        yield "", state, *_update_ui_with_note(state, "⏳ 正在生成表情包套图（抠图 + 合成 GIF）…")
+        proj = Path(state["path"])
+        outdir = proj / "stickers" / str(int(time.time()))
+        from backend import sticker_pack as sp
+        cap_text = (cap.get("params") or {}).get("captions") or ""
+        r = sp.make_pack(src, outdir, captions=cap_text or None, title=str(state.get("folder", "")))
+        prep, sheet = r["white_preview"], r["sheet"]
+        try:
+            preview = _select_prepared_reference(state, prep)
+        except Exception as pe:
+            state.update(selected=str(prep), ref_upload=str(prep), phase="selecting", img_stage="hd")
+            preview = str(prep)
+            r["elapsed"] = r.get("elapsed")
+        try:
+            from backend.asset_ops import register_image
+            register_image(str(sheet), source="chat:sticker_pack",
+                           params={"project": state.get("folder", ""), "count": r["count"]})
+        except Exception:
+            pass
+        entry = {}
+        try:
+            from backend import assets as asset_store
+            entry = asset_store.register(
+                r["zip"], "sticker", title=f"{state.get('folder', '作品')} · 表情包{r['count']}张",
+                params={"captions": r["captions"]}, source="对话 · 表情包", metrics={"count": r["count"]})
+        except Exception:
+            pass
+        lines = [
+            f"✅ 表情包套图完成（{r['elapsed']}s，抠图 {r.get('cutout_elapsed', '?')}s）",
+            f"· {r['count']} 张透明 PNG + {r['count']} 个弹跳 GIF（512×512）",
+            f"· 文字：{'、'.join(r['captions'])}",
+            f"· 拼图：`{r['sheet']}`",
+            f"· ZIP：`{r['zip']}`",
+            (f"· 资产编号：`{entry.get('id')}`（我的资产 · 表情包）" if entry.get("id") else ""),
+            "· 已设为当前参考图（白底首图）；想换文字用「模板 · 一键同款 → 表情包套图」或再说一次（默认 6 个）。",
+        ]
+        note = "\n".join(x for x in lines if x)
+        conv._append_conversation(state, "assistant", "", note, images=[sheet])
+        pm.save_project(state)
+        yield "", state, *_update_ui_with_note(state, f"✓ 表情包套图完成 · {r['count']} 张 PNG + {r['count']} GIF · ZIP `{r['zip']}`")
+    except Exception as exc:
+        msg = f"表情包生成失败：{type(exc).__name__}: {str(exc)[:220]}"
+        yield "", state, *_update_ui_with_note(state, msg)
+
+
 def _run_image_edit_chat(cap: dict, state: dict):
     """对话版图片工坊（P0-4）：抠图 / 换背景；局部重绘·消除需涂抹遮罩，仍在「图片工坊」里做。"""
     state = dict(state or {})
@@ -960,6 +1017,42 @@ def on_template_run(template_id: str, img, prompt: str, state: dict):
             except Exception:
                 pass
             conv._append_conversation(state, "user", f"（模板：{name}）", "")
+            conv._append_conversation(state, "assistant", "", msg, images=[preview])
+            pm.save_project(state)
+            yield _note(state, msg)
+            return
+
+        # ── 表情包套图（P1；参考图 → PNG + GIF + 拼图 + ZIP）──
+        if engine == "sticker_pack":
+            if not src:
+                raise ValueError("表情包套图需要参考图：上传一张，或先在对话里上传/选中图片")
+            yield _note(state, f"⏳ {name}：抠图 + 合成 GIF…（{tpl.get('eta', '')}）")
+            from backend import sticker_pack as sp
+            r = sp.make_pack(src, proj / "stickers" / str(ts), captions=(text or None),
+                             title=str(state.get("folder", "")))
+            prep, display = r["white_preview"], r["sheet"]
+            try:
+                preview = _select_prepared_reference(state, prep)
+            except Exception as pe:
+                state.update(selected=str(prep), ref_upload=str(prep), phase="selecting", img_stage="hd")
+                preview = str(prep)
+            try:
+                from backend.asset_ops import register_image
+                register_image(str(display), source="template:sticker_pack",
+                               params={"project": state.get("folder", ""), "count": r["count"]})
+            except Exception:
+                pass
+            try:
+                from backend import assets as asset_store
+                asset_store.register(r["zip"], "sticker",
+                                     title=f"{state.get('folder', '作品')} · 表情包{r['count']}张",
+                                     params={"captions": r["captions"]}, source=f"模板 · {name}",
+                                     metrics={"count": r["count"]})
+            except Exception:
+                pass
+            msg = (f"✓ {name}完成 · {r['count']} 张 PNG + {r['count']} 个 GIF · {r['elapsed']}s · "
+                   f"{'、'.join(r['captions'])} · ZIP：{r['zip']}")
+            conv._append_conversation(state, "user", f"（模板：{name}）{text}", "")
             conv._append_conversation(state, "assistant", "", msg, images=[preview])
             pm.save_project(state)
             yield _note(state, msg)

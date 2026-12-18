@@ -13,10 +13,10 @@ from backend import templates as tpls
 
 def test_five_templates_registry():
     items = tpls.list_templates()
-    assert len(items) == 5
+    assert len(items) == 6
     ids = [t["id"] for t in items]
-    assert ids == ["figure", "cutout_bg", "sticker", "product", "ornament"]
-    assert len(tpls.choices()) == 5
+    assert ids == ["figure", "cutout_bg", "sticker", "sticker_pack", "product", "ornament"]
+    assert len(tpls.choices()) == 6
     for tid in ids:
         t = tpls.get(tid)
         assert t["name"] and t["desc"] and t["engine"] and t["eta"]
@@ -25,6 +25,8 @@ def test_five_templates_registry():
     assert tpls.get("🧍 手办化")["id"] == "figure"
     assert tpls.default_prompt("product").startswith("产品摄影")
     assert tpls.default_prompt("cutout_bg") == ""
+    assert "收到" in tpls.default_prompt("sticker_pack") and "，好的" in tpls.default_prompt("sticker_pack")
+    assert "表情包" in tpls.markdown("sticker_pack")
     try:
         tpls.get("不存在")
         raise AssertionError("应抛 KeyError")
