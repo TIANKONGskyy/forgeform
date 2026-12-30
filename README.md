@@ -12,7 +12,7 @@
 
 > **模型下载（v5.21.0）**：三主机分流——HF 直连、ModelScope、Gitee hf-models（Hunyuan 4.72MB/s）；FLUX 走 HF+MS、Hunyuan 走 Gitee；HF 16 线程、MS 4 线程；已装跳过。19GB 标准方案预计从 ~2–4h 降到 ~30–40min（样本实测 3–5MB/s，未整包跑完）。
 
-**官网 / 在线试用**：[zykt.space/foundry](https://zykt.space/foundry) · 作者：[ZYKT studio](https://zykt.space)
+**官网 / 在线试用**：[zykt.space/foundry](https://zykt.space/foundry) · 作者：[ZYKT studio](https://zykt.space) · [爱发电](https://afdian.com/a/zyktstudio)
 
 **仓库**：[GitHub](https://github.com/TIANKONGskyy/forgeform) · [Gitee 镜像](https://gitee.com/zyktspace/forgeform)（国内访问更快）
 
